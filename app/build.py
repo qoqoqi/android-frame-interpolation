@@ -21,7 +21,8 @@ shutil.rmtree(cls, ignore_errors=True)
 cls.mkdir()
 run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', jar, '-d', cls, here.parent / 'live/Live.java', *sorted((here / 'src').glob('*.java')))
 test = work / 'test'
-run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', cls, '-d', test, here / 'test/PlanTest.java')
+run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', f'{cls}{os.pathsep}{jar}', '-d', test, *sorted((here / 'test').glob('*.java')))
+run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.UpdateTest')
 made = run('java', '-cp', f'{cls}{os.pathsep}{test}', 'local.fg.control.PlanTest', *(f'{w}x{h}' for w, h in SIZES), capture_output=True, text=True).stdout.split()
 want = [device.encode(mplan.build(w, h, **k)) for w, h in SIZES for k in ({}, mplan.LIGHT)]
 assert [base64.b64decode(m) for m in made] == want, 'src/Plan.java and motion/mplan.py differ'

@@ -2,6 +2,7 @@ package local.fg.control;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -34,11 +35,12 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private TextView state, detail, how;
     private Button connect;
-    private LinearLayout col, help;
+    private LinearLayout col, help, fresh;
     private RadioGroup mode;
     private Button games, withdraw;
     private Switch auto;
-    private TextView rights, autoAbout;
+    private TextView rights, autoAbout, freshTitle, freshHow;
+    private Button notify, update;
     private boolean filling;
 
     @Override
@@ -68,6 +70,29 @@ public class MainActivity extends Activity {
         now.addView(state);
         now.addView(detail);
         Ui.gap(detail, 4);
+
+        fresh = Ui.card(this, col);
+        freshTitle = Ui.text(this, "", 17, Ui.ACCENT);
+        freshTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        freshTitle.setAccessibilityHeading(true);
+        fresh.addView(freshTitle);
+        freshHow = Ui.text(this, "", 14, Ui.TEXT);
+        fresh.addView(freshHow);
+        Ui.gap(freshHow, 6);
+        update = button(fresh, "");
+        Ui.gap(update, 10);
+        update.setOnClickListener(v -> {
+            new Thread(() -> Update.install(getApplicationContext())).start();
+            update.setEnabled(false);
+        });
+        Button page = button(fresh, "달라진 점 보기");
+        page.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Update.PAGE)));
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(this, "브라우저가 없습니다. PC에서 " + Update.PAGE + " 을 여세요.", Toast.LENGTH_LONG).show();
+            }
+        });
 
         help = Ui.card(this, col);
         help.addView(Ui.title(this, "연결하는 방법"));
@@ -106,6 +131,14 @@ public class MainActivity extends Activity {
         toggle(set, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 조작이 늦게 느껴지면 꺼 보세요.", "even", Link.even());
         toggle(set, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
         toggle(set, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
+        toggle(set, "새 버전 확인", "하루에 한 번 GitHub에서 최신 버전 번호를 확인합니다. 기기 정보나 사용 기록은 보내지 않습니다.", "update", Update.on()).setOnCheckedChangeListener((v, c) -> {
+            Link.prefs.edit().putBoolean("update", c).apply();
+            Update.schedule(this);
+            Update.look(this);
+            refresh();
+        });
+        notify = button(set, "기기 알림으로도 받기");
+        notify.setOnClickListener(v -> askToNotify());
         TextView note = Ui.text(this, "보간이 켜져 있는 동안 화면 아래의 제스처 막대가 숨겨지고, 꺼지면 돌아옵니다.", 13, Ui.DIM);
         set.addView(note);
         Ui.gap(note, 10);
@@ -132,6 +165,14 @@ public class MainActivity extends Activity {
         issue.setOnClickListener(v -> tell(true));
         button(tell, "진단 정보 복사").setOnClickListener(v -> tell(false));
         enroll(getIntent());
+    }
+
+    /** The system shows its question only until it was answered; after that the user decides in the settings. */
+    private void askToNotify() {
+        if (Build.VERSION.SDK_INT >= 33 && !Link.prefs.getBoolean("asked", false)) {
+            Link.prefs.edit().putBoolean("asked", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+        } else startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
     }
 
     /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
@@ -238,6 +279,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (!Link.alive() && !Starter.busy) Starter.schedule(this);
+        Update.look(getApplicationContext());
         poll.run();
     }
 
@@ -263,6 +305,15 @@ public class MainActivity extends Activity {
         filling = false;
         final int n = Link.games().size();
         games.setText(n == 0 ? "게임 고르기" : "게임 고르기 (" + n + "개 선택됨)");
+        final String v = Update.newest(this);
+        fresh.setVisibility(v == null ? View.GONE : View.VISIBLE);
+        if (v != null) {
+            freshTitle.setText("새 버전이 나왔습니다: " + v);
+            freshHow.setText("지금 쓰는 버전은 " + Update.installed(this) + "입니다. " + (Update.problem.isEmpty() ? "GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 자동 연결 등록은 그대로 남습니다." : Update.problem));
+            update.setText(Update.busy ? "받는 중" : "지금 업데이트");
+            update.setEnabled(!Update.busy);
+        }
+        notify.setVisibility(Update.on() && !Update.mayNotify(this) ? View.VISIBLE : View.GONE);
         final Bundle s = Link.status();
         auto.setEnabled(known);
         autoAbout.setText(known ? "기기를 켠 뒤 와이파이에 연결되면 알아서 준비합니다. 무선 디버깅을 잠깐 켰다가 끕니다." : "PC의 설치도구에서 자동 연결을 등록하면 쓸 수 있습니다.");
@@ -273,7 +324,7 @@ public class MainActivity extends Activity {
                 right("자동 연결용 adb 열쇠", known, "adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 보간 프로그램을 시작하는 데만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다."),
                 right("시스템 설정 변경", Starter.allowed(this), "자동으로 연결할 때 무선 디버깅을 잠깐 켰다 끄는 데 씁니다."),
                 right("다른 앱 위에 표시", Settings.canDrawOverlays(this), "프레임 표시창을 손가락으로 옮기는 데 씁니다."),
-                right("네트워크", true, "이 기기의 adb에 접속하는 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.")));
+                right("네트워크", true, "이 기기의 adb에 접속하" + (Update.on() ? "고, GitHub에서 새 버전을 확인하고 받는" : "는") + " 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.")));
         help.setVisibility(s == null ? View.VISIBLE : View.GONE);
         if (s == null) {
             how.setText(known ? "와이파이에 연결되어 있으면 '지금 연결'을 누르세요. '자동으로 연결'이 켜져 있으면 기기를 켠 뒤 저절로 연결됩니다."

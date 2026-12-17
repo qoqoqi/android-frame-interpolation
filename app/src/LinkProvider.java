@@ -12,6 +12,7 @@ public class LinkProvider extends ContentProvider {
     @Override
     public boolean onCreate() {
         Link.init(getContext());
+        Update.schedule(getContext());
         return true;
     }
 

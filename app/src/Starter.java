@@ -311,7 +311,7 @@ public class Starter extends JobService {
                 + "\nUSB 디버깅: " + setting(c, Settings.Global.ADB_ENABLED) + ", 무선 디버깅: " + setting(c, WIRELESS) + ", 와이파이: " + (wifi(c) ? "연결됨" : "없음")
                 + "\n화면: " + screens(c)
                 + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light())
-                + on("간격 고르게", Link.even()) + on("안정 우선", Link.stable()) + on("표시창", Link.fps())
+                + on("간격 고르게", Link.even()) + on("안정 우선", Link.stable()) + on("표시창", Link.fps()) + on("새 버전 확인", Update.on())
                 + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
                 + ends(c)
                 + (problem.isEmpty() ? "" : "\n문제: " + problem)

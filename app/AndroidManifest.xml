@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.fg.control" android:versionCode="11" android:versionName="0.10">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.fg.control" android:versionCode="12" android:versionName="0.11">
   <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <!-- asked for only when the user wants to be told about new versions outside the app -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <!-- to hand a new version of this app to the system, which asks the user -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <!-- allowed by the broker; for the touch side of the frame rate window -->
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <!-- given by the app itself over adb when it is registered; used to switch wireless debugging on for a moment -->
@@ -26,6 +30,8 @@
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
     </service>
     <service android:name=".Starter" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+    <service android:name=".Update" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+    <receiver android:name=".Update$Result" android:exported="false"/>
     <receiver android:name=".Starter$Boot" android:exported="false">
       <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
     </receiver>

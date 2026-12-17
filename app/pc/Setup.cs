@@ -7,6 +7,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -14,7 +15,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("프레임 보간 설치 도구")]
-[assembly: AssemblyVersion("0.10.0.0")]
+[assembly: AssemblyVersion("0.11.0.0")]
 
 static class Look
 {
@@ -175,6 +176,9 @@ class SetupWindow : Form
         all.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         all.Controls.Add(new Label { Text = "프레임 보간 설치 도구", Font = Look.Font(17, true), ForeColor = Look.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 2) });
         all.Controls.Add(new Label { Text = "설치는 기기마다 한 번만 합니다. 3번까지 등록하면 그 뒤로는 PC가 없어도 됩니다.", ForeColor = Look.Dim, AutoSize = true, Margin = new Padding(2, 0, 0, 12) });
+        var fresh = new LinkLabel { AutoSize = true, Visible = false, Font = Look.Font(10.5f, true), LinkColor = Look.Accent, ActiveLinkColor = Look.Text, Margin = new Padding(0, 0, 0, 12) };
+        fresh.LinkClicked += delegate { Process.Start(Latest); };
+        all.Controls.Add(fresh);
         all.Controls.Add(devices);
         connect = new Step("1", "기기를 USB로 연결",
             "기기의 설정 → 휴대전화 정보에서 '빌드 번호'를 7번 누르면 개발자 옵션이 생깁니다.\n설정 → 시스템 → 개발자 옵션에서 'USB 디버깅'을 켜고 케이블로 연결하세요.\n기기에 'USB 디버깅을 허용하시겠습니까?' 창이 뜨면 '항상 허용'을 체크하고 허용하세요.", null);
@@ -208,12 +212,46 @@ class SetupWindow : Form
         var poll = new Timer { Interval = 2000, Enabled = true };
         poll.Tick += async delegate { await Probe(); };
         Shown += async delegate { Draw(); await Probe(); };
+        Shown += async delegate
+        {
+            var v = await Task.Run(() => Newest());
+            if (v == null || IsDisposed) return;
+            fresh.Text = "새 설치 도구가 나왔습니다: " + v + " (여기를 눌러 받기)";
+            fresh.Visible = true;
+        };
         FormClosing += (s, e) =>
         {
             if (!busy) return;
             e.Cancel = true;  // the device would keep its debugging port open
             MessageBox.Show(this, "작업이 끝난 뒤에 닫을 수 있습니다.", Text);
         };
+    }
+
+    const string Latest = "https://github.com/qoqoqi/android-frame-interpolation/releases/latest";
+
+    // The address of the latest release ends with its version. Null when this is the latest or when it cannot be found out.
+    static string Newest()
+    {
+        try
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var q = (HttpWebRequest)WebRequest.Create(Latest);
+            q.Method = "HEAD";
+            q.AllowAutoRedirect = false;
+            q.Timeout = 10000;
+            q.UserAgent = "frame-interpolation";
+            using (var r = q.GetResponse())
+            {
+                var m = Regex.Match(r.Headers["Location"] ?? "", @"/v(\d{1,4}(\.\d{1,4}){1,3})$");
+                if (!m.Success) return null;
+                var mine = Assembly.GetExecutingAssembly().GetName().Version;
+                return new Version(m.Groups[1].Value) > new Version(mine.ToString(mine.Build > 0 ? 3 : 2)) ? m.Groups[1].Value : null;
+            }
+        }
+        catch (WebException)  // no network: not worth a word
+        {
+            return null;
+        }
     }
 
     LinkLabel Link(string s, EventHandler go)
