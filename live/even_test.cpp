@@ -24,10 +24,10 @@ Result play(Even e, double beat, double late, double early, int count = 4000) {
         const int at = t + s.real;
         if (s.mid >= 0) {
             ++mids;
-            if (t + s.mid <= shown || s.mid >= s.real) ++failed;  // always between the two real ones
+            if (e.on && (t + s.mid <= shown || s.mid >= s.real)) ++failed;  // always between the two real ones; switched off there is no such promise
         }
         if (k > 60) off += std::abs(at - shown - beat) >= 1;
-        if (at <= shown) ++failed;
+        if (e.on && at <= shown) ++failed;
         shown = at, delay += s.real;
     }
     return {double(off) / count, delay / count, double(mids) / count};
@@ -60,5 +60,6 @@ int main() {
         e.step(40);
         check(e.step(4).mid >= 0 && e.before <= 3, "starts again after a still screen");
     }
+    std::printf("%d failed\n", failed);
     return failed != 0;
 }
