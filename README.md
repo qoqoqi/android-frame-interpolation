@@ -54,7 +54,14 @@
 - [직접 빌드하기](docs/BUILD.md)
 - [변경 내역](CHANGELOG.md)
 
-엔진은 신경망 모델을 쓰지 않습니다. 다른 프레임 생성 제품의 코드, 셰이더, 모델은 들어 있지 않습니다.
+엔진은 신경망 모델을 쓰지 않습니다.
+
+## 참고한 것
+엔진의 큰 구조는 [MAKO FG](https://github.com/eugeniosegala/MAKO)를 참고했습니다. 공개된 문서를 읽었고, 소스가 공개되지 않은 런타임을 디컴파일해 함수와 처리 단계의 이름, 호출 순서를 본 뒤에 설계했습니다.
+
+코드와 셰이더는 새로 작성했습니다. MAKO를 비롯한 다른 프레임 생성 제품의 코드, 셰이더, 모델은 들어 있지 않습니다. 이 프로젝트는 MAKO 제작자와 관계가 없고, 확인이나 승인을 받은 것도 아닙니다.
+
+*The overall structure of the engine is informed by MAKO FG: its public documents, and the names and call order of functions and stages seen by decompiling its closed runtime. The code and shaders here are newly written; no code, shaders or models of MAKO or other products are included. Not affiliated with or endorsed by its author.*
 
 ## 문제 알리기
 [Issues](../../issues)에 기기 이름, Android 버전, 게임 이름, 앱 맨 위의 상태 문구를 적어 주세요.
