@@ -146,17 +146,22 @@ final class Adb implements Closeable {
         s = new Socket();
     }
 
+    private int stream;
+
     /** Runs the command and returns what it printed. */
     String shell(String command) throws IOException {
         s.setSoTimeout(20000);
-        send(OPEN, 1, 0, ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8));
+        final int id = ++stream;  // the end of the command before may still arrive
+        send(OPEN, id, 0, ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8));
         ByteArrayOutputStream all = new ByteArrayOutputStream();
         for (; ; ) {
             read();
+            if (arg1 != id) continue;
             if (cmd == WRTE) {
                 all.write(data);
-                send(OKAY, 1, arg0, new byte[0]);
+                send(OKAY, id, arg0, new byte[0]);
             } else if (cmd == CLSE) {
+                if (arg0 != 0) send(CLSE, id, arg0, new byte[0]);
                 return all.toString("UTF-8");
             }
         }

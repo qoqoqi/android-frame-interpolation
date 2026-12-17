@@ -1,6 +1,8 @@
 package local.fg.control;
 
 import android.Manifest;
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
@@ -10,6 +12,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.hardware.display.DisplayManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -18,11 +21,16 @@ import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.Display;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
+import java.util.TreeSet;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -32,7 +40,8 @@ public class Starter extends JobService {
     static volatile String problem = "", step = "";  // step: what the user can do while it is busy
     private static final Object LOCK = new Object();
     private static long began, off;  // off: when we last switched wireless debugging off
-    static volatile boolean busy;
+    static volatile boolean busy, enrolling;
+    private static volatile boolean died;  // the log of the last broker may say why
 
     /** After a boot, and whenever the broker is gone. Waits for Wi-Fi by itself. */
     static void schedule(Context c) {
@@ -68,6 +77,7 @@ public class Starter extends JobService {
     static boolean start(Context c) {
         synchronized (Starter.class) {
             if (Link.alive()) return true;
+            if (enrolling) return false;
             busy = true;
             begin("연결 시작");
             boolean mine = Link.prefs.getBoolean("wireless", false);  // left on when the app was ended in the middle
@@ -84,9 +94,13 @@ public class Starter extends JobService {
                 final int port = port(c);
                 try (Adb a = new Adb(c, port, false)) {
                     note("adb 접속됨");
-                    note("연결 프로그램 실행: " + a.shell(command(c)).trim());
+                    if (died) note("끝난 연결 프로그램의 기록: " + last(a));
+                    died = false;
+                    final String said = a.shell(command(c)).trim();
+                    note("연결 프로그램 실행" + (said.isEmpty() ? "" : ": " + said));
+                    for (int i = 0; i < 50 && !Link.alive(); ++i) Thread.sleep(100);
+                    if (!Link.alive()) note("시작되지 않은 연결 프로그램의 기록: " + last(a));
                 }
-                for (int i = 0; i < 50 && !Link.alive(); ++i) Thread.sleep(100);
                 if (!Link.alive()) throw new IllegalStateException("연결 프로그램이 시작되지 않았습니다.");
                 problem = "";
                 note("연결됨");
@@ -109,6 +123,8 @@ public class Starter extends JobService {
 
     /** Once, with the help of a PC (start.py --auto): the daemon listens on `port` and asks the user about our key. */
     static void enroll(Context c, int port) {
+        // The PC has just restarted the daemon. A broker that ran ended with it, and then we are already connecting again: that gives way.
+        enrolling = true;
         synchronized (Starter.class) {
             busy = true;
             begin("등록 시작");
@@ -124,18 +140,26 @@ public class Starter extends JobService {
                 a.shell("touch /data/local/tmp/fg_enrolled");
                 problem = "";
                 note("등록됨");
+                Link.again();
             } catch (Exception e) {
                 Log.w(TAG, "enroll", e);
                 note("실패: " + chain(e));
                 problem = "등록하지 못했습니다: " + e.getMessage();
             } finally {
-                busy = false;
+                busy = enrolling = false;
+                if (!Link.alive()) schedule(c);
             }
         }
     }
 
+    private static String last(Adb a) throws Exception {
+        final String s = a.shell("tail -n 8 " + Broker.DIR + ".log 2>&1; echo \"[프로세스 $(pidof fg_broker)]\"").trim();
+        return s.substring(Math.max(0, s.length() - 900));
+    }
+
     /** The broker ended by itself. With some systems that may be our switching off of wireless debugging. */
     static void ended(long lived) {
+        died = true;
         note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (off != 0 && now() - off < 5000 ? ", 무선 디버깅을 끈 직후" : ""));
     }
 
@@ -197,6 +221,7 @@ public class Starter extends JobService {
         try {
             long on = 0, look = 0;  // since when wireless debugging is on, when to look for the port ourselves
             for (final long start = now(); ; ) {
+                if (enrolling) throw new IllegalStateException("등록을 먼저 합니다.");
                 if (setting(c, WIRELESS) != 1) {  // the system takes it back while it asks about this network, and where it does not allow it
                     if (on != 0 || step.isEmpty()) note("시스템이 무선 디버깅을 아직 켜 주지 않음");
                     on = 0;
@@ -247,19 +272,19 @@ public class Starter extends JobService {
 
     // ---- for the user to pass on when it does not work ----
 
-    /** What the last attempt did. Nothing about the network or the user goes in here. */
+    /** What the last attempts did. Nothing about the network or the user goes in here. */
     static void note(String s) {
         Log.i(TAG, s);
         synchronized (LOCK) {  // not the lock of start(), which is held for long
+            if (began == 0) began = now();  // the app has just started
             final String all = Link.prefs.getString("trace", "") + String.format(Locale.ROOT, "%6.1f초 %s\n", (now() - began) / 1000., s);
-            Link.prefs.edit().putString("trace", all.substring(Math.max(0, all.length() - 3000))).apply();
+            Link.prefs.edit().putString("trace", all.length() <= 5000 ? all : all.substring(all.indexOf('\n', all.length() - 5000) + 1)).apply();
         }
     }
 
     private static void begin(String s) {
         began = now();
-        Link.prefs.edit().remove("trace").apply();
-        note(s);
+        note(s + " (" + new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date()) + ")");
     }
 
     static String chain(Throwable e) {
@@ -268,7 +293,7 @@ public class Starter extends JobService {
         return b.toString();
     }
 
-    static final String LAST = "\n마지막 시도:\n";
+    static final String LAST = "\n기록(오래된 것부터):\n";
 
     static String report(Context c) {
         String version = "?";
@@ -277,15 +302,45 @@ public class Starter extends JobService {
         } catch (PackageManager.NameNotFoundException ignored) {  // it is this app
         }
         final Bundle s = Link.status();
+        final PowerManager power = c.getSystemService(PowerManager.class);
+        final String log = Link.log();
         return "프레임 보간 " + version
                 + "\n기기: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL + ")"
                 + "\nAndroid " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n연결: " + (s != null ? "됨" : "안 됨") + ", 등록: " + (enrolled() ? "함" : "안 함") + ", 설정 변경 권한: " + (allowed(c) ? "있음" : "없음")
                 + "\nUSB 디버깅: " + setting(c, Settings.Global.ADB_ENABLED) + ", 무선 디버깅: " + setting(c, WIRELESS) + ", 와이파이: " + (wifi(c) ? "연결됨" : "없음")
+                + "\n화면: " + screens(c)
+                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light())
+                + on("간격 고르게", Link.even()) + on("안정 우선", Link.stable()) + on("표시창", Link.fps())
+                + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
+                + ends(c)
                 + (problem.isEmpty() ? "" : "\n문제: " + problem)
                 + (s == null || s.getString("message", "").isEmpty() ? "" : "\n보간: " + s.getString("message"))
                 + (s == null || s.getString("stat", "").isEmpty() ? "" : "\n" + s.getString("stat"))
                 + "\n열쇠: " + (enrolled() ? Adb.tryKey(c) : "-")
-                + LAST + Link.prefs.getString("trace", "없음");
+                + LAST + (log.isEmpty() ? "" : "[연결 프로그램]\n" + log + (log.endsWith("\n") ? "" : "\n")) + "[연결 시도]\n" + Link.prefs.getString("trace", "없음");
+    }
+
+    private static String on(String name, boolean v) {
+        return ", " + name + " " + (v ? "켬" : "끔");
+    }
+
+    private static String screens(Context c) {
+        final StringBuilder b = new StringBuilder();
+        for (Display d : c.getSystemService(DisplayManager.class).getDisplays()) {
+            final Display.Mode m = d.getMode();
+            final TreeSet<Integer> rates = new TreeSet<>();
+            for (Display.Mode x : d.getSupportedModes()) rates.add(Math.round(x.getRefreshRate()));
+            b.append(b.length() == 0 ? "" : " / ").append(m.getPhysicalWidth()).append('x').append(m.getPhysicalHeight()).append(' ').append(Math.round(m.getRefreshRate())).append("Hz (가능 ").append(rates).append(')');
+        }
+        return b.toString();
+    }
+
+    /** How the app itself ended lately: some systems end apps in the background. */
+    private static String ends(Context c) {
+        final StringBuilder b = new StringBuilder();
+        for (ApplicationExitInfo i : c.getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null, 0, 3))
+            b.append("\n앱 종료: ").append(new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date(i.getTimestamp()))).append(" 이유 ").append(i.getReason()).append(" ").append(i.getDescription());
+        return b.toString();
     }
 }

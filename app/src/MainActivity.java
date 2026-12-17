@@ -76,6 +76,7 @@ public class MainActivity extends Activity {
         Ui.gap(how, 6);
         connect = button(help, "지금 연결");
         connect.setOnClickListener(v -> {
+            Link.again();
             if (!Starter.busy) new Thread(() -> Starter.start(getApplicationContext())).start();
         });
 
@@ -123,7 +124,7 @@ public class MainActivity extends Activity {
 
         LinearLayout tell = Ui.card(this, col);
         tell.addView(Ui.title(this, "문제 알리기"));
-        TextView what = Ui.text(this, "기기와 Android 버전, 연결 상태, 마지막 시도의 기록을 복사합니다. 와이파이 이름이나 주소, 화면 내용은 들어가지 않습니다.\n'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. 확인하고 직접 등록해야 올라가며, 올린 글은 누구나 볼 수 있습니다. GitHub 로그인이 필요합니다.", 14, Ui.TEXT);
+        TextView what = Ui.text(this, "기기와 화면, 앱 설정, 연결 상태, 최근 연결과 오류 기록을 복사합니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 고른 게임의 이름은 들어가지 않습니다.\n'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. 확인하고 직접 등록해야 올라가며, 올린 글은 누구나 볼 수 있습니다. GitHub 로그인이 필요합니다.", 14, Ui.TEXT);
         tell.addView(what);
         Ui.gap(what, 6);
         Button issue = button(tell, "GitHub에 알리기");
@@ -140,7 +141,7 @@ public class MainActivity extends Activity {
             final Uri to = issue ? form(r) : null;
             main.post(() -> {
                 getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("진단 정보", r));
-                String said = issue ? "진단 정보를 복사해 두었습니다. 칸이 비어 있으면 붙여 넣으세요." : "복사했습니다.";
+                String said = issue ? "전체 기록을 복사해 두었습니다. 진단 정보 칸이 비었거나 앞부분이 빠졌으면 붙여 넣으세요." : "복사했습니다.";
                 try {
                     if (issue) startActivity(new Intent(Intent.ACTION_VIEW, to));
                 } catch (ActivityNotFoundException e) {
@@ -154,14 +155,15 @@ public class MainActivity extends Activity {
     private static Uri form(String report) {
         final int log = report.indexOf(Starter.LAST) + Starter.LAST.length();
         final String head = report.substring(0, log);
-        String tail = report.substring(log);
-        for (; ; ) {  // GitHub refuses addresses over 8 KB: the oldest lines go first
+        String tail = report.substring(log), cut = "";
+        for (; ; ) {  // GitHub forgets a longer one while the user logs in: the oldest lines go first
             final Uri u = Uri.parse("https://github.com/qoqoqi/android-frame-interpolation/issues/new").buildUpon().appendQueryParameter("template", "problem.yml")
                     .appendQueryParameter("title", Build.MODEL + ": ").appendQueryParameter("device", Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE)
-                    .appendQueryParameter("diag", head + tail).build();
+                    .appendQueryParameter("diag", head + cut + tail).build();
             final int line = tail.indexOf('\n');
-            if (u.toString().length() < 7000 || line < 0) return u;
+            if (u.toString().length() < 4500 || line < 0) return u;
             tail = tail.substring(line + 1);
+            cut = "(앞부분 생략)\n";
         }
     }
 
@@ -202,7 +204,7 @@ public class MainActivity extends Activity {
     private void enroll(Intent i) {
         final int port = i.getIntExtra("enroll", 0);
         i.removeExtra("enroll");
-        if (port == 5555 && !Starter.busy) new Thread(() -> Starter.enroll(getApplicationContext(), port)).start();
+        if (port == 5555 && !Starter.enrolling) new Thread(() -> Starter.enroll(getApplicationContext(), port)).start();
     }
 
     private void radio(String s, int m) {

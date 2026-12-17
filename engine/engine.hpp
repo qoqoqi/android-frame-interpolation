@@ -321,6 +321,8 @@ struct Engine : Work {
         vkGetPhysicalDeviceProperties(pd, &pr);
         tick = pr.limits.timestampPeriod;
         qualcomm = pr.vendorID == 0x5143;
+        std::printf("GPU: %s, Vulkan %u.%u.%u, driver %x\n", pr.deviceName, VK_API_VERSION_MAJOR(pr.apiVersion), VK_API_VERSION_MINOR(pr.apiVersion), VK_API_VERSION_PATCH(pr.apiVersion), pr.driverVersion);
+        std::fflush(stdout);
         vkGetPhysicalDeviceMemoryProperties(pd, &mem);
         vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, nullptr);
         std::vector<VkQueueFamilyProperties> fam(n);

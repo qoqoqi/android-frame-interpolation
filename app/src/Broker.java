@@ -21,6 +21,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
@@ -38,7 +39,7 @@ import java.util.zip.ZipFile;
  */
 public class Broker extends Binder {
     static final String PKG = "local.fg.control", DIR = "/data/local/tmp/fg_control";
-    static final int SET = FIRST_CALL_TRANSACTION, STATUS = SET + 1, PLACE = SET + 2, REVOKE = SET + 3;
+    static final int SET = FIRST_CALL_TRANSACTION, STATUS = SET + 1, PLACE = SET + 2, REVOKE = SET + 3, LOG = SET + 4;
     static final int OFF = 0, ON = 1, GAMES = 2;
 
     // Everything below is used on the main thread, except what status() reads.
@@ -65,13 +66,26 @@ public class Broker extends Binder {
     int childW, childH, away;
     final ArrayDeque<Long> crashes = new ArrayDeque<>();
     boolean gaveUp;
-    volatile String stat = "", message = "", rate = "";
+    volatile String stat = "", message = "", rate = "", gpu = "";
 
     Broker(String apk) {
         this.apk = apk;
     }
 
     public static void main(String[] a) throws Throwable {
+        try {
+            run(a);
+        } catch (Throwable e) {  // the system would write it to its own log only
+            final StringBuilder b = new StringBuilder("시작 실패: ");
+            for (Throwable t = e; t != null; t = t.getCause()) b.append(t == e ? "" : " ← ").append(t);
+            for (Throwable t = e; t != null; t = t.getCause())
+                for (StackTraceElement f : t.getStackTrace()) if (f.getClassName().startsWith("local.fg.")) b.append("\n  ").append(f.getMethodName()).append(':').append(f.getLineNumber());
+            System.out.println(b);
+            System.exit(1);
+        }
+    }
+
+    private static void run(String[] a) throws Throwable {
         Looper.prepareMainLooper();
         if (Process.myUid() != 2000 && Process.myUid() != 0) throw new SecurityException("start this from adb");
         stopOthers();
@@ -144,7 +158,7 @@ public class Broker extends Binder {
 
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws android.os.RemoteException {
-        if (code < SET || code > REVOKE) return super.onTransact(code, data, reply, flags);
+        if (code < SET || code > LOG) return super.onTransact(code, data, reply, flags);
         if (Binder.getCallingUid() != appUid) throw new SecurityException();
         if (code == SET) {
             final Bundle b = data.readBundle();
@@ -163,6 +177,8 @@ public class Broker extends Binder {
                     System.out.println("revoke: " + e);
                 }
             });
+        } else if (code == LOG) {
+            reply.writeString((gpu.isEmpty() ? "" : gpu + "\n") + tail());
         } else {
             final boolean running = child != null;
             Bundle b = new Bundle();
@@ -173,6 +189,20 @@ public class Broker extends Binder {
             reply.writeBundle(b);
         }
         return true;
+    }
+
+    /** The end of our own log, for the diagnostics the user can pass on. */
+    static String tail() {
+        try (RandomAccessFile f = new RandomAccessFile(DIR + ".log", "r")) {
+            final long from = Math.max(0, f.length() - 1500);
+            final byte[] b = new byte[(int) (f.length() - from)];
+            f.seek(from);
+            f.readFully(b);
+            final String s = new String(b, StandardCharsets.UTF_8);
+            return from == 0 ? s : s.substring(s.indexOf('\n') + 1);
+        } catch (java.io.IOException e) {
+            return "기록을 읽지 못함: " + e.getMessage() + "\n";
+        }
     }
 
     void set(Bundle b) {
@@ -341,6 +371,7 @@ public class Broker extends Binder {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
                 for (String l; (l = r.readLine()) != null; ) {
                     if (log) System.out.println(l);
+                    if (l.startsWith("GPU: ")) gpu = l;
                     if (l.startsWith("FPS ")) {
                         if (child != c) continue;
                         rate = l;
@@ -352,7 +383,12 @@ public class Broker extends Binder {
                 }
             } catch (Exception ignored) {  // closed by kill()
             }
-            final String why = last;
+            String end = last;
+            try {
+                end += " (종료 코드 " + c.waitFor() + ")";  // 128 + the signal: a crash in the GPU driver says nothing else
+            } catch (InterruptedException ignored) {  // nobody does that
+            }
+            final String why = end;
             main.post(() -> ended(c, why));
         }).start();
     }
@@ -398,7 +434,7 @@ public class Broker extends Binder {
             String l = new BufferedReader(new InputStreamReader(p.getInputStream())).readLine();
             if (l != null && l.startsWith("package:")) {
                 final String n = l.substring(8);
-                System.out.println("updated, restarting from " + n);
+                System.out.println("updated, restarting");
                 new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + n + " setsid app_process / --nice-name=fg_broker " + PKG + ".Broker " + n
                         + " </dev/null >>" + DIR + ".log 2>&1 &").start().waitFor();
             } else {

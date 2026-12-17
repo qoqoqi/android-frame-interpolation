@@ -17,7 +17,7 @@ final class Link {
     static SharedPreferences prefs;
     private static Context app;
     private static volatile IBinder broker;
-    private static int shortLives;
+    private static volatile int shortLives;
     private static Handle handle;
 
     static void init(Context c) {
@@ -38,6 +38,7 @@ final class Link {
                 shortLives = SystemClock.elapsedRealtime() - since < 60000 ? shortLives + 1 : 0;
                 if (shortLives >= 3) {
                     Starter.problem = "연결 프로그램이 계속 멈춰 자동 연결을 중단했습니다.";
+                    Starter.note(Starter.problem);
                     return;
                 }
                 Starter.schedule(app);
@@ -49,6 +50,11 @@ final class Link {
             tidy(app);
         } catch (RemoteException ignored) {  // already gone
         }
+    }
+
+    /** The user asked for it: earlier ends of the broker no longer count. */
+    static void again() {
+        shortLives = 0;
     }
 
     static boolean alive() {
@@ -152,6 +158,22 @@ final class Link {
     /** Null without a broker. */
     static Bundle status() {
         return call(Broker.STATUS, null);
+    }
+
+    /** What the broker wrote down last, or "". */
+    static String log() {
+        final IBinder b = broker;
+        if (b == null) return "";
+        final Parcel d = Parcel.obtain(), r = Parcel.obtain();
+        try {
+            final String s = b.transact(Broker.LOG, d, r, 0) ? r.readString() : null;
+            return s == null ? "" : s;
+        } catch (RemoteException e) {  // its end is dealt with elsewhere
+            return "";
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
     }
 
     private static Bundle call(int code, Bundle in) {

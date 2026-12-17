@@ -193,6 +193,11 @@ class SetupWindow : Form
             log.Visible = !log.Visible;
             more.Text = log.Visible ? "자세한 기록 숨기기" : "자세한 기록 보기";
         });
+        Link("기록 복사", delegate
+        {
+            Clipboard.SetText(Report());
+            Say("기록을 복사했습니다. 문제를 알릴 때 붙여 넣으세요.", false);
+        });
         all.Controls.Add(links);
         all.Controls.Add(log);
         Controls.Add(all);
@@ -472,6 +477,20 @@ class SetupWindow : Form
             s.CopyTo(m);
             return m.ToArray();
         }
+    }
+
+    /** For the user to pass on. Serial numbers, network addresses and the user's folder stay out. */
+    string Report()
+    {
+        var d = current;
+        var s = "설치도구 " + Assembly.GetExecutingAssembly().GetName().Version.ToString(2) + ", " + Environment.OSVersion + (Environment.Is64BitOperatingSystem ? " 64비트" : " 32비트") + ", adb " + (adb == null ? "없음" : adb.StartsWith(Here) ? "함께 받은 것" : "PC에 있던 것")
+            + "\r\n기기: " + (d == null ? waiting ?? "찾지 못함" : d.Model + ", Android " + d.Release + ", 앱 " + d.Version + ", 등록 " + (d.Registered ? "함" : "안 함") + ", 연결 " + (d.Running ? "됨" : "안 됨"))
+            + "\r\n표시된 문구: " + result.Text + "\r\n\r\n" + log.Text;
+        foreach (Device x in devices.Items) s = s.Replace(x.Serial, "(기기)");
+        if (d != null) s = s.Replace(d.Serial, "(기기)");
+        s = Regex.Replace(s, @"(?m)^(> adb -s )\S+", "$1(기기)");
+        s = s.Replace(Here, @".\").Replace(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "(사용자 폴더)");
+        return Regex.Replace(s, @"\b(?!127\.)\d{1,3}(\.\d{1,3}){3}\b", "(주소)");
     }
 
     void OpenGuide()
