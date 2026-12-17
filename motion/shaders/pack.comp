@@ -1,0 +1,8 @@
+// Four luma samples of the block comparison in one texel: p, p + (4, 0), p + (0, 4), p + (4, 4). Bilinear reads between
+// the texels interpolate all four at once, so the search needs a quarter of the reads. T0 luma; i[0] = w, h
+layout(set = 0, binding = 4, rgba8) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = pc.i[0].xy - 1, f = min(g + 4, e);
+    if (any(greaterThan(g, e))) return;
+    imageStore(O0, g, vec4(texelFetch(T0, g, 0).r, texelFetch(T0, ivec2(f.x, g.y), 0).r, texelFetch(T0, ivec2(g.x, f.y), 0).r, texelFetch(T0, f, 0).r));
+}

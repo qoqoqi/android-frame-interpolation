@@ -1,0 +1,14 @@
+// 3x3 median of the vector components; costs pass through. T0 field; i[0] = grid w, h
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+#define S2(a, b) t = a; a = min(a, b); b = max(t, b);
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    vec2 v[9], t;
+    for (int k = 0; k < 9; ++k)
+        v[k] = texelFetch(T0, clamp(g + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), pc.i[0].xy - 1), 0).xy;
+    S2(v[1], v[2]) S2(v[4], v[5]) S2(v[7], v[8]) S2(v[0], v[1]) S2(v[3], v[4]) S2(v[6], v[7])
+    S2(v[1], v[2]) S2(v[4], v[5]) S2(v[7], v[8]) S2(v[0], v[3]) S2(v[5], v[8]) S2(v[4], v[7])
+    S2(v[3], v[6]) S2(v[1], v[4]) S2(v[2], v[5]) S2(v[4], v[7]) S2(v[4], v[2]) S2(v[6], v[4]) S2(v[4], v[2])
+    imageStore(O0, g, vec4(v[4], texelFetch(T0, g, 0).zw));
+}

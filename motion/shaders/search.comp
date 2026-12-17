@@ -1,0 +1,81 @@
+// Block matching: one invocation = one block, all candidates in one dispatch, no shared memory.
+// T0 luma a, T1 luma b, T2 base field (parent level, or same level when refining)
+// i[0] = grid w, h, level w, h;  i[1] = base grid w, h, has base, pick zero
+// i[2] = samples per axis N, extra parent-neighbour candidates (0/4), refine steps
+// i[2].w = use history (T3): vectors of the previous frame pair, level-0 pixels
+// f[0] = S, base position scale (level px -> base level px), base vector scale, sample stride
+// f[1] = sa, sb, lam, lamParent;  f[2] = first step size, history vector scale, centre -> history uv (x, y);  f[3].x = length where the vector penalty stops growing, f[3].y = history penalty
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+vec2 inv, centre;
+
+#ifdef FIXED_N
+const int N = FIXED_N;
+#else
+#define N pc.i[2].x
+#endif
+
+mediump float raw(vec2 v) {
+    float st = pc.f[0].w, o = -0.5 * float(N - 1) * st;
+    vec2 pa = (centre + pc.f[1].x * v + o) * inv, pb = (centre + pc.f[1].y * v + o) * inv, d = st * inv;
+#ifdef PACKED  // N = 4, stride 4; T0, T1 from pack.comp
+    mediump vec4 t = vec4(0.0);
+    for (int k = 0; k < 4; ++k) {
+        vec2 o = vec2(k & 1, k >> 1) * 2.0 * d;
+        mediump vec4 a = textureLod(T0, pa + o, 0.0), b = textureLod(T1, pb + o, 0.0);
+        t += abs(a - b);
+    }
+    return dot(t, vec4(1.0 / 16.0));
+#else
+    mediump float s = 0.0;
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            vec2 k = vec2(x, y) * d;
+            mediump float a = textureLod(T0, pa + k, 0.0).r, b = textureLod(T1, pb + k, 0.0).r;
+            s += abs(a - b);
+        }
+    return s / float(N * N);
+#endif
+}
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    inv = 1.0 / vec2(pc.i[0].zw);
+    centre = (vec2(g) + 0.5) * pc.f[0].x;
+    float lam = pc.f[1].z, lamP = pc.f[1].w, cap = pc.f[3].x;
+    vec2 base = vec2(0.0), buv = centre * pc.f[0].y / (pc.f[0].x * vec2(pc.i[1].xy));
+    if (pc.i[1].z != 0) base = textureLod(T2, buv, 0.0).xy * pc.f[0].z;
+    mediump float r0 = raw(vec2(0.0)), rb = raw(base);
+    vec2 v = base;
+    float best = rb + lam * min(length(base), cap);
+    if (pc.i[1].w != 0 && r0 < best) { best = r0; rb = r0; v = vec2(0.0); }
+    for (int k = 0; k < pc.i[2].y; ++k) {  // vectors of neighbouring parent blocks, unfiltered
+        ivec2 n = ivec2(k < 2 ? 2 * k - 1 : 0, k < 2 ? 0 : 2 * k - 5);
+        vec2 c = texelFetch(T2, clamp(ivec2(buv * vec2(pc.i[1].xy)) + n, ivec2(0), pc.i[1].xy - 1), 0).xy * pc.f[0].z;
+        mediump float r = raw(c);
+        float t = r + lam * min(length(c), cap) + lamP;
+        if (t < best) { best = t; rb = r; v = c; }
+    }
+    if (pc.i[2].w != 0) {
+        ivec2 hs = textureSize(T3, 0);
+        vec4 hv = texelFetch(T3, clamp(ivec2(centre * pc.f[2].zw * vec2(hs)), ivec2(0), hs - 1), 0) * pc.f[2].y;
+        for (int k = 0; k < 2; ++k) {
+            vec2 c = k == 0 ? hv.xy : hv.zw;
+            mediump float r = raw(c);
+            float t = r + lam * min(length(c), cap) + pc.f[3].y;
+            if (t < best) { best = t; rb = r; v = c; }
+        }
+    }
+    float step = pc.f[2].x;
+    for (int it = 0; it < pc.i[2].z; ++it, step *= 0.5) {
+        vec2 c0 = v;
+        for (int k = 0; k < 9; ++k) {
+            if (k == 4) continue;
+            vec2 o = vec2(k % 3 - 1, k / 3 - 1) * step, c = c0 + o;
+            mediump float r = raw(c);
+            float t = r + lam * min(length(c), cap) + lamP * length(o);
+            if (t < best) { best = t; rb = r; v = c; }
+        }
+    }
+    imageStore(O0, g, vec4(v, rb, r0));
+}

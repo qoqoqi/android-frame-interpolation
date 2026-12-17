@@ -1,0 +1,88 @@
+// Shows the pictures of a game at its own beat. They reach us a refresh early or late now and then, and shown just as they
+// come that is judder. So the beat is estimated, real frames stay on it, and a late picture uses up slack instead of
+// moving everything: first the room between the interpolated frame and the real one, then at most SLACK refreshes of
+// extra delay. The extra delay goes away again once it was not needed for a while. All in refreshes, after the capture + lead.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+struct Even {
+    static constexpr int SLACK = 1, STILL = 8;
+    static constexpr size_t WINDOW = 24;
+    static constexpr int CALM = 60, CALM_MAX = 960, BACK = 4;
+
+    struct Slot { int mid, real; };  // when to show them; mid < 0: no interpolated frame
+    bool on = true;
+
+    std::vector<int> gaps;
+    size_t at = 0;
+    double late = 0;  // how much later than usual (half a beat after the interpolated frame) the real one is shown
+    int before = 0;   // the last real frame
+    int n = 0, wait = CALM;
+    double lo = 9, hi = -9;
+    int under = 0, over = 0;  // so many in a row below or above the usual delay
+    bool held = false;        // a late picture has asked for the extra delay
+    bool pulled = false;  // the extra delay was taken away lately
+
+    void look() { n = 0, lo = 9, hi = -9; }
+    void restart() {
+        gaps.clear();
+        at = 0, late = 0, before = 0, wait = CALM, pulled = held = false, under = over = 0;
+        look();
+    }
+
+    double beat() const {
+        std::vector<int> s(gaps);
+        std::sort(s.begin(), s.end());
+        const int m = s[s.size() / 2];
+        int c = 0, sum = 0;
+        for (const int g : s)
+            if (std::abs(g - m) <= 1) ++c, sum += g;
+        const double p = double(sum) / c;
+        return std::abs(p - std::round(p)) < .15 ? std::round(p) : p;
+    }
+
+    // A new picture, `gap` refreshes after the one before.
+    Slot step(int gap) {
+        if (!on) return gap >= 2 && gap <= STILL ? Slot{0, gap / 2} : Slot{-1, 0};
+        if (gap < 1 || gap > STILL) {
+            restart();
+            return {-1, 0};
+        }
+        if (gaps.size() < WINDOW) gaps.push_back(gap);
+        else gaps[at++ % WINDOW] = gap;
+        const double p = beat();
+        const int half = int(p / 2);
+        const double least = std::min(0, 1 - half);
+        double e = late + p - gap;
+        if (e < least - .01) {  // too late even for the slack
+            if (pulled) wait = std::min(wait * 2, CALM_MAX);
+            pulled = false, held = true;
+            e = least;
+            look();
+        }
+        e = std::min(e, double(SLACK));
+        const int start = before - gap;  // the last real frame, seen from this capture
+        const int real = std::max({int(std::floor(half + e + .5)), start + 1, 0});
+        int mid = std::max(0, real - (real - start) / 2);
+        if (real - start < 2 || mid <= start || mid >= real) mid = -1;
+        ++n, lo = std::min(lo, e), hi = std::max(hi, e);
+        under = e <= -.6 ? under + 1 : 0, over = e >= .6 ? over + 1 : 0;
+        // not jitter but a game a little slower or faster than the screen
+        if (under >= BACK || (over >= BACK && !held)) {
+            e += under ? 1 : -1;
+            under = over = 0;
+            look();
+        } else if (n >= wait) {
+            if (lo >= .6) e -= 1, pulled = true, held = false;
+            else if (pulled) {
+                pulled = false;
+                if (hi < .6) wait = CALM;
+            }
+            look();
+        }
+        late = e, before = real;
+        return {mid, real};
+    }
+};

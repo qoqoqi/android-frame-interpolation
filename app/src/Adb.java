@@ -1,0 +1,254 @@
+package local.fg.control;
+
+import android.content.Context;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.security.keystore.KeyProtection;
+import android.util.Base64;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.math.BigInteger;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.KeyFactory;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.Principal;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.Signature;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
+import java.security.interfaces.RSAPrivateCrtKey;
+import java.security.interfaces.RSAPublicKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.RSAPublicKeySpec;
+
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509ExtendedKeyManager;
+import javax.net.ssl.X509TrustManager;
+
+/**
+ * Just enough of an adb client to run one shell command on this very device.
+ * The key is made once inside the Android keystore, which signs with it but never hands it out. The user approves it in the system's own dialog ("allow USB
+ * debugging"); wireless debugging accepts approved keys too, over TLS, without asking again.
+ */
+final class Adb implements Closeable {
+    private static final int CNXN = 0x4e584e43, AUTH = 0x48545541, STLS = 0x534c5453, OPEN = 0x4e45504f, OKAY = 0x59414b4f, WRTE = 0x45545257, CLSE = 0x45534c43;
+    private static final int VERSION = 0x01000001, TLS_VERSION = 0x01000000, MAX = 256 * 1024;
+
+    private static final String KEY = "adb";
+    // TLS pads by itself and has the keystore do the bare RSA step, hence DECRYPT and the missing padding
+    private static final int USE = KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_DECRYPT;
+
+    static final class Refused extends IOException {
+        Refused(String s) {
+            super(s);
+        }
+    }
+
+    private Socket s;
+    private DataInputStream in;
+    private OutputStream out;
+    private int cmd, arg0, arg1;
+    private byte[] data;
+
+    /** `ask`: the registration, where the key may bring up the system dialog. Otherwise only TLS will do. We never sign a token: the listener may only claim to be adb. */
+    Adb(Context c, int port, boolean ask) throws Exception {
+        final KeyStore.PrivateKeyEntry key = key(c);
+        s = new Socket();
+        try {
+            s.connect(new InetSocketAddress("127.0.0.1", port), 3000);
+            s.setSoTimeout(10000);
+            streams();
+            send(CNXN, VERSION, MAX, "host::\0".getBytes(StandardCharsets.UTF_8));
+            for (; ; ) {
+                read();
+                if (cmd == CNXN) return;
+                if (cmd == STLS) {
+                    send(STLS, TLS_VERSION, 0, new byte[0]);
+                    tls(key.getPrivateKey(), (X509Certificate) key.getCertificate());
+                } else if (cmd == AUTH && arg0 == 1 && ask) {
+                    send(AUTH, 3, 0, (text((RSAPublicKey) key.getCertificate().getPublicKey()) + " fg-control\0").getBytes(StandardCharsets.UTF_8));
+                    s.setSoTimeout(120000);
+                    ask = false;
+                } else {
+                    throw new Refused("the device does not know this app's key");
+                }
+            }
+        } catch (Exception e) {
+            close();
+            throw e;
+        }
+    }
+
+    /** Runs the command and returns what it printed. */
+    String shell(String command) throws IOException {
+        s.setSoTimeout(20000);
+        send(OPEN, 1, 0, ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream all = new ByteArrayOutputStream();
+        for (; ; ) {
+            read();
+            if (cmd == WRTE) {
+                all.write(data);
+                send(OKAY, 1, arg0, new byte[0]);
+            } else if (cmd == CLSE) {
+                return all.toString("UTF-8");
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        try {
+            s.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void streams() throws IOException {
+        in = new DataInputStream(s.getInputStream());
+        out = s.getOutputStream();
+    }
+
+    private void send(int c, int a, int b, byte[] d) throws IOException {
+        int sum = 0;
+        for (byte x : d) sum += x & 255;
+        out.write(ByteBuffer.allocate(24 + d.length).order(ByteOrder.LITTLE_ENDIAN).putInt(c).putInt(a).putInt(b).putInt(d.length).putInt(sum).putInt(~c).put(d).array());
+        out.flush();
+    }
+
+    private void read() throws IOException {
+        byte[] h = new byte[24];
+        in.readFully(h);
+        ByteBuffer b = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN);
+        cmd = b.getInt();
+        arg0 = b.getInt();
+        arg1 = b.getInt();
+        final int n = b.getInt();
+        if (n < 0 || n > MAX) throw new IOException("bad adb message");
+        data = new byte[n];
+        in.readFully(data);
+    }
+
+    // ---- TLS: both ends are this device, and it is the daemon that checks who we are ----
+
+    private void tls(PrivateKey key, X509Certificate cert) throws Exception {
+        X509ExtendedKeyManager km = new X509ExtendedKeyManager() {
+            @Override public String chooseClientAlias(String[] t, Principal[] i, Socket s) { return "fg"; }
+            @Override public String[] getClientAliases(String t, Principal[] i) { return new String[]{"fg"}; }
+            @Override public X509Certificate[] getCertificateChain(String a) { return new X509Certificate[]{cert}; }
+            @Override public PrivateKey getPrivateKey(String a) { return key; }
+            @Override public String chooseServerAlias(String t, Principal[] i, Socket s) { return null; }
+            @Override public String[] getServerAliases(String t, Principal[] i) { return null; }
+        };
+        X509TrustManager any = new X509TrustManager() {
+            @Override public void checkClientTrusted(X509Certificate[] c, String t) { }
+            @Override public void checkServerTrusted(X509Certificate[] c, String t) { }
+            @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+        };
+        SSLContext x = SSLContext.getInstance("TLSv1.3");
+        x.init(new KeyManager[]{km}, new TrustManager[]{any}, new SecureRandom());
+        SSLSocket t = (SSLSocket) x.getSocketFactory().createSocket(s, "127.0.0.1", s.getPort(), true);
+        t.startHandshake();
+        s = t;
+        streams();
+    }
+
+    private static X509Certificate certificate(PrivateKey key, PublicKey pub) throws Exception {
+        final byte[] alg = der(0x30, hex("06092a864886f70d01010b"), hex("0500"));  // sha256WithRSAEncryption
+        final byte[] name = der(0x30, der(0x31, der(0x30, hex("0603550403"), der(0x0c, "fg".getBytes(StandardCharsets.UTF_8)))));
+        final byte[] valid = der(0x30, der(0x17, "200101000000Z".getBytes(StandardCharsets.UTF_8)), der(0x18, "20991231235959Z".getBytes(StandardCharsets.UTF_8)));
+        final byte[] body = der(0x30, hex("a003020102"), hex("020101"), alg, name, valid, name, pub.getEncoded());
+        Signature g = Signature.getInstance("SHA256withRSA");
+        g.initSign(key);
+        g.update(body);
+        final byte[] all = der(0x30, body, alg, der(0x03, new byte[1], g.sign()));
+        return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(all));
+    }
+
+    private static byte[] der(int tag, byte[]... parts) {
+        int n = 0;
+        for (byte[] p : parts) n += p.length;
+        ByteBuffer b = ByteBuffer.allocate(n + 4);
+        b.put((byte) tag);
+        if (n < 128) b.put((byte) n);
+        else if (n < 256) b.put((byte) 0x81).put((byte) n);
+        else b.put((byte) 0x82).putShort((short) n);
+        for (byte[] p : parts) b.put(p);
+        return java.util.Arrays.copyOf(b.array(), b.position());
+    }
+
+    private static byte[] hex(String s) {
+        byte[] b = new byte[s.length() / 2];
+        for (int i = 0; i < b.length; ++i) b[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
+        return b;
+    }
+
+    // ---- the key ----
+
+    private static KeyStore store() throws Exception {
+        KeyStore s = KeyStore.getInstance("AndroidKeyStore");
+        s.load(null);
+        return s;
+    }
+
+    /** The key with its certificate. Made when there is none. */
+    private static synchronized KeyStore.PrivateKeyEntry key(Context c) throws Exception {
+        final KeyStore s = store();
+        final File old = new File(c.getFilesDir(), "adbkey");  // up to 0.4 it was a file: move it, so that nobody has to register again
+        if (old.exists()) {
+            final PrivateKey k = KeyFactory.getInstance("RSA").generatePrivate(new PKCS8EncodedKeySpec(Files.readAllBytes(old.toPath())));
+            final RSAPrivateCrtKey r = (RSAPrivateCrtKey) k;
+            final PublicKey pub = KeyFactory.getInstance("RSA").generatePublic(new RSAPublicKeySpec(r.getModulus(), r.getPublicExponent()));
+            s.setEntry(KEY, new KeyStore.PrivateKeyEntry(k, new X509Certificate[]{certificate(k, pub)}), new KeyProtection.Builder(USE)
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256).setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(false).build());
+            if (!old.delete()) throw new IOException("cannot remove the old key file");
+        }
+        if (!s.containsAlias(KEY)) {
+            KeyPairGenerator g = KeyPairGenerator.getInstance("RSA", "AndroidKeyStore");
+            g.initialize(new KeyGenParameterSpec.Builder(KEY, USE).setKeySize(2048)
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256).setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(false).build());
+            g.generateKeyPair();
+        }
+        return (KeyStore.PrivateKeyEntry) s.getEntry(KEY, null);
+    }
+
+    /** What the device still lists as allowed is worth nothing without the key. */
+    static synchronized void forget(Context c) throws Exception {
+        new File(c.getFilesDir(), "adbkey").delete();
+        store().deleteEntry(KEY);
+    }
+
+    // adb's own format of a public key
+    private static String text(RSAPublicKey k) {
+        final BigInteger n = k.getModulus(), word = BigInteger.ONE.shiftLeft(32);
+        ByteBuffer b = ByteBuffer.allocate(4 + 4 + 256 + 256 + 4).order(ByteOrder.LITTLE_ENDIAN);
+        b.putInt(64).putInt(word.subtract(n.modInverse(word)).intValue());
+        little(b, n);
+        little(b, BigInteger.ONE.shiftLeft(4096).mod(n));
+        b.putInt(k.getPublicExponent().intValue());
+        return Base64.encodeToString(b.array(), Base64.NO_WRAP);
+    }
+
+    private static void little(ByteBuffer b, BigInteger v) {
+        final byte[] x = v.toByteArray();
+        for (int i = 0; i < 256; ++i) b.put(i < x.length ? x[x.length - 1 - i] : 0);
+    }
+}

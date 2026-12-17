@@ -1,0 +1,258 @@
+package local.fg.control;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import java.util.Locale;
+
+public class MainActivity extends Activity {
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private TextView state, detail, how;
+    private Button connect;
+    private LinearLayout col, help;
+    private RadioGroup mode;
+    private Button games, withdraw;
+    private Switch auto;
+    private TextView rights, autoAbout;
+    private boolean filling;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Ui.window(this);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setFitsSystemWindows(true);
+        FrameLayout center = new FrameLayout(this);
+        col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        final int p = Ui.dp(scroll, 20);
+        col.setPadding(p, p, p, p);
+        center.addView(col, new FrameLayout.LayoutParams(wide(), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+        scroll.addView(center);
+        setContentView(scroll);
+
+        TextView name = Ui.text(this, "프레임 보간", 24, Ui.TEXT);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(name);
+
+        LinearLayout now = Ui.card(this, col);
+        state = Ui.text(this, "", 20, Ui.TEXT);
+        state.setTypeface(Typeface.DEFAULT_BOLD);
+        detail = Ui.text(this, "", 14, Ui.DIM);
+        now.addView(state);
+        now.addView(detail);
+        Ui.gap(detail, 4);
+
+        help = Ui.card(this, col);
+        help.addView(Ui.title(this, "연결하는 방법"));
+        how = Ui.text(this, "", 14, Ui.TEXT);
+        help.addView(how);
+        Ui.gap(how, 6);
+        connect = button(help, "지금 연결");
+        connect.setOnClickListener(v -> {
+            if (!Starter.busy) new Thread(() -> Starter.start(getApplicationContext())).start();
+        });
+
+        LinearLayout when = Ui.card(this, col);
+        when.addView(Ui.title(this, "언제 켤까요"));
+        mode = new RadioGroup(this);
+        radio("끄기", Broker.OFF);
+        radio("항상 켜기", Broker.ON);
+        radio("선택한 게임에서만 켜기", Broker.GAMES);
+        when.addView(mode);
+        Ui.gap(mode, 4);
+        games = button(when, "게임 고르기");
+        games.setOnClickListener(v -> startActivity(new Intent(this, GamesActivity.class)));
+        mode.setOnCheckedChangeListener((g, id) -> {
+            if (filling) return;
+            Link.mode(id - 100);
+            refresh();
+        });
+
+        LinearLayout set = Ui.card(this, col);
+        set.addView(Ui.title(this, "설정"));
+        toggle(set, "프레임 표시창", "보간된 초당 프레임 수를 게임 위에 보여 줍니다. 손가락으로 끌어 옮길 수 있고 자리는 기억됩니다.", "fps", Link.fps());
+        auto = toggle(set, "자동으로 연결", "", "auto", false);
+        autoAbout = (TextView) set.getChildAt(set.getChildCount() - 1);
+        toggle(set, "120Hz 유지", "기기가 뜨겁거나 게임에 따라 시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 보간하는 동안 120Hz를 지키지만, 더 뜨거울 수 있습니다.", "hold", Link.hold());
+        toggle(set, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
+        toggle(set, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 조작이 늦게 느껴지면 꺼 보세요.", "even", Link.even());
+        toggle(set, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
+        toggle(set, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
+        TextView note = Ui.text(this, "보간이 켜져 있는 동안 화면 아래의 제스처 막대가 숨겨지고, 꺼지면 돌아옵니다.", 13, Ui.DIM);
+        set.addView(note);
+        Ui.gap(note, 10);
+
+        LinearLayout own = Ui.card(this, col);
+        own.addView(Ui.title(this, "권한과 등록"));
+        rights = Ui.text(this, "", 14, Ui.TEXT);
+        own.addView(rights);
+        Ui.gap(rights, 6);
+        withdraw = button(own, "자동 연결 등록 해제");
+        Ui.gap(withdraw, 10);
+        withdraw.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("자동 연결 등록을 해제할까요?")
+                .setMessage("adb 열쇠를 지우고 시스템 설정 변경 권한을 돌려줍니다. 지금 연결은 기기를 끌 때까지 유지됩니다. 그 뒤에는 PC의 설치도구로 연결해야 합니다.")
+                .setPositiveButton("해제", (d, w) -> new Thread(() -> Starter.withdraw(getApplicationContext())).start())
+                .setNegativeButton("취소", null).show());
+        enroll(getIntent());
+    }
+
+    private static String right(String name, boolean on, String about) {
+        return name + ": " + (on ? "있음" : "없음") + "\n" + about;
+    }
+
+    private int wide() {
+        return Math.min(getResources().getDisplayMetrics().widthPixels, Ui.dp(col, 640));
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        col.getLayoutParams().width = wide();
+        col.requestLayout();
+    }
+
+    private Button button(LinearLayout into, String s) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(Ui.TEXT);
+        b.setTextSize(16);
+        b.setMinHeight(Ui.dp(into, 48));
+        b.setBackgroundTintList(ColorStateList.valueOf(0xFF2B3B38));
+        into.addView(b);
+        return b;
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        enroll(i);
+    }
+
+    // sent by start.py --auto
+    private void enroll(Intent i) {
+        final int port = i.getIntExtra("enroll", 0);
+        i.removeExtra("enroll");
+        if (port == 5555 && !Starter.busy) new Thread(() -> Starter.enroll(getApplicationContext(), port)).start();
+    }
+
+    private void radio(String s, int m) {
+        RadioButton r = new RadioButton(this);
+        r.setId(100 + m);
+        r.setText(s);
+        r.setTextSize(17);
+        r.setTextColor(Ui.TEXT);
+        r.setButtonTintList(Ui.tint());
+        r.setMinHeight(Ui.dp(mode, 48));
+        mode.addView(r, new RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private Switch toggle(LinearLayout into, String s, String about, String key, boolean on) {
+        Switch w = new Switch(this);
+        w.setText(s);
+        w.setTextSize(17);
+        w.setTextColor(Ui.TEXT);
+        w.setMinHeight(Ui.dp(into, 48));
+        w.setChecked(on);
+        w.setThumbTintList(Ui.tint());
+        w.setOnCheckedChangeListener((v, c) -> {
+            if (!filling) Link.set(key, c);
+        });
+        into.addView(w, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        into.addView(Ui.text(this, about, 13, Ui.DIM));
+        return w;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!Link.alive() && !Starter.busy) Starter.schedule(this);
+        poll.run();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        main.removeCallbacks(poll);
+    }
+
+    private final Runnable poll = new Runnable() {
+        @Override
+        public void run() {
+            refresh();
+            main.postDelayed(this, 1000);
+        }
+    };
+
+    private void refresh() {
+        final boolean known = Starter.enrolled();
+        filling = true;  // the tile may have changed it
+        mode.check(100 + Link.mode());
+        auto.setChecked(known && Link.auto());
+        filling = false;
+        final int n = Link.games().size();
+        games.setText(n == 0 ? "게임 고르기" : "게임 고르기 (" + n + "개 선택됨)");
+        final Bundle s = Link.status();
+        auto.setEnabled(known);
+        autoAbout.setText(known ? "기기를 켠 뒤 와이파이에 연결되면 알아서 준비합니다. 무선 디버깅을 잠깐 켰다가 끕니다." : "PC의 설치도구에서 자동 연결을 등록하면 쓸 수 있습니다.");
+        withdraw.setVisibility(known ? View.VISIBLE : View.GONE);
+        withdraw.setEnabled(!Starter.busy);
+        rights.setText(String.join("\n\n",
+                right("보간 프로그램 (adb 권한)", s != null, "화면을 읽고 보간한 화면을 띄웁니다. 이 앱의 요청만 받고, 기기를 끄거나 앱을 지우면 끝납니다."),
+                right("자동 연결용 adb 열쇠", known, "adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 보간 프로그램을 시작하는 데만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다."),
+                right("시스템 설정 변경", Starter.allowed(this), "자동으로 연결할 때 무선 디버깅을 잠깐 켰다 끄는 데 씁니다."),
+                right("다른 앱 위에 표시", Settings.canDrawOverlays(this), "프레임 표시창을 손가락으로 옮기는 데 씁니다."),
+                right("네트워크", true, "이 기기의 adb에 접속하는 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.")));
+        help.setVisibility(s == null ? View.VISIBLE : View.GONE);
+        if (s == null) {
+            how.setText(known ? "와이파이에 연결되어 있으면 '지금 연결'을 누르세요. '자동으로 연결'이 켜져 있으면 기기를 켠 뒤 저절로 연결됩니다."
+                    : "PC로 연결해야 합니다. USB 디버깅을 켠 채 PC에 연결하고 PC의 프레임보간 설치도구에서 설치를 누르세요. 자동 연결을 등록하지 않았다면 기기를 켤 때마다 설치도구에서 '지금 USB로 연결'을 누르면 됩니다.");
+            connect.setVisibility(known ? View.VISIBLE : View.GONE);
+            connect.setEnabled(!Starter.busy);
+            if (Starter.busy) say("연결하는 중", known ? "" : "화면에 뜬 창에서 '항상 허용'을 선택하세요.", Ui.TEXT);
+            else say("연결되지 않음", Starter.problem.isEmpty() ? "보간을 켜려면 먼저 연결해야 합니다." : Starter.problem, Ui.WARN);
+        } else if (!s.getBoolean("running")) {
+            final String why = s.getString("message", "");
+            if (Link.mode() == Broker.OFF) say("꺼짐", "연결되어 있습니다.", Ui.TEXT);
+            else if (!why.isEmpty()) say("켜지 못함", why, Ui.WARN);
+            else if (Link.mode() == Broker.ON) say("켜는 중", "", Ui.TEXT);
+            else say("대기 중", n == 0 ? "아직 고른 게임이 없습니다." : "선택한 게임이 앞에 오면 켜집니다.", Ui.TEXT);
+        } else {
+            final String stat = s.getString("stat", "");
+            final int heat = s.getInt("heat");
+            final String hot = heat == 2 ? "\n기기가 뜨겁습니다. 120Hz를 유지하고 있습니다." : heat == 1 ? "\n기기가 뜨거워 화면이 60Hz로 제한되었습니다." : "";
+            final double in = Link.number(stat, "in_fps"), out = Link.number(stat, "out_fps");
+            if (Link.number(stat, "rest") == 1) say("쉬는 중", "화면이 이미 부드러워서 보간하지 않습니다." + hot, Ui.ACCENT);
+            else if (in >= 10) say(String.format(Locale.KOREA, "켜짐  %.0f → %.0f fps", in, out), String.format(Locale.KOREA, "화면 지연 %.0f ms, 늦은 프레임 %.1f%%",
+                    Link.number(stat, "stamp_to_real_ms"), Link.number(stat, "late")) + hot, Ui.ACCENT);
+            else say("켜짐", "화면이 움직이면 보간합니다." + hot, Ui.ACCENT);
+        }
+    }
+
+    private void say(String a, String b, int color) {
+        state.setText(a);
+        state.setTextColor(color);
+        detail.setText(b);
+    }
+}

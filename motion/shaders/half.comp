@@ -1,0 +1,7 @@
+// Pyramid step: one bilinear tap = 2x2 mean. T0 source; i[0] = dst w, h
+layout(set = 0, binding = 4, r16f) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    imageStore(O0, g, vec4(textureLod(T0, (vec2(g) + 0.5) / vec2(pc.i[0].xy), 0.0).r));
+}

@@ -1,0 +1,134 @@
+"""Execution plan for the mobile (image based) interpolator. Data only; replayed by ../engine/engine.hpp in
+the app and by android/fg_img_host.cpp for measurements.
+
+Images: (format, w, h). Image 0 = A, 1 = B, 2 = output.
+"""
+import math
+from dataclasses import dataclass, field
+
+KERNELS = ['luma', 'half', 'search', 'search4', 'search5', 'search6', 'search8', 'median', 'occl', 'synth', 'keep', 'pack', 'search4p']
+# searchN = search.comp with the sample count fixed at compile time, p = reads packed luma
+RGBA8, R16F, RGBA16F = 0, 1, 2
+
+
+@dataclass
+class Dispatch:
+    kernel: str
+    w: int
+    h: int
+    tex: list
+    out: int
+    i: list
+    f: list = field(default_factory=list)
+    barrier: bool = True
+
+
+@dataclass
+class Mark:
+    name: str
+
+
+@dataclass
+class Plan:
+    W: int
+    H: int
+    images: list
+    ops: list
+
+
+# the first version (3.6 ms on the Duo, more double images)
+FAST = dict(S=8, lam_parent=0.01, steps=1, history=False, static=0.0, cap=1e4, detail=0.0, soft=0.0)
+
+# motion searched at 2/3 of the usual size, the picture itself still made at full size
+LIGHT = dict(light=True)
+
+
+def analysis(W, H, light=False):
+    """Size of the motion search: 1/3 of the picture, so 640x360 for 1080p. Larger screens get about the same, not more."""
+    n = 4 if W * H > 3000000 else 3
+    return 2 / (3 * n) if light else 1 / n
+
+
+def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4.0, lam=0.004, lam_parent=0.006, neighbours=4, steps=2,
+          refine=2, median=True, occl=False, fb_level=1, fb_S=8, fb_thr=1.0, fb_soft=1.0, occl_k=0.06,
+          fixed=True, fallback=True, gate0=0.6, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.02, detail=0.0, packed=True, soft=2.0, around=0.75):
+    """S and stride may be lists: one entry per pyramid level, finest first."""
+    scale = scale or analysis(W, H, light)
+    imgs, ops = [], []
+    Sl = list(S) if isinstance(S, (list, tuple)) else [S] * levels
+    st = list(stride) if isinstance(stride, (list, tuple)) else [stride] * levels
+
+    def image(fmt, w, h):
+        imgs.append((fmt, w, h))
+        return len(imgs) - 1
+
+    A, B, OUT = (image(RGBA8, W, H) for _ in range(3))
+    sizes = [(int(round(W * scale)), int(round(H * scale)))]
+    for _ in range(levels - 1):
+        sizes.append((max(8, sizes[-1][0] // 2), max(8, sizes[-1][1] // 2)))
+    L = [[image(R16F, *s) for s in sizes] for _ in range(2)]
+    for k, src in enumerate((A, B)):
+        ops.append(Dispatch('luma', *sizes[0], [src], L[k][0], [*sizes[0], W, H], barrier=k == 1))
+    for l in range(1, levels):
+        for k in range(2):
+            ops.append(Dispatch('half', *sizes[l], [L[k][l - 1]], L[k][l], [*sizes[l]], barrier=k == 1))
+    if packed:
+        assert N == 4 and fixed and set(st) == {4.0}
+        P = [[image(RGBA8, *s) for s in sizes] for _ in range(2)]
+        for l in range(levels):
+            for k in range(2):
+                ops.append(Dispatch('pack', *sizes[l], [L[k][l]], P[k][l], [*sizes[l]], barrier=k == 1 and l == levels - 1))
+        L = P
+    ops.append(Mark('pyramid'))
+
+    def grid(l, s):
+        return tuple(math.ceil(v / s) for v in sizes[l])
+
+    hist = image(RGBA16F, *grid(0, Sl[0])) if history else None
+
+    def estimate(jobs, last, sl, sub, hist=None):
+        """jobs: list of (a, b, sa, sb) run side by side; returns their fields at level `last`."""
+        cur = [None] * len(jobs)
+        for l in range(levels - 1, last - 1, -1):
+            s = sl[l]
+            gw, gh = grid(l, s)
+            for phase in (['search'] + (['median'] if median else []) + (['refine'] if l == last and sub else [])):
+                for n, (a, b, sa, sb) in enumerate(jobs):
+                    o = image(RGBA16F, gw, gh)
+                    done = n == len(jobs) - 1
+                    if phase == 'median':
+                        ops.append(Dispatch('median', gw, gh, [cur[n]], o, [gw, gh], barrier=done))
+                    else:
+                        fine = phase == 'refine'
+                        has = cur[n] is not None
+                        sb_ = s if fine or not has else sl[l + 1]
+                        bw, bh = (gw, gh) if fine or not has else grid(l + 1, sb_)
+                        use = hist is not None and not fine
+                        ratio = 1.0 if fine else 0.5
+                        ops.append(Dispatch('search4p' if packed else f'search{N}' if fixed else 'search', gw, gh, [L[a][l], L[b][l], cur[n] if has else L[a][l], hist if use else L[a][l]], o,
+                                            [gw, gh, *sizes[l], bw, bh, int(has), int(not fine),
+                                             N, 0 if fine or not has else neighbours, sub if fine else steps, int(use)],
+                                            [s, ratio * s / sb_, 1 / ratio, st[l], sa, sb, 0.0 if fine else lam,
+                                             0.0 if fine else lam_parent, 0.5 if fine else 1.0, 0.5 ** l,
+                                             *(2 ** l / (sl[0] * g) for g in grid(0, sl[0])), cap, lam_hist], barrier=done))
+                    cur[n] = o
+        return cur
+
+    V, = estimate([(0, 1, -1.0, 1.0)], 0, Sl, refine, hist)
+    ops.append(Mark('motion'))
+    OC, ouv = V, (1.0, 1.0)
+    if occl:
+        K, J = estimate([(0, 1, 0.0, 1.0), (1, 0, 0.0, 1.0)], fb_level, [fb_S] * levels, 0)
+        gw, gh = grid(fb_level, fb_S)
+        OC = image(RGBA16F, gw, gh)
+        ops.append(Dispatch('occl', gw, gh, [K, J], OC, [gw, gh], [fb_S, fb_thr, fb_soft]))
+        ouv = (sizes[fb_level][0] / (fb_S * gw), sizes[fb_level][1] / (fb_S * gh))
+    ops.append(Mark('occlusion'))
+    (aw, ah), (gw, gh) = sizes[0], grid(0, Sl[0])
+    ops.append(Dispatch('synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback)],
+                        [aw / (Sl[0] * gw), ah / (Sl[0] * gh), 1 / aw, 1 / ah, *ouv, occl_k, gate0, gate1, gate_floor, static, static_floor, detail, soft, around]))
+    ops.append(Mark('synthesis'))
+    if history:
+        ops.append(Dispatch('keep', gw, gh, [V], hist, [gw, gh], [0.0, 0.0, Sl[0]]))
+        ops.append(Mark('history'))
+    return Plan(W, H, imgs, ops)

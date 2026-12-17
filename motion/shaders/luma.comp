@@ -1,0 +1,12 @@
+// RGBA8 -> luma at analysis size. Four bilinear taps reproduce the exact box mean for integer ratios 2 and 3.
+// T0 source; i[0] = dst w, h, src w, h
+layout(set = 0, binding = 4, r16f) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    vec2 ds = vec2(pc.i[0].xy), ss = vec2(pc.i[0].zw), ratio = ss / ds;
+    vec2 c = (vec2(g) + 0.5) / ds, o = 0.5 * max(ratio - 1.0, 0.0) / ss * (ratio.x > 2.5 ? 2.0 / 3.0 : 1.0);
+    mediump vec3 s = textureLod(T0, c + vec2(-o.x, -o.y), 0.0).rgb + textureLod(T0, c + vec2(o.x, -o.y), 0.0).rgb +
+                     textureLod(T0, c + vec2(-o.x, o.y), 0.0).rgb + textureLod(T0, c + o, 0.0).rgb;
+    imageStore(O0, g, vec4(dot(s, LUMA) * 0.25));
+}

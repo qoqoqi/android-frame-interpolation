@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>프레임 보간 사용 설명서</title>
+<style>
+  :root { --bg: #f4f7f6; --card: #fff; --text: #172522; --dim: #526561; --line: #d3dedb; --accent: #0b6e65; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0e1514; --card: #18211f; --text: #e6edeb; --dim: #a5b7b3; --line: #2b3b38; --accent: #4dd0c4; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.7 "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+  main { max-width: 820px; margin: 0 auto; padding: 48px 20px 80px; }
+  h1 { font-size: 34px; line-height: 1.25; margin: 0 0 8px; }
+  h2 { font-size: 23px; line-height: 1.35; margin: 56px 0 12px; padding-top: 20px; border-top: 1px solid var(--line); }
+  h3 { font-size: 18px; margin: 28px 0 4px; }
+  p, ul, ol { margin: 8px 0 14px; }
+  li { margin: 6px 0; }
+  .lead { color: var(--dim); font-size: 18px; margin-bottom: 24px; }
+  a { color: var(--accent); }
+  nav ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; }
+  figure { margin: 18px 0 24px; }
+  img { max-width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 8px; }
+  figcaption { color: var(--dim); font-size: 15px; margin-top: 6px; }
+  .note { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 18px 0; }
+  .wide { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 520px; background: var(--card); }
+  th, td { text-align: left; vertical-align: top; padding: 10px 14px; border: 1px solid var(--line); }
+  th { font-weight: 700; }
+  td:first-child { width: 34%; }
+</style>
+</head>
+<body>
+<main>
+<h1>프레임 보간 사용 설명서</h1>
+<p class="lead">게임 화면의 프레임 사이에 새 프레임을 만들어 넣어, 30fps는 60fps로, 60fps는 120fps로 부드럽게 보여 주는 앱입니다. 루팅은 필요 없습니다.</p>
+
+<nav aria-label="차례"><ul>
+  <li><a href="#need">준비물</a></li><li><a href="#install">설치</a></li><li><a href="#play">게임에서 쓰기</a></li><li><a href="#fps">프레임 표시창</a></li><li><a href="#settings">설정</a></li><li><a href="#daily">기기를 껐다 켰을 때</a></li><li><a href="#trouble">문제가 생겼을 때</a></li><li><a href="#remove">업데이트와 삭제</a></li><li><a href="#know">알아 둘 점</a></li>
+</ul></nav>
+
+<h2 id="need">준비물</h2>
+<ul>
+  <li><b>기기</b>: Android 12 이상, 64비트 ARM. 화면 크기는 가리지 않습니다. 실제 기기는 Retroid Pocket Duo, Retroid Pocket Nova, 레노버 태블릿(TB324ZC)에서 확인했고, 다른 기기에서는 GPU나 제조사 설정에 따라 켜지지 않을 수 있습니다.</li>
+  <li><b>PC</b>: Windows 10 또는 11. 설치할 때 씁니다. 자동 연결을 등록하지 않으면 기기를 켤 때마다 한 번 필요합니다. 따로 깔 프로그램은 없습니다.</li>
+  <li><b>USB 케이블과 와이파이</b>: 케이블은 데이터 전송이 되는 것이어야 합니다.</li>
+</ul>
+
+<h2 id="install">설치</h2>
+<p>1번과 2번은 기기마다 한 번만 합니다. 3번은 원할 때만 합니다.</p>
+<h3>1. 기기에서 USB 디버깅 켜기</h3>
+<ol>
+  <li>기기의 설정에서 휴대전화 정보로 들어가 <b>빌드 번호</b>를 7번 누릅니다. 개발자 옵션이 생깁니다.</li>
+  <li>설정 → 시스템 → 개발자 옵션에서 <b>USB 디버깅</b>을 켭니다.</li>
+</ol>
+<h3>2. 설치 도구 실행</h3>
+<ol>
+  <li>받은 폴더에서 <b>프레임보간 설치도구</b>를 더블클릭합니다. <code>adb</code> 폴더는 같은 자리에 그대로 두세요.</li>
+  <li>케이블로 기기를 연결합니다. 기기에 USB 디버깅 허용 창이 뜨면 <b>항상 허용</b>을 체크하고 허용합니다.</li>
+  <li>1번에 기기 이름이 나오면 <b>설치</b>를 누릅니다.</li>
+</ol>
+<p>"끝났습니다"가 나오면 케이블을 뽑고 써도 됩니다. 이 연결은 기기를 끄거나 다시 시작할 때까지 유지됩니다.</p>
+<h3 id="auto">3. 자동 연결 등록 (선택)</h3>
+<p>기기를 다시 켜도 PC 없이 쓰고 싶을 때만 하세요.</p>
+<div class="wide"><table>
+  <thead><tr><th scope="col">방법</th><th scope="col">기기를 다시 켠 뒤</th><th scope="col">앱이 계속 갖는 것</th></tr></thead>
+  <tbody>
+    <tr><td>등록하지 않음</td><td>USB로 꽂고 설치 도구에서 <b>지금 USB로 연결</b>을 누릅니다.</td><td>강한 권한을 남기지 않습니다.</td></tr>
+    <tr><td>등록함</td><td>와이파이에 연결되면 스스로 준비합니다.</td><td>adb로 할 수 있는 일을 모두 할 수 있는 열쇠와 시스템 설정 변경 권한</td></tr>
+  </tbody>
+</table></div>
+<ol>
+  <li>기기를 와이파이에 연결합니다. 등록하는 동안 디버깅 포트가 열리므로 공용 와이파이는 피하세요.</li>
+  <li>설치 도구 3번에서 <b>등록</b>을 누릅니다.</li>
+  <li>기기에 허용 창이 뜨면 <b>항상 허용</b>을 체크하고 허용합니다. 창은 두 번까지 뜰 수 있습니다.</li>
+</ol>
+<p>등록은 앱의 <b>권한과 등록</b>에서 언제든 해제할 수 있습니다. 해제하면 열쇠가 지워지고 시스템 설정 변경 권한도 없어집니다.</p>
+<figure><img src="tool.png" alt="설치 도구 창. 기기를 USB로 연결, 설치, 자동 연결 등록(선택), 기기에서 사용의 네 단계가 있다."><figcaption>4번에 "준비되었습니다"가 나오면 쓸 수 있습니다. 3번은 비어 있어도 됩니다.</figcaption></figure>
+
+<h2 id="play">게임에서 쓰기</h2>
+<ol>
+  <li>기기에서 <b>프레임 보간</b> 앱을 엽니다.</li>
+  <li><b>게임 고르기</b>를 눌러 보간을 쓸 게임에 체크합니다. 에뮬레이터 게임은 에뮬레이터 앱(예: RetroArch)을 고릅니다.</li>
+  <li><b>선택한 게임에서만 켜기</b>를 누릅니다.</li>
+  <li>게임을 켭니다. 1~2초 뒤 보간이 시작되고, 게임에서 나가면 꺼집니다.</li>
+</ol>
+<figure><img src="app.png" alt="프레임 보간 앱의 첫 화면. 맨 위에 현재 상태가 있고 그 아래에 끄기, 항상 켜기, 선택한 게임에서만 켜기 가운데 하나를 고르는 칸과 게임 고르기 버튼이 있다."><figcaption>맨 위 칸이 지금 상태입니다. 보간 중에는 fps와 화면 지연이 나옵니다.</figcaption></figure>
+<p>빠른 설정에 <b>프레임 보간</b> 타일을 추가하면 게임 중에도 바로 켜고 끌 수 있습니다. 빠른 설정을 펼친 뒤 편집(연필 모양)에서 추가하세요.</p>
+
+<h2 id="fps">프레임 표시창</h2>
+<figure><img src="fps.png" width="280" alt="프레임 표시창. 큰 글씨로 119 fps, 그 아래 작은 글씨로 원본 118이라고 쓰여 있다."><figcaption>큰 숫자가 보간된 뒤 화면에 나가는 프레임, 작은 숫자가 게임의 원본 프레임입니다.</figcaption></figure>
+<ul>
+  <li>손가락으로 끌면 옮겨집니다. 자리는 기억됩니다.</li>
+  <li>표시창이 있는 자리의 터치는 게임에 전달되지 않습니다. 터치 버튼이 없는 곳에 두세요.</li>
+  <li>앱의 설정에서 <b>프레임 표시창</b>을 끄면 사라집니다.</li>
+</ul>
+
+<h2 id="settings">설정</h2>
+<figure><img src="settings.png" alt="앱의 설정 칸. 프레임 표시창, 자동으로 연결, 120Hz 유지, 가벼운 처리, 간격 고르게, 안정 우선, 동작 표시 스위치가 있다."></figure>
+<div class="wide"><table>
+  <thead><tr><th scope="col">설정</th><th scope="col">하는 일</th></tr></thead>
+  <tbody>
+    <tr><td>프레임 표시창</td><td>보간 전후의 fps를 게임 위에 보여 줍니다.</td></tr>
+    <tr><td>자동으로 연결</td><td>기기를 켠 뒤 와이파이에 연결되면 앱이 스스로 준비합니다. <a href="#auto">자동 연결을 등록</a>한 기기에서만 켤 수 있습니다.</td></tr>
+    <tr><td>120Hz 유지</td><td>기기가 많이 뜨겁거나 게임에 따라 시스템이 화면을 60Hz로 묶을 때가 있습니다. 그러면 60fps 게임은 보간할 자리가 없어집니다. 켜 두면 보간하는 동안 120Hz를 지킵니다. 처음부터 켜져 있습니다.</td></tr>
+    <tr><td>가벼운 처리</td><td>움직임을 더 작은 크기로 계산해 GPU 부담을 항상 줄입니다. 화면 해상도는 그대로이고, 움직이는 부분의 화질이 조금 떨어집니다. 꺼 두어도 GPU가 바빠 프레임이 밀리면 앱이 스스로 잠시 가볍게 처리하고, 여유가 생기면 되돌립니다. 게임이 계속 무겁거나 기기가 뜨거우면 켜 두세요.</td></tr>
+    <tr><td>간격 고르게</td><td>게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 처음부터 켜져 있습니다. 조작이 늦게 느껴지면 꺼 보세요.</td></tr>
+      <tr><td>안정 우선</td><td>평소에는 앱이 지연을 가능한 만큼 줄입니다. 화면이 가끔 걸리면 켜 보세요. 지연이 조금 늘고 여유가 생깁니다.</td></tr>
+    <tr><td>동작 표시</td><td>왼쪽 위에 흰 네모가 나옵니다. 2개면 보간 중, 1개면 원본을 그대로 보여 주는 중입니다.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="daily">기기를 껐다 켰을 때</h2>
+<p><b>자동 연결을 등록했다면</b> 따로 할 일은 없습니다. 기기가 와이파이에 연결되면 몇 초 안에 앱이 스스로 준비합니다.</p>
+<p><b>등록하지 않았다면</b> PC에 USB로 꽂고 설치 도구에서 <b>지금 USB로 연결</b>을 누르세요. 와이파이는 없어도 됩니다.</p>
+<div class="note"><b>USB 디버깅은 계속 켜 두세요.</b> 끄면 연결도 끊깁니다. 기기를 켠 뒤 처음 한 번은 와이파이가 있어야 합니다.</div>
+
+<h2 id="trouble">문제가 생겼을 때</h2>
+<div class="wide"><table>
+  <thead><tr><th scope="col">증상</th><th scope="col">해 볼 일</th></tr></thead>
+  <tbody>
+    <tr><td>설치 도구가 기기를 찾지 못함</td><td>USB 디버깅이 켜져 있는지, 기기에 허용 창이 떠 있지 않은지 보세요. 그래도 안 되면 케이블이나 USB 포트를 바꿔 보세요.</td></tr>
+    <tr><td>"Windows의 PC 보호" 창이 뜸</td><td>개인이 만든 서명 없는 프로그램이라 나올 수 있습니다. '추가 정보'를 누르고 '실행'을 누르세요.</td></tr>
+    <tr><td>앱에 "연결되지 않음"</td><td>자동 연결을 등록했다면 와이파이에 연결한 뒤 앱에서 <b>지금 연결</b>을 누르세요. 등록하지 않았다면 설치 도구에서 <b>지금 USB로 연결</b>을 누르세요. USB 디버깅도 확인하세요.</td></tr>
+    <tr><td>"처음 등록을 다시 해" 달라고 나옴</td><td>PC에 연결하고 설치 도구에서 3번의 <b>등록</b> 또는 <b>다시 등록</b>을 누르세요.</td></tr>
+    <tr><td>와이파이 없이 써야 함</td><td>PC에 연결하고 설치 도구에서 <b>지금 USB로 연결</b>을 누르세요. 기기를 다시 켤 때까지 쓸 수 있습니다.</td></tr>
+    <tr><td>게임에서 켜지지 않음</td><td>'게임 고르기'에 그 게임이 체크되어 있는지 보세요. 앱 맨 위에 "켜지 못함"과 이유가 나오면 그 기기를 지원하지 못하는 것일 수 있습니다.</td></tr>
+    <tr><td>앱에 "쉬는 중"이라고 나옴</td><td>화면이 이미 부드러워(120Hz에서 초당 86장 이상) 보간하지 않는 것입니다. 게임이 60fps 안팎으로 나오면 다시 시작합니다.</td></tr>
+      <tr><td>화면이 가끔 걸림</td><td>앱에 나오는 '늦은 프레임'이 많은 상태가 이어지면 <b>가벼운 처리</b>를, 그래도 걸리면 <b>안정 우선</b>을 켜세요. 게임의 원본 프레임이 들쭉날쭉하면 <b>간격 고르게</b>가 켜져 있는지 보세요. 게임이 크게 느려지는 것은 보간으로 없어지지 않습니다.</td></tr>
+    <tr><td>앱에 "기기가 뜨겁습니다"라고 나옴</td><td>120Hz를 지키는 중입니다. 손에 쥐기 뜨거우면 <b>120Hz 유지</b>를 끄거나 보간을 끄고 식히세요.</td></tr>
+    <tr><td>화면이 이상해짐</td><td>앱이나 빠른 설정 타일에서 끄세요. 화면을 껐다 켜거나 기기를 다시 시작해도 원래대로 돌아옵니다.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="remove">업데이트와 삭제</h2>
+<ul>
+  <li><b>업데이트</b>: 새 설치 도구를 실행해 <b>업데이트</b>를 누릅니다. 설정과 자동 연결 등록은 그대로 남습니다.</li>
+  <li><b>삭제</b>: 다른 앱처럼 지우면 됩니다. 기기에 풀어 둔 파일도 함께 지워집니다.</li>
+  <li>더 쓰지 않을 거라면 개발자 옵션에서 <b>USB 디버깅 권한 승인 취소</b>를 누르고 USB 디버깅을 끄세요.</li>
+</ul>
+
+<h2 id="know">알아 둘 점</h2>
+<ul>
+  <li><b>지연</b>: 다음 프레임을 기다려야 하므로 화면이 조금 늦게 나옵니다. Nova에서 30fps 게임을 쟀을 때 약 38ms였습니다. 앱 첫 화면에서 지금 값을 볼 수 있습니다.</li>
+  <li><b>발열</b>: '120Hz 유지'는 화면 주사율 제한만 되돌립니다. CPU와 GPU의 속도를 낮추는 보호 장치와 과열 시 꺼지는 기능은 그대로입니다. 대신 기기가 더 오래 뜨거울 수 있습니다.</li>
+  <li><b>잔상</b>: 빠르게 움직이는 물체 주변이 번져 보일 수 있습니다.</li>
+  <li><b>제스처 막대</b>: 보간하는 동안 화면 아래의 막대가 숨겨지고, 꺼지면 돌아옵니다.</li>
+  <li><b>스크린샷</b>: 기기에 따라 보간 중에 찍은 사진에 표시창과 상태 표시줄이 빠집니다.</li>
+  <li><b>등록하는 동안의 포트</b>: 자동 연결을 등록할 때 최대 2분 남짓 디버깅 포트 5555가 네트워크에 열렸다가 닫힙니다. 공용 와이파이보다 집에서 등록하세요.</li>
+  <li><b>앱이 갖는 권한</b>: 앱의 <b>권한과 등록</b>에서 지금 무엇을 갖고 있고 어디에 쓰는지 볼 수 있습니다. 화면은 기기 안에서만 처리하고 저장하거나 보내지 않습니다.</li>
+  <li><b>디버깅을 막는 앱</b>: 일부 금융 앱이나 게임은 USB 디버깅이 켜져 있으면 실행되지 않을 수 있습니다.</li>
+</ul>
+</main>
+</body>
+</html>

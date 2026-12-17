@@ -1,0 +1,419 @@
+package local.fg.control;
+
+import android.content.AttributionSource;
+import android.content.ComponentName;
+import android.content.pm.ProviderInfo;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Parcel;
+import android.os.Process;
+import android.os.SystemClock;
+import android.system.Os;
+import android.system.OsConstants;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * Runs as the adb shell (uid 2000), started once per boot:
+ *   CLASSPATH=<apk> app_process / --nice-name=fg_broker local.fg.control.Broker <apk>
+ * Gives the app a binder and starts and stops the interpolation (../../live/Live) in a process of its own, so a crash
+ * there takes nothing else down. Only the app may call it.
+ */
+public class Broker extends Binder {
+    static final String PKG = "local.fg.control", DIR = "/data/local/tmp/fg_control";
+    static final int SET = FIRST_CALL_TRANSACTION, STATUS = SET + 1, PLACE = SET + 2, REVOKE = SET + 3;
+    static final int OFF = 0, ON = 1, GAMES = 2;
+
+    // Everything below is used on the main thread, except what status() reads.
+    final Handler main = new Handler(Looper.getMainLooper());
+    final String apk;
+    volatile int appUid = -1;
+
+    // wanted
+    int mode = OFF;
+    String lead = "auto";
+    boolean marks, fps, hold, light, even;
+    final Rate screen = new Rate();
+    float hz;               // what the interpolation knows
+    volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
+    boolean full;           // the game has as many pictures as the limited screen can show
+    boolean screenOff;      // the interfaces are missing here
+    IBinder handle;         // the touch side of the frame rate window, in the app
+    int handleW, handleH;   // the screen it was last shown for
+    String place = "";
+    List<String> games = new ArrayList<>();
+
+    // running
+    volatile java.lang.Process child;
+    int childW, childH, away;
+    final ArrayDeque<Long> crashes = new ArrayDeque<>();
+    boolean gaveUp;
+    volatile String stat = "", message = "", rate = "";
+
+    Broker(String apk) {
+        this.apk = apk;
+    }
+
+    public static void main(String[] a) throws Throwable {
+        Looper.prepareMainLooper();
+        if (Process.myUid() != 2000 && Process.myUid() != 0) throw new SecurityException("start this from adb");
+        stopOthers();
+        Broker b = new Broker(a[0]);
+        b.unpack();
+        new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start().waitFor();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            b.kill();
+            b.free();
+        }));
+        b.connect();
+        b.tick();
+        System.out.println("broker running, pid " + Process.myPid());
+        Looper.loop();
+    }
+
+    static void stopOthers() {
+        File[] all = new File("/proc").listFiles();
+        if (all == null) return;
+        for (File f : all) {
+            if (!f.getName().matches("\\d+") || Integer.parseInt(f.getName()) == Process.myPid()) continue;
+            try (InputStream in = new FileInputStream(new File(f, "cmdline"))) {
+                byte[] b = new byte[64];
+                int n = in.read(b);
+                if (n > 0 && new String(b, 0, n, StandardCharsets.UTF_8).split("\0")[0].equals("fg_broker")) Os.kill(Integer.parseInt(f.getName()), OsConstants.SIGTERM);
+            } catch (Exception ignored) {  // gone, or not ours
+            }
+        }
+    }
+
+    void unpack() throws Exception {
+        Os.umask(077);  // what runs as the shell is nobody else's to write
+        new File(DIR).mkdirs();
+        Os.chmod(DIR, 0700);
+        try (ZipFile z = new ZipFile(apk)) {
+            for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements(); ) {
+                ZipEntry f = e.nextElement();
+                if (!f.getName().startsWith("assets/live/")) continue;
+                File to = new File(DIR, new File(f.getName()).getName());
+                to.delete();
+                try (InputStream in = z.getInputStream(f); OutputStream out = new FileOutputStream(to)) {
+                    in.transferTo(out);
+                }
+            }
+        }
+    }
+
+    // ---- the app ----
+
+    // Asking for its provider starts the app process if needed and keeps it alive. When it dies we ask again.
+    void connect() {
+        try {
+            Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
+            Object holder = Class.forName("android.app.IActivityManager").getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class)
+                    .invoke(am, PKG + ".link", 0, this, "fg_broker");
+            if (holder == null) throw new IllegalStateException("the app does not answer");
+            appUid = ((ProviderInfo) holder.getClass().getField("info").get(holder)).applicationInfo.uid;
+            Object provider = holder.getClass().getField("provider").get(holder);
+            Class<?> c = Class.forName("android.content.IContentProvider");
+            ((IBinder) c.getMethod("asBinder").invoke(provider)).linkToDeath(() -> main.postDelayed(this::connect, 2000), 0);
+            Bundle x = new Bundle();
+            x.putBinder("broker", this);
+            c.getMethod("call", AttributionSource.class, String.class, String.class, String.class, Bundle.class)
+                    .invoke(provider, new AttributionSource.Builder(Process.myUid()).setPackageName("com.android.shell").build(), PKG + ".link", "broker", null, x);
+        } catch (Throwable e) {
+            System.out.println("app: " + cause(e));
+            main.postDelayed(this::connect, 5000);
+        }
+    }
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws android.os.RemoteException {
+        if (code < SET || code > REVOKE) return super.onTransact(code, data, reply, flags);
+        if (Binder.getCallingUid() != appUid) throw new SecurityException();
+        if (code == SET) {
+            final Bundle b = data.readBundle();
+            main.post(() -> set(b));
+        } else if (code == PLACE) {
+            final String p = data.readString();
+            if (p != null && p.matches("[0-9. ]{9,60}")) main.post(() -> {
+                place = p;
+                hud();
+            });
+        } else if (code == REVOKE) {
+            main.post(() -> {
+                try {
+                    new ProcessBuilder("/system/bin/pm", "revoke", PKG, "android.permission.WRITE_SECURE_SETTINGS").start().waitFor();
+                } catch (Exception e) {
+                    System.out.println("revoke: " + e);
+                }
+            });
+        } else {
+            final boolean running = child != null;
+            Bundle b = new Bundle();
+            b.putBoolean("running", running);
+            b.putString("stat", running ? stat : "");
+            b.putString("message", message);
+            b.putInt("heat", running ? heat : 0);
+            reply.writeBundle(b);
+        }
+        return true;
+    }
+
+    void set(Bundle b) {
+        final String l = "3".equals(b.getString("lead")) ? "3" : "auto";
+        final boolean restart = !lead.equals(l) || marks != b.getBoolean("marks") || light != b.getBoolean("light") || even != b.getBoolean("even");
+        mode = b.getInt("mode");
+        lead = l;
+        marks = b.getBoolean("marks");
+        fps = b.getBoolean("fps");
+        hold = b.getBoolean("hold");
+        light = b.getBoolean("light");
+        even = b.getBoolean("even");
+        final IBinder h = b.getBinder("handle");
+        if (h != handle) {
+            handle = h;
+            handleW = handleH = 0;
+        }
+        games = b.getStringArrayList("games");
+        if (games == null) games = new ArrayList<>();
+        gaveUp = false;
+        crashes.clear();
+        message = "";
+        if (restart) kill();
+        away = 2;  // no grace when the user changes something
+        update();
+        hud();
+    }
+
+    // ---- the interpolation ----
+
+    void tick() {
+        if (!new File(apk).exists()) moved();
+        update();
+        rate();
+        hud();
+        main.postDelayed(this::tick, 1000);
+    }
+
+    // A hot device is limited to 60 Hz. Either we lift that while the interpolation runs, or it has to know. Some systems also
+    // limit single games (a Lenovo tablet: Genshin Impact). At 60 Hz a 60 fps game leaves no room for new frames, so that
+    // limit is lifted, too, but only once the game was seen to fill the screen.
+    void rate() {
+        if (screenOff) return;
+        try {
+            final boolean hot = Rate.thermal() >= Rate.HOT;
+            if (child == null) {
+                screen.release();
+                if (!hot) screen.cool();
+                heat = 0;
+                hz = 0;
+                full = false;
+                return;
+            }
+            boolean held = false;
+            if (hold && full) held = full = screen.hold(false);
+            else if (hold && hot) held = screen.hold(true);
+            else if (hot) screen.release();
+            if (!hot && !held) screen.cool();
+            final float now = screen.now();
+            heat = !hot ? 0 : held ? 2 : now < 61 ? 1 : 0;
+            final String[] in = rate.split(" ");
+            if (hold && !held && now > 0 && now < 61 && in.length > 1 && Integer.parseInt(in[1]) >= 43) full = true;  // from the next second on
+            if (now > 0 && Math.abs(now - hz) > 1) {
+                if (hz > 0) System.out.println("screen: " + hz + " -> " + now + " Hz, hot " + hot + ", held " + held);
+                tell("HZ " + now);
+                hz = now;
+            }
+        } catch (Throwable e) {
+            System.out.println("refresh rate: " + cause(e));
+            screenOff = true;
+            heat = 0;
+        }
+    }
+
+    void free() {
+        try {
+            screen.release();
+        } catch (Throwable e) {
+            System.out.println("refresh rate: " + cause(e));
+        }
+    }
+
+    // The frame rate window is there while the interpolation runs: the app takes the touches, the interpolation draws.
+    void hud() {
+        final boolean want = fps && child != null;
+        if (handleW != (want ? childW : 0) || handleH != (want ? childH : 0)) {
+            handleW = want ? childW : 0;
+            handleH = want ? childH : 0;
+            place = "";
+            tell("HUD off");
+            if (handle != null) {
+                final Parcel p = Parcel.obtain();
+                try {
+                    p.writeInt(handleW);
+                    p.writeInt(handleH);
+                    handle.transact(want ? Handle.SHOW : Handle.HIDE, p, null, FLAG_ONEWAY);
+                } catch (android.os.RemoteException e) {  // the app is gone, and its window with it
+                    handle = null;
+                } finally {
+                    p.recycle();
+                }
+            }
+        }
+        if (want && !place.isEmpty()) tell("HUD " + place + " " + (rate.isEmpty() ? "– –" : rate.substring(4)));
+    }
+
+    void tell(String line) {
+        final java.lang.Process c = child;
+        if (c == null) return;
+        try {
+            c.getOutputStream().write((line + "\n").getBytes(StandardCharsets.UTF_8));
+            c.getOutputStream().flush();
+        } catch (java.io.IOException ignored) {  // it has just ended
+        }
+    }
+
+    void update() {
+        int w = 0, h = 0;
+        boolean awake = false;
+        try {
+            Class<?> g = Class.forName("android.hardware.display.DisplayManagerGlobal");
+            Object i = g.getMethod("getDisplayInfo", int.class).invoke(g.getMethod("getInstance").invoke(null), 0);
+            w = i.getClass().getField("logicalWidth").getInt(i);
+            h = i.getClass().getField("logicalHeight").getInt(i);
+            awake = i.getClass().getField("state").getInt(i) == 2;  // Display.STATE_ON
+        } catch (Throwable e) {
+            message = "화면 정보를 읽지 못했습니다: " + cause(e);
+        }
+        final boolean want = awake && (mode == ON || mode == GAMES && games.contains(front()));
+        away = want ? 0 : away + 1;  // a game may lose the front for a moment
+        if (child != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
+        if (!want || child != null || gaveUp || w <= 0 || h <= 0) return;
+        try {
+            Files.write(new File(DIR, "plan.bin").toPath(), Plan.build(w, h, light));
+            // with both, the interpolation changes to the light one by itself while the normal one is too much
+            final File other = new File(DIR, "light.bin");
+            if (light) Files.deleteIfExists(other.toPath());
+            else Files.write(other.toPath(), Plan.build(w, h, true));
+            start();
+            childW = w;
+            childH = h;
+        } catch (Exception e) {
+            message = "시작하지 못했습니다: " + e;
+            gaveUp = true;
+        }
+    }
+
+    void start() throws Exception {
+        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", lead, "interp-watch").redirectErrorStream(true);
+        p.environment().put("CLASSPATH", apk);
+        p.environment().put("FG_FPS", "1");
+        if (!marks) p.environment().put("FG_NOMARKS", "1");
+        if (!even) p.environment().put("FG_UNEVEN", "1");
+        // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
+        // ("1,FG_SPLIT": also this setting of Live)
+        final String[] debug = ((String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log")).split(",");
+        final boolean log = "1".equals(debug[0]);
+        if (log) p.environment().put("FG_TRACE", "1");
+        for (int k = 1; log && k < debug.length; ++k) p.environment().put(debug[k], "1");
+        final java.lang.Process c = p.start();
+        stat = message = rate = "";
+        hz = 0;
+        child = c;
+        new Thread(() -> {
+            String last = "";
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
+                for (String l; (l = r.readLine()) != null; ) {
+                    if (log) System.out.println(l);
+                    if (l.startsWith("FPS ")) {
+                        if (child != c) continue;
+                        rate = l;
+                        main.post(this::hud);
+                    } else if (l.startsWith("STAT ")) {
+                        if (child == c) stat = l;
+                    } else if (!log) System.out.println(last = l);
+                    else if (l.length() > 1 && l.charAt(1) != ' ') last = l;
+                }
+            } catch (Exception ignored) {  // closed by kill()
+            }
+            final String why = last;
+            main.post(() -> ended(c, why));
+        }).start();
+    }
+
+    void ended(java.lang.Process c, String why) {
+        if (child != c) return;  // we stopped it
+        child = null;
+        final long now = SystemClock.elapsedRealtime();
+        crashes.add(now);
+        while (crashes.peek() < now - 60000) crashes.poll();
+        gaveUp = crashes.size() >= 3;
+        message = (gaveUp ? "보간이 계속 멈춰 중단했습니다: " : "보간이 멈춰 다시 시작합니다: ") + why;
+        System.out.println(message);
+    }
+
+    void kill() {
+        final java.lang.Process c = child;
+        child = null;
+        if (c != null) c.destroy();  // the overlay and the hidden gesture bar go back with the process
+    }
+
+    static String front() {
+        try {
+            Object atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            // of the main screen, not the focused one: a device with two screens moves the focus with every touch
+            List<?> all = (List<?>) Class.forName("android.app.IActivityTaskManager").getMethod("getAllRootTaskInfosOnDisplay", int.class).invoke(atm, 0);
+            for (Object t : all) {  // from the top
+                ComponentName n = (ComponentName) t.getClass().getField("topActivity").get(t);
+                if (n != null && t.getClass().getField("visible").getBoolean(t)) return n.getPackageName();
+            }
+            return "";
+        } catch (Throwable e) {
+            System.out.println("front: " + cause(e));
+            return "";
+        }
+    }
+
+    // The app was updated or removed. A new version brings its own broker.
+    void moved() {
+        kill();
+        try {
+            java.lang.Process p = new ProcessBuilder("/system/bin/pm", "path", PKG).start();
+            String l = new BufferedReader(new InputStreamReader(p.getInputStream())).readLine();
+            if (l != null && l.startsWith("package:")) {
+                final String n = l.substring(8);
+                System.out.println("updated, restarting from " + n);
+                new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + n + " setsid app_process / --nice-name=fg_broker " + PKG + ".Broker " + n
+                        + " </dev/null >>" + DIR + ".log 2>&1 &").start().waitFor();
+            } else {
+                File[] all = new File(DIR).listFiles();
+                if (all != null) for (File f : all) f.delete();
+                new File(DIR).delete();
+                new File(DIR + ".log").delete();
+            }
+        } catch (Exception e) {
+            System.out.println("moved: " + e);
+        }
+        System.exit(0);
+    }
+
+    static Throwable cause(Throwable e) {
+        return e.getCause() != null ? e.getCause() : e;
+    }
+}

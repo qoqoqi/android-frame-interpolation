@@ -1,0 +1,887 @@
+// The Vulkan side of the live path (../live/live.cpp):
+// AHardwareBuffer import, plan replay (../motion/mplan.py), swapchain with display timing.
+#pragma once
+#ifndef VK_USE_PLATFORM_ANDROID_KHR
+#define VK_USE_PLATFORM_ANDROID_KHR
+#endif
+#include <android/hardware_buffer.h>
+#include <android/log.h>
+#include <android/native_window.h>
+#include <media/NdkImageReader.h>
+#include <unistd.h>
+#include <vulkan/vulkan.h>
+
+#include <algorithm>
+#include <cstring>
+#include <ctime>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+// error level: some devices (Retroid) drop everything below it
+#define LOG(...) __android_log_print(ANDROID_LOG_ERROR, FG_TAG, __VA_ARGS__)
+// the last line printed is what the app shows as the reason
+#define DIE(...) (std::printf(__VA_ARGS__), std::puts(""), std::fflush(stdout), __android_log_assert(nullptr, FG_TAG, __VA_ARGS__))
+#define VK(x) do { const VkResult r_ = (x); if (r_ != VK_SUCCESS) DIE("%s -> %d", #x, int(r_)); } while (0)
+
+namespace {
+constexpr uint32_t NT = 4, RING = 8;
+constexpr VkShaderStageFlags STAGES = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+constexpr VkImageSubresourceRange RNG{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+constexpr VkImageSubresourceLayers LAY{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+
+int64_t now() {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000000000ll + t.tv_nsec;
+}
+
+struct Op { int32_t type, kernel, gx, gy, tex[4], out, barrier, ntex, pad, pc[32]; };
+static_assert(sizeof(Op) == 176);
+struct Img { int32_t fmt, w, h; VkImage im = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; };
+struct Ext { VkImage im; VkImageView view; VkDescriptorSet ds[4]; };
+using Pic = std::shared_ptr<AImage>;  // a buffer of the system, given back when nobody reads it any more
+Pic own(AImage* i) { return Pic(i, AImage_delete); }
+using Fence = std::shared_ptr<VkFence_T>;  // shared by all that went to the GPU together, used again when nobody asks any more
+// cb: motion, render: the pass that draws into the window
+struct Frame { VkCommandBuffer cb, render; VkDescriptorSet ds; Fence fence; VkSemaphore acquired; Pic use[2]; bool timed, busy; };
+
+// A plan and what belongs to it. There can be two, to change from one to the other between two frames (../live).
+struct Work {
+    int id = 0;
+    std::vector<Img> img;  // 0, 1 = input slots, 2 = result (not made: it is drawn straight into the window)
+    const Op* synth = nullptr;
+    const Op* first[2]{};  // per slot: input -> brightness
+    std::vector<Op> ops;
+    std::vector<VkDescriptorSet> sets[2];
+    std::vector<int> twin;  // image to use instead when the slots have changed roles
+    std::vector<int> side;  // per op: 0, 1 = belongs to the pyramid of the older, newer frame, -1 = neither
+    bool pyramid[2]{};      // per slot: its pyramid is made and still fits
+    bool fresh = true;      // nothing in its images yet
+};
+
+struct Engine : Work {
+    VkInstance inst;
+    VkPhysicalDevice pd;
+    VkDevice dev;
+    VkQueue q;
+    uint32_t qf = 0;
+    bool high = false;  // the queue runs before normal ones
+    float tick = 1;
+    bool qualcomm = false;
+    VkPhysicalDeviceMemoryProperties mem;
+    VkCommandPool pool;
+    VkDescriptorPool dp;
+    VkSampler smp;
+    VkDescriptorSetLayout dsl, ydsl = VK_NULL_HANDLE;
+    VkPipelineLayout pl, ypl;
+    VkPipeline ypipe;
+    VkSampler ysmp;
+    VkSamplerYcbcrConversion yconv;
+    std::map<AHardwareBuffer*, Ext> ext;
+    std::vector<VkPipeline> pipes;
+    std::vector<std::string> kernels;
+    bool direct = false;   // set before init(): the slots are captured buffers themselves, not copies (../live)
+    VkImageView view[2]{};  // what the slots show
+    Pic pic[2];             // the captured buffers behind them
+    VkRenderPass pass, passOff;  // into the window, into an image to be copied
+    VkPipeline drawMid, drawReal;
+    std::vector<VkFramebuffer> fb;
+    int32_t W = 0, H = 0;
+    VkQueryPool qp;
+    std::vector<VkFence> idle;
+    Frame ring[RING + 1]{};  // the extra one is for a frame recorded ahead (../live)
+    uint32_t head = 0;
+    uint32_t images = 5;  // of the window
+
+    VkSurfaceKHR surf = VK_NULL_HANDLE;
+    VkSwapchainKHR sc = VK_NULL_HANDLE;
+    VkExtent2D ex{};
+    std::vector<VkImageView> fbViews;
+    std::vector<VkImage> si;
+    std::vector<VkSemaphore> done;
+    PFN_vkGetPastPresentationTimingGOOGLE past;
+    PFN_vkGetRefreshCycleDurationGOOGLE cycle;
+    PFN_vkGetAndroidHardwareBufferPropertiesANDROID ahbProps;
+    bool fences = false;  // the GPU can wait for a fence of the system
+    uint64_t refresh = 8333333;
+
+    int cur = 0;      // slot of the newest real frame
+    int64_t phase = 0;  // time of a real refresh, from presentation feedback
+    int64_t sentAt = 0;  // when the last frame was handed to the system
+    std::vector<double> gpu;  // GPU ms of the motion search
+    std::vector<double> out[2];  // GPU ms of drawing into the window: real frames, interpolated ones
+    int marks = 0;  // white squares at the top left
+    bool bar = false;
+    std::function<std::vector<uint8_t>(const std::string&)> load;
+
+    virtual ~Engine() = default;
+    virtual int64_t plan() = 0;  // wanted display time (ns) of the frame being presented
+    virtual void shown(uint32_t id, int64_t at) = 0;
+
+    uint32_t pid = 1;
+    uint32_t memType(uint32_t bits, VkMemoryPropertyFlags want) {
+        for (uint32_t t = 0; t < mem.memoryTypeCount; ++t)
+            if ((bits >> t & 1u) && (mem.memoryTypes[t].propertyFlags & want) == want) return t;
+        DIE("memory type");
+    }
+
+    VkPipeline pipeline(const std::vector<uint8_t>& code, VkPipelineLayout layout) {
+        const VkShaderModule mod = module(code);
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        ci.stage.module = mod;
+        ci.stage.pName = "main";
+        ci.layout = layout;
+        VkPipeline p;
+        VK(vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p));
+        vkDestroyShaderModule(dev, mod, nullptr);
+        return p;
+    }
+
+    VkShaderModule module(const std::vector<uint8_t>& code) {
+        std::vector<uint32_t> w(code.size() / 4);
+        std::memcpy(w.data(), code.data(), w.size() * 4);
+        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mi.codeSize = w.size() * 4;
+        mi.pCode = w.data();
+        VkShaderModule mod;
+        VK(vkCreateShaderModule(dev, &mi, nullptr, &mod));
+        return mod;
+    }
+
+    VkRenderPass renderPass(VkImageLayout last) {
+        const VkAttachmentDescription a{0, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_STORE,
+                                        VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED, last};
+        const VkAttachmentReference r{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription s{};
+        s.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        s.colorAttachmentCount = 1;
+        s.pColorAttachments = &r;
+        const VkPipelineStageFlags o = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        const VkSubpassDependency d[2] = {{VK_SUBPASS_EXTERNAL, 0, o, o, 0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0},
+                                          {0, VK_SUBPASS_EXTERNAL, o, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, 0}};
+        VkRenderPassCreateInfo ci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        ci.attachmentCount = ci.subpassCount = 1;
+        ci.pAttachments = &a;
+        ci.pSubpasses = &s;
+        ci.dependencyCount = 2;
+        ci.pDependencies = d;
+        VkRenderPass p;
+        VK(vkCreateRenderPass(dev, &ci, nullptr, &p));
+        return p;
+    }
+
+    VkPipeline drawing(const std::string& frag) {
+        const VkShaderModule v = module(load("window.spv")), f = module(load(frag));
+        VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+        st[0].stage = VK_SHADER_STAGE_VERTEX_BIT, st[0].module = v;
+        st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT, st[1].module = f;
+        st[0].pName = st[1].pName = "main";
+        const VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        vp.viewportCount = vp.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        rs.lineWidth = 1;
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineColorBlendAttachmentState ba{};
+        ba.colorWriteMask = 15;
+        VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        cb.attachmentCount = 1;
+        cb.pAttachments = &ba;
+        const VkDynamicState dy[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        ds.dynamicStateCount = 2;
+        ds.pDynamicStates = dy;
+        VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        ci.stageCount = 2;
+        ci.pStages = st;
+        ci.pVertexInputState = &vi;
+        ci.pInputAssemblyState = &ia;
+        ci.pViewportState = &vp;
+        ci.pRasterizationState = &rs;
+        ci.pMultisampleState = &ms;
+        ci.pColorBlendState = &cb;
+        ci.pDynamicState = &ds;
+        ci.layout = pl;
+        ci.renderPass = pass;
+        VkPipeline p;
+        VK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p));
+        vkDestroyShaderModule(dev, v, nullptr);
+        vkDestroyShaderModule(dev, f, nullptr);
+        return p;
+    }
+
+    VkFramebuffer framebuffer(VkImage im) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = im;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = VK_FORMAT_R8G8B8A8_UNORM;
+        vi.subresourceRange = RNG;
+        fbViews.emplace_back();
+        VK(vkCreateImageView(dev, &vi, nullptr, &fbViews.back()));
+        VkFramebufferCreateInfo ci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        ci.renderPass = pass;
+        ci.attachmentCount = ci.layers = 1;
+        ci.pAttachments = &fbViews.back();
+        ci.width = ex.width;
+        ci.height = ex.height;
+        VkFramebuffer f;
+        VK(vkCreateFramebuffer(dev, &ci, nullptr, &f));
+        return f;
+    }
+
+    void layouts(const VkSampler* fixed, uint32_t ntex, uint32_t pcSize, VkDescriptorSetLayout& d, VkPipelineLayout& p) {
+        std::vector<VkDescriptorSetLayoutBinding> b;
+        for (uint32_t k = 0; k < ntex; ++k) b.push_back({k, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, STAGES, fixed});
+        b.push_back({NT, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        li.bindingCount = uint32_t(b.size());
+        li.pBindings = b.data();
+        VK(vkCreateDescriptorSetLayout(dev, &li, nullptr, &d));
+        const VkPushConstantRange r{STAGES, 0, pcSize};
+        VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pi.setLayoutCount = 1;
+        pi.pSetLayouts = &d;
+        pi.pushConstantRangeCount = 1;
+        pi.pPushConstantRanges = &r;
+        VK(vkCreatePipelineLayout(dev, &pi, nullptr, &p));
+    }
+
+    VkDescriptorSet set(VkDescriptorSetLayout layout, const std::vector<VkDescriptorImageInfo>& tex, VkImageView out) {
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = dp;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &layout;
+        VkDescriptorSet ds;
+        VK(vkAllocateDescriptorSets(dev, &ai, &ds));
+        const VkDescriptorImageInfo oi{VK_NULL_HANDLE, out, VK_IMAGE_LAYOUT_GENERAL};
+        std::vector<VkWriteDescriptorSet> w;
+        for (uint32_t k = 0; k <= tex.size(); ++k) {
+            const bool o = k == tex.size();
+            VkWriteDescriptorSet s{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            s.dstSet = ds;
+            s.dstBinding = o ? NT : k;
+            s.descriptorCount = 1;
+            s.descriptorType = o ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            s.pImageInfo = o ? &oi : &tex[k];
+            w.push_back(s);
+        }
+        vkUpdateDescriptorSets(dev, uint32_t(w.size()), w.data(), 0, nullptr);
+        return ds;
+    }
+
+    void barrier(VkCommandBuffer cb, VkImage im, VkImageLayout from, VkImageLayout to, uint32_t qFrom = VK_QUEUE_FAMILY_IGNORED, uint32_t qTo = VK_QUEUE_FAMILY_IGNORED) {
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        b.oldLayout = from;
+        b.newLayout = to;
+        b.srcQueueFamilyIndex = qFrom;
+        b.dstQueueFamilyIndex = qTo;
+        b.image = im;
+        b.subresourceRange = RNG;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    }
+
+    // all = also against the passes that draw into the window
+    void sync(VkCommandBuffer cb, bool all = false) {
+        VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+        const VkPipelineStageFlags s = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | (all ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : 0);
+        vkCmdPipelineBarrier(cb, s, s, 0, 1, &b, 0, nullptr, 0, nullptr);
+    }
+
+    std::vector<VkDescriptorImageInfo> inputs(const Work& w, const Op& o, int par) const {
+        std::vector<VkDescriptorImageInfo> t;
+        for (int k = 0; k < o.ntex; ++k) t.push_back({smp, w.img.at(size_t(par ? w.twin.at(size_t(o.tex[k])) : o.tex[k])).view, VK_IMAGE_LAYOUT_GENERAL});
+        return t;
+    }
+
+    void init() {
+        VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        ai.apiVersion = VK_API_VERSION_1_1;
+        const char* ie[] = {"VK_KHR_surface", "VK_KHR_android_surface"};
+        VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        ii.pApplicationInfo = &ai;
+        ii.enabledExtensionCount = 2;
+        ii.ppEnabledExtensionNames = ie;
+        VK(vkCreateInstance(&ii, nullptr, &inst));
+        uint32_t n = 1;
+        vkEnumeratePhysicalDevices(inst, &n, &pd);
+        if (!n) DIE("no GPU");
+        VkPhysicalDeviceProperties pr;
+        vkGetPhysicalDeviceProperties(pd, &pr);
+        tick = pr.limits.timestampPeriod;
+        qualcomm = pr.vendorID == 0x5143;
+        vkGetPhysicalDeviceMemoryProperties(pd, &mem);
+        vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, nullptr);
+        std::vector<VkQueueFamilyProperties> fam(n);
+        vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, fam.data());
+        const VkQueueFlags need = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+        while (qf < n && (fam[qf].queueFlags & need) != need) ++qf;
+        const float prio = 1;
+        VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+        qi.queueFamilyIndex = qf;
+        qi.queueCount = 1;
+        qi.pQueuePriorities = &prio;
+        const char* de[] = {"VK_KHR_swapchain", "VK_ANDROID_external_memory_android_hardware_buffer", "VK_EXT_queue_family_foreign", "VK_GOOGLE_display_timing", nullptr, nullptr};
+        uint32_t nd = 4;
+        // A frame made late is worthless, so our short jobs go before the game's. Some drivers refuse; then normal priority.
+        VkDeviceQueueGlobalPriorityCreateInfoEXT gp{VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT};
+        gp.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT;
+        uint32_t ne = 0;
+        vkEnumerateDeviceExtensionProperties(pd, nullptr, &ne, nullptr);
+        std::vector<VkExtensionProperties> have(ne);
+        vkEnumerateDeviceExtensionProperties(pd, nullptr, &ne, have.data());
+        for (const auto& e : have) {
+            high |= !std::strcmp(e.extensionName, "VK_EXT_global_priority");
+            fences |= !std::strcmp(e.extensionName, "VK_KHR_external_semaphore_fd");
+        }
+        if (fences) de[nd++] = "VK_KHR_external_semaphore_fd";
+        if (high) de[nd++] = "VK_EXT_global_priority";
+        VkPhysicalDeviceSamplerYcbcrConversionFeatures yf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES};
+        yf.samplerYcbcrConversion = VK_TRUE;
+        VkPhysicalDeviceFeatures ft{};
+        ft.shaderStorageImageExtendedFormats = VK_TRUE;
+        VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+        di.pNext = &yf;
+        di.queueCreateInfoCount = 1;
+        di.pQueueCreateInfos = &qi;
+        di.enabledExtensionCount = nd;
+        if (high) qi.pNext = &gp;
+        di.ppEnabledExtensionNames = de;
+        di.pEnabledFeatures = &ft;
+        if (high && vkCreateDevice(pd, &di, nullptr, &dev) != VK_SUCCESS) {
+            high = false;
+            di.enabledExtensionCount = nd - 1;
+            qi.pNext = nullptr;
+        }
+        if (!high) VK(vkCreateDevice(pd, &di, nullptr, &dev));
+        vkGetDeviceQueue(dev, qf, 0, &q);
+        past = PFN_vkGetPastPresentationTimingGOOGLE(vkGetDeviceProcAddr(dev, "vkGetPastPresentationTimingGOOGLE"));
+        cycle = PFN_vkGetRefreshCycleDurationGOOGLE(vkGetDeviceProcAddr(dev, "vkGetRefreshCycleDurationGOOGLE"));
+        ahbProps = PFN_vkGetAndroidHardwareBufferPropertiesANDROID(vkGetDeviceProcAddr(dev, "vkGetAndroidHardwareBufferPropertiesANDROID"));
+
+        VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        ci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        ci.queueFamilyIndex = qf;
+        VK(vkCreateCommandPool(dev, &ci, nullptr, &pool));
+        for (auto& f : ring) {
+            VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            ca.commandPool = pool;
+            ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            ca.commandBufferCount = 1;
+            VK(vkAllocateCommandBuffers(dev, &ca, &f.cb));
+            VK(vkAllocateCommandBuffers(dev, &ca, &f.render));
+            const VkSemaphoreCreateInfo sm{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            VK(vkCreateSemaphore(dev, &sm, nullptr, &f.acquired));
+        }
+        VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qpi.queryCount = (RING + 2) * 3;  // the last three are for the capture (../live)
+        VK(vkCreateQueryPool(dev, &qpi, nullptr, &qp));
+        VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
+        sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        VK(vkCreateSampler(dev, &sci, nullptr, &smp));
+        layouts(nullptr, NT, 128, dsl, pl);
+        // an external image can need up to three descriptors
+        const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256}};
+        VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        dpi.maxSets = 256;
+        dpi.poolSizeCount = 2;
+        dpi.pPoolSizes = ps;
+        VK(vkCreateDescriptorPool(dev, &dpi, nullptr, &dp));
+
+        read(*this, "plan.bin");
+        for (size_t k = 0; k < 2; ++k) view[k] = img[k].view;
+
+        pass = renderPass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        passOff = renderPass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        drawMid = drawing("synth_frag.spv");
+        drawReal = drawing("show.spv");
+        VkDescriptorSetAllocateInfo fa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        fa.descriptorPool = dp;
+        fa.descriptorSetCount = 1;
+        fa.pSetLayouts = &dsl;
+        for (auto& f : ring) VK(vkAllocateDescriptorSets(dev, &fa, &f.ds));
+        LOG("ready: %s, plan %dx%d, %zu ops", pr.deviceName, W, H, ops.size());
+    }
+
+    void read(Work& to, const char* name) {
+        auto& [id, img, synth, first, ops, sets, twin, side, pyramid, fresh] = to;
+        const auto file = load(name);
+        int32_t h[7];
+        std::memcpy(h, file.data(), sizeof h);
+        if (std::memcmp(h, "FGI1", 4) != 0 || h[1] != 1 ||
+            file.size() != sizeof h + size_t(h[4]) * 32 + size_t(h[5]) * 12 + size_t(h[6]) * sizeof(Op)) DIE("bad plan");
+        if (W && (W != h[2] || H != h[3])) DIE("plans of two sizes");
+        W = h[2];
+        H = h[3];
+        const uint8_t* p = file.data() + sizeof h;
+        std::vector<std::string> names;
+        for (int k = 0; k < h[4]; ++k, p += 32) names.emplace_back(reinterpret_cast<const char*>(p));
+        if (kernels.empty()) kernels = names, pipes.resize(names.size());
+        if (kernels != names) DIE("plans with different kernels");
+        img.resize(size_t(h[5]));
+        for (auto& m : img) {
+            std::memcpy(&m, p, 12);
+            p += 12;
+            const auto k = &m - img.data();
+            if (k > 2 || (k < 2 && !direct)) image(m);
+        }
+        ops.resize(size_t(h[6]));
+        std::memcpy(ops.data(), p, ops.size() * sizeof(Op));
+        // The pyramid of a frame stays with its slot, so the older frame of a pair brings the one it got as the newer frame.
+        twin.resize(img.size());
+        std::vector<int> owner(img.size(), -1);
+        for (size_t k = 0; k < twin.size(); ++k) twin[k] = int(k);
+        owner[0] = 0, owner[1] = 1, twin[0] = 1, twin[1] = 0;
+        std::vector<int> made[2];
+        for (const auto& o : ops) {
+            if (!o.type && o.out == 2) synth = &o;
+            else if (!o.type && o.tex[0] < 2) first[o.tex[0]] = &o;
+            const bool pyr = !o.type && o.ntex == 1 && owner[size_t(o.tex[0])] >= 0;
+            side.push_back(pyr ? owner[size_t(o.tex[0])] : -1);
+            if (!pyr) continue;
+            owner[size_t(o.out)] = side.back();
+            made[side.back()].push_back(o.out);
+        }
+        if (!synth || !first[0] || !first[1] || made[0].size() != made[1].size()) DIE("bad plan");
+        for (size_t k = 0; k < made[0].size(); ++k) twin[size_t(made[0][k])] = made[1][k], twin[size_t(made[1][k])] = made[0][k];
+
+        for (int par = 0; par < 2; ++par)  // par = slot that holds the older frame
+            for (const auto& o : ops) {
+                if (o.type || &o == synth || (direct && o.tex[0] < 2)) {
+                    sets[par].push_back(VK_NULL_HANDLE);
+                    continue;
+                }
+                VkPipeline& pp = pipes.at(size_t(o.kernel));
+                if (!pp) pp = pipeline(load(names[size_t(o.kernel)] + ".spv"), pl);
+                sets[par].push_back(set(dsl, inputs(to, o, par), img.at(size_t(par ? twin.at(size_t(o.out)) : o.out)).view));
+            }
+    }
+
+    void image(Img& m, bool drawn = false) {
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.imageType = VK_IMAGE_TYPE_2D;
+        ci.format = m.fmt == 0 ? VK_FORMAT_R8G8B8A8_UNORM : m.fmt == 1 ? VK_FORMAT_R16_SFLOAT : VK_FORMAT_R16G16B16A16_SFLOAT;
+        ci.extent = {uint32_t(m.w), uint32_t(m.h), 1};
+        ci.mipLevels = ci.arrayLayers = 1;
+        ci.samples = VK_SAMPLE_COUNT_1_BIT;
+        ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (drawn) ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        VK(vkCreateImage(dev, &ci, nullptr, &m.im));
+        VkMemoryRequirements rq;
+        vkGetImageMemoryRequirements(dev, m.im, &rq);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = rq.size;
+        ai.memoryTypeIndex = memType(rq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        VkDeviceMemory mm;
+        VK(vkAllocateMemory(dev, &ai, nullptr, &mm));
+        VK(vkBindImageMemory(dev, m.im, mm, 0));
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = m.im;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = ci.format;
+        vi.subresourceRange = RNG;
+        VK(vkCreateImageView(dev, &vi, nullptr, &m.view));
+    }
+
+    Ext& import(AHardwareBuffer* b) {
+        const auto it = ext.find(b);
+        if (it != ext.end()) return it->second;
+        AHardwareBuffer_Desc d;
+        AHardwareBuffer_describe(b, &d);
+        VkAndroidHardwareBufferFormatPropertiesANDROID fp{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID};
+        VkAndroidHardwareBufferPropertiesANDROID bp{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
+        bp.pNext = &fp;
+        VK(ahbProps(dev, b, &bp));
+        VkExternalFormatANDROID ef{VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_ANDROID};
+        const bool yuv = fp.format == VK_FORMAT_UNDEFINED;
+        if (yuv) ef.externalFormat = fp.externalFormat;
+        if (direct == yuv) DIE("capture format %d", int(fp.format));
+        if (yuv && !ydsl) {
+            const VkFilter lin = fp.formatFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER_BIT ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+            VkSamplerYcbcrConversionCreateInfo yi{VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_CREATE_INFO};
+            yi.pNext = &ef;
+            yi.ycbcrModel = fp.suggestedYcbcrModel;
+            yi.ycbcrRange = fp.suggestedYcbcrRange;
+            yi.components = fp.samplerYcbcrConversionComponents;
+            yi.xChromaOffset = fp.suggestedXChromaOffset;
+            yi.yChromaOffset = fp.suggestedYChromaOffset;
+            yi.chromaFilter = lin;
+            VK(vkCreateSamplerYcbcrConversion(dev, &yi, nullptr, &yconv));
+            VkSamplerYcbcrConversionInfo yc{VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO};
+            yc.conversion = yconv;
+            VkSamplerCreateInfo s{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+            s.pNext = &yc;
+            s.magFilter = s.minFilter = lin;
+            s.addressModeU = s.addressModeV = s.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            VK(vkCreateSampler(dev, &s, nullptr, &ysmp));
+            layouts(&ysmp, 1, 16, ydsl, ypl);
+            ypipe = pipeline(load("yuv.spv"), ypl);
+            LOG("input buffer %ux%u, model %d, range %d, filter %d", d.width, d.height, int(yi.ycbcrModel), int(yi.ycbcrRange), int(lin));
+        }
+        VkExternalMemoryImageCreateInfo em{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+        em.pNext = &ef;
+        em.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.pNext = &em;
+        ci.imageType = VK_IMAGE_TYPE_2D;
+        ci.format = fp.format;
+        ci.extent = {d.width, d.height, 1};
+        ci.mipLevels = ci.arrayLayers = 1;
+        ci.samples = VK_SAMPLE_COUNT_1_BIT;
+        ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+        Ext e{};  // ds: none yet
+        VK(vkCreateImage(dev, &ci, nullptr, &e.im));
+        VkImportAndroidHardwareBufferInfoANDROID im{VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID};
+        im.buffer = b;
+        VkMemoryDedicatedAllocateInfo da{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+        da.pNext = &im;
+        da.image = e.im;
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.pNext = &da;
+        ai.allocationSize = bp.allocationSize;
+        ai.memoryTypeIndex = memType(bp.memoryTypeBits, 0);
+        VkDeviceMemory mm;
+        VK(vkAllocateMemory(dev, &ai, nullptr, &mm));  // keeps its own reference to the buffer
+        VK(vkBindImageMemory(dev, e.im, mm, 0));
+        VkSamplerYcbcrConversionInfo yc{VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO};
+        yc.conversion = yconv;
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        if (yuv) vi.pNext = &yc;
+        vi.format = fp.format;
+        vi.image = e.im;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.subresourceRange = RNG;
+        VK(vkCreateImageView(dev, &vi, nullptr, &e.view));
+        for (size_t k = 0; k < 2 && yuv; ++k)
+            e.ds[k] = set(ydsl, {{ysmp, e.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}}, img[k].view);
+        return ext[b] = e;
+    }
+
+    void openWindow(ANativeWindow* win) {
+        ANativeWindow_setFrameRate(win, 120, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+        VkAndroidSurfaceCreateInfoKHR asi{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
+        asi.window = win;
+        VK(vkCreateAndroidSurfaceKHR(inst, &asi, nullptr, &surf));
+        VkBool32 ok = VK_FALSE;
+        vkGetPhysicalDeviceSurfaceSupportKHR(pd, qf, surf, &ok);
+        if (!ok) DIE("surface not supported");
+        VkSurfaceCapabilitiesKHR c;
+        VK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surf, &c));
+        ex = {uint32_t(ANativeWindow_getWidth(win)), uint32_t(ANativeWindow_getHeight(win))};
+        VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+        ci.surface = surf;
+        ci.minImageCount = std::max(images, c.minImageCount);
+        if (c.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, c.maxImageCount);
+        ci.imageFormat = VK_FORMAT_R8G8B8A8_UNORM;
+        ci.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        ci.imageExtent = ex;
+        ci.imageArrayLayers = 1;
+        // Drawn by a render pass. With STORAGE, to write it from a compute shader, the display hardware refuses the buffer
+        // (seen on the Duo), and then the whole screen is composed on the GPU.
+        ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;  // the compositor rotates the portrait panel
+        ci.compositeAlpha = c.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+        ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+        ci.clipped = VK_TRUE;
+        VK(vkCreateSwapchainKHR(dev, &ci, nullptr, &sc));
+        uint32_t n = 0;
+        vkGetSwapchainImagesKHR(dev, sc, &n, nullptr);
+        si.resize(n);
+        vkGetSwapchainImagesKHR(dev, sc, &n, si.data());
+        done.resize(n);
+        for (auto im : si) fb.push_back(framebuffer(im));
+        const VkSemaphoreCreateInfo sm{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        for (auto& s : done) VK(vkCreateSemaphore(dev, &sm, nullptr, &s));
+        VkRefreshCycleDurationGOOGLE rc{};
+        if (cycle(dev, sc, &rc) == VK_SUCCESS && rc.refreshDuration) refresh = rc.refreshDuration;
+        LOG("window %ux%u, %u images, refresh %.3f ms", ex.width, ex.height, n, double(refresh) / 1e6);
+    }
+
+    void closeWindow() {
+        if (!sc) return;
+        vkDeviceWaitIdle(dev);
+        for (auto& f : ring) reap(f);
+        for (auto s : done) vkDestroySemaphore(dev, s, nullptr);
+        for (auto f : fb) vkDestroyFramebuffer(dev, f, nullptr);
+        for (auto v : fbViews) vkDestroyImageView(dev, v, nullptr);
+        fb.clear(), fbViews.clear();
+        vkDestroySwapchainKHR(dev, sc, nullptr);
+        vkDestroySurfaceKHR(inst, surf, nullptr);
+        sc = VK_NULL_HANDLE;
+        surf = VK_NULL_HANDLE;
+        phase = 0;
+    }
+
+    // The two spans between the three timestamps of a command buffer.
+    void times(uint32_t set, double* ms) {
+        uint64_t t[3];
+        VK(vkGetQueryPoolResults(dev, qp, set * 3, 3, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
+        for (int k = 0; k < 2; ++k) ms[k] = double(t[k + 1] - t[k]) * double(tick) / 1e6;
+    }
+
+    void reap(Frame& f) {
+        if (!f.busy) return;
+        wait(f.fence);
+        f.fence.reset();
+        f.busy = false;
+        for (auto& u : f.use) u.reset();
+        double ms[2];
+        times(uint32_t(&f - ring), ms);
+        if (f.timed) gpu.push_back(ms[0]);
+        out[f.timed].push_back(ms[1]);
+    }
+
+    // Gives back the buffers of the frames that are done, without waiting. True if some are not.
+    bool collect() {
+        bool left = false;
+        for (auto& f : ring) {
+            if (!f.busy) continue;
+            if (vkGetFenceStatus(dev, f.fence.get()) == VK_SUCCESS) reap(f);
+            else left = true;
+        }
+        return left;
+    }
+
+    void clearImages(VkCommandBuffer cb) {
+        const VkClearColorValue zero{};
+        for (auto& m : img) {
+            if (!m.im) continue;
+            barrier(cb, m.im, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+            vkCmdClearColorImage(cb, m.im, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &RNG);
+        }
+        fresh = false;
+    }
+
+    // Copies a decoded buffer into an RGBA8 input slot.
+    void convert(VkCommandBuffer cb, AImage* input, size_t slot) {
+        AHardwareBuffer* hb = nullptr;
+        AImage_getHardwareBuffer(input, &hb);
+        AHardwareBuffer_Desc d;
+        AHardwareBuffer_describe(hb, &d);
+        AImageCropRect cr{};
+        AImage_getCropRect(input, &cr);
+        Ext& e = import(hb);
+        pyramid[slot] = false;
+        barrier(cb, e.im, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_QUEUE_FAMILY_FOREIGN_EXT, qf);
+        const float pc[4] = {float(cr.right > 0 ? cr.right : W) / float(d.width), float(cr.bottom > 0 ? cr.bottom : H) / float(d.height), float(W), float(H)};
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, ypipe);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, ypl, 0, 1, &e.ds[slot], 0, nullptr);
+        vkCmdPushConstants(cb, ypl, STAGES, 0, 16, pc);
+        vkCmdDispatch(cb, uint32_t(W + 7) / 8, uint32_t(H + 7) / 8, 1);
+        barrier(cb, e.im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, qf, VK_QUEUE_FAMILY_FOREIGN_EXT);
+        sync(cb);
+    }
+
+    // What goes to the GPU together. Every submission interrupts the game for a moment.
+    struct Batch {
+        std::vector<VkCommandBuffer> cb;
+        std::vector<VkSemaphore> wait, signal;
+        std::vector<VkPipelineStageFlags> at;
+        Fence fence;
+    } batch;
+
+    Fence joined() {  // signals when the batch is done
+        if (batch.fence) return batch.fence;
+        VkFence f;
+        if (idle.empty()) {
+            const VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            VK(vkCreateFence(dev, &fi, nullptr, &f));
+        } else {
+            f = idle.back();
+            idle.pop_back();
+        }
+        return batch.fence = Fence(f, [this](VkFence x) {
+            VK(vkResetFences(dev, 1, &x));
+            idle.push_back(x);
+        });
+    }
+
+    void submit() {
+        if (batch.cb.empty()) return;
+        VkSubmitInfo su{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        su.waitSemaphoreCount = uint32_t(batch.wait.size());
+        su.pWaitSemaphores = batch.wait.data();
+        su.pWaitDstStageMask = batch.at.data();
+        su.commandBufferCount = uint32_t(batch.cb.size());
+        su.pCommandBuffers = batch.cb.data();
+        su.signalSemaphoreCount = uint32_t(batch.signal.size());
+        su.pSignalSemaphores = batch.signal.data();
+        VK(vkQueueSubmit(q, 1, &su, joined().get()));
+        batch.cb.clear(), batch.wait.clear(), batch.signal.clear(), batch.at.clear();
+        batch.fence.reset();
+    }
+
+    void wait(const Fence& f) {
+        const VkFence x = f.get();
+        VK(vkWaitForFences(dev, 1, &x, VK_TRUE, UINT64_MAX));
+    }
+
+    // Show the interpolated frame or the one in slot `cur` at the time plan() gives. `input` is converted into that slot first.
+    void show(bool interp, AImage* input = nullptr) {
+        Frame& f = ring[head];
+        head = (head + 1) % RING;
+        const uint32_t idx = window(f);
+        motion(f, input, interp);
+        draw(f, idx);
+        send(f, idx);
+    }
+
+    uint32_t window(Frame& f) {
+        reap(f);
+        uint32_t idx;
+        const VkResult ar = vkAcquireNextImageKHR(dev, sc, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &idx);
+        if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR) DIE("acquire %d", int(ar));
+        return idx;
+    }
+
+    // First half of a frame: everything that does not need the full pictures.
+    void motion(Frame& f, AImage* input, bool interp) {
+        const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+        VK(vkBeginCommandBuffer(f.cb, &bi));
+        if (fresh) clearImages(f.cb);
+        sync(f.cb, true);
+        const uint32_t q0 = uint32_t(&f - ring) * 3;
+        f.timed = interp;
+        vkCmdResetQueryPool(f.cb, qp, q0, 3);
+        vkCmdWriteTimestamp(f.cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, qp, q0);
+        if (input) {
+            convert(f.cb, input, size_t(cur));
+            f.use[0] = own(input);
+        }
+        if (interp) {
+            const auto& ds = sets[cur ^ 1];
+            for (size_t k = 0; k < ops.size(); ++k) {
+                const Op& o = ops[k];
+                if (!ds[k] || (side[k] == 0 && pyramid[cur ^ 1])) continue;
+                vkCmdBindPipeline(f.cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipes[size_t(o.kernel)]);
+                vkCmdBindDescriptorSets(f.cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &ds[k], 0, nullptr);
+                vkCmdPushConstants(f.cb, pl, STAGES, 0, 128, o.pc);
+                vkCmdDispatch(f.cb, uint32_t(o.gx), uint32_t(o.gy), 1);
+                if (o.barrier) sync(f.cb);
+            }
+        }
+        vkCmdWriteTimestamp(f.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, q0 + 1);
+        VK(vkEndCommandBuffer(f.cb));
+    }
+
+    // Second half: the picture, drawn into window image idx (or into `off`, to be copied).
+    void draw(Frame& f, uint32_t idx, VkFramebuffer off = VK_NULL_HANDLE) {
+        // T0, T1 = older, newer frame; T2, T3 = motion. A real frame is T0 alone.
+        VkDescriptorImageInfo ii[NT];
+        for (size_t k = 0; k < NT; ++k)
+            ii[k] = {smp, k < 2 ? view[f.timed && !k ? cur ^ 1 : cur] : img[size_t(synth->tex[k])].view, direct && k < 2 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = f.ds;
+        w.descriptorCount = NT;  // runs on into the bindings after the first
+        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w.pImageInfo = ii;
+        vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
+        if (direct) f.use[0] = pic[0], f.use[1] = pic[1];
+
+        const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+        VK(vkBeginCommandBuffer(f.render, &bi));
+        sync(f.render, true);
+        const double s = std::min(double(ex.width) / W, double(ex.height) / H);
+        const int32_t vw = int32_t(W * s + .5), vh = int32_t(H * s + .5), x = (int32_t(ex.width) - vw) / 2, y = (int32_t(ex.height) - vh) / 2;
+        VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        ri.renderPass = off ? passOff : pass;
+        ri.framebuffer = off ? off : fb[idx];
+        ri.renderArea.extent = ex;
+        vkCmdBeginRenderPass(f.render, &ri, VK_SUBPASS_CONTENTS_INLINE);
+        std::vector<VkClearRect> rect;
+        const auto clear = [&](float c) {
+            const VkClearAttachment a{VK_IMAGE_ASPECT_COLOR_BIT, 0, {{{c, c, c, 1}}}};
+            if (!rect.empty()) vkCmdClearAttachments(f.render, 1, &a, uint32_t(rect.size()), rect.data());
+            rect.clear();
+        };
+        if (x || y) rect.push_back({{{0, 0}, ex}, 0, 1});
+        clear(0);
+        const VkViewport vp{float(x), float(y), float(vw), float(vh), 0, 1};
+        const VkRect2D sc2{{x, y}, {uint32_t(vw), uint32_t(vh)}};
+        vkCmdSetViewport(f.render, 0, 1, &vp);
+        vkCmdSetScissor(f.render, 0, 1, &sc2);
+        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, f.timed ? drawMid : drawReal);
+        vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
+        vkCmdPushConstants(f.render, pl, STAGES, 0, 128, synth->pc);
+        vkCmdDraw(f.render, 3, 1, 0, 0);
+        for (int k = 0; k < marks; ++k) rect.push_back({{{32 + 36 * k, 32}, {24, 24}}, 0, 1});
+        if (bar) rect.push_back({{{32, 68}, {24, 8}}, 0, 1});
+        clear(1);
+        vkCmdEndRenderPass(f.render);
+        vkCmdWriteTimestamp(f.render, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, uint32_t(&f - ring) * 3 + 2);
+        VK(vkEndCommandBuffer(f.render));
+    }
+
+    void send(Frame& f, uint32_t idx) {
+        add(f, idx);
+        submit();
+        present(idx);
+    }
+
+    void add(Frame& f, uint32_t idx) {
+        batch.cb.insert(batch.cb.end(), {f.cb, f.render});
+        batch.wait.push_back(f.acquired);
+        batch.at.push_back(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+        batch.signal.push_back(done[idx]);
+        f.fence = joined();
+        f.busy = true;
+        if (f.timed) pyramid[0] = pyramid[1] = true;
+    }
+
+    void present(uint32_t idx) {
+        const VkPresentTimeGOOGLE pt{pid, uint64_t(plan())};
+        ++pid;
+        const VkPresentTimesInfoGOOGLE ti{VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, nullptr, 1, &pt};
+        VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+        pi.pNext = &ti;
+        pi.waitSemaphoreCount = pi.swapchainCount = 1;
+        pi.pWaitSemaphores = &done[idx];
+        pi.pSwapchains = &sc;
+        pi.pImageIndices = &idx;
+        const VkResult pres = vkQueuePresentKHR(q, &pi);
+        if (pres != VK_SUCCESS && pres != VK_SUBOPTIMAL_KHR) DIE("present %d", int(pres));
+        sentAt = now();
+        feedback();
+    }
+
+    static double pct(std::vector<double> v, double p) {
+        if (v.empty()) return 0;
+        std::sort(v.begin(), v.end());
+        return v[size_t(p * double(v.size() - 1) + .5)];
+    }
+
+    void feedback() {
+        uint32_t n = 0;
+        past(dev, sc, &n, nullptr);
+        std::vector<VkPastPresentationTimingGOOGLE> t(n);
+        if (n) past(dev, sc, &n, t.data());
+        for (uint32_t k = 0; k < n; ++k) {
+            phase = int64_t(t[k].actualPresentTime);
+            shown(t[k].presentID, phase);
+        }
+    }
+
+    // Nearest time that sits half a refresh before a vsync, so that jitter cannot flip the vsync.
+    int64_t snap(int64_t t) const { return t - off(t); }
+    int64_t off(int64_t t) const {
+        if (!phase) return 0;
+        const int64_t r = int64_t(refresh);
+        int64_t err = ((t - (phase - r / 2)) % r + r) % r;
+        if (err > r / 2) err -= r;
+        return err;
+    }
+};
+}  // namespace

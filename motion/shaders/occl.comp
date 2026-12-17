@@ -1,0 +1,11 @@
+// Round-trip check of forward (T0) and backward (T1) flow. Output x: A pixel has no partner in B, y: the reverse.
+// i[0] = grid w, h;  f[0] = S, threshold (level px), softness
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    vec2 inv = 1.0 / (pc.f[0].x * vec2(pc.i[0].xy)), c = (vec2(g) + 0.5) * pc.f[0].x;
+    vec2 k = texelFetch(T0, g, 0).xy, j = texelFetch(T1, g, 0).xy;
+    float a = length(k + textureLod(T1, (c + k) * inv, 0.0).xy), b = length(j + textureLod(T0, (c + j) * inv, 0.0).xy);
+    imageStore(O0, g, vec4(clamp((vec2(a, b) - pc.f[0].y) / pc.f[0].z + 0.5, 0.0, 1.0), 0.0, 0.0));
+}

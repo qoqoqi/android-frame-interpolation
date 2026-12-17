@@ -1,0 +1,48 @@
+# 직접 빌드하기
+
+빌드 스크립트는 Windows에서만 시험했습니다.
+
+## 준비물
+| 도구 | 쓴 버전 |
+|---|---|
+| Python, `numpy`, `Pillow` | 3.13 |
+| JDK (`java`, `javac`, `keytool`이 PATH에 있어야 함) | 17 |
+| Android SDK: `platforms/android-35`, `build-tools/35.0.0` | 35 |
+| Android NDK | r27c |
+| [glslang](https://github.com/KhronosGroup/glslang/releases) | 16.7 |
+| Android SDK Platform-Tools (설치 도구에 담을 adb) | |
+
+설치 도구는 Windows에 들어 있는 .NET Framework 컴파일러로 빌드하므로 따로 받을 것이 없습니다.
+
+## 빌드
+저장소 폴더에서 차례로 실행합니다. `<...>`는 자신의 경로로 바꾸세요.
+
+```powershell
+# 1. 셰이더와 측정 프로그램
+python motion/android/build.py <ndk> <glslang.exe> out/motion
+
+# 2. 앱: out/app/fgcontrol.apk
+python app/build.py <sdk> <ndk> <glslang.exe> out/motion/spv out/app <열쇠.jks> <비밀번호.txt>
+
+# 3. 설치 도구, adb, 사용설명서: out/release
+python app/build_pc.py out/app/fgcontrol.apk <platform-tools> out/release
+```
+
+2번은 서명 열쇠와 비밀번호 파일이 없으면 새로 만듭니다. **열쇠와 비밀번호는 저장소 밖에 두고 잃어버리지 마세요.** 다른 열쇠로 서명한 앱은 이미 설치된 앱 위에 업데이트할 수 없습니다. 배포본이 설치되어 있다면 먼저 지워야 합니다.
+
+앱 빌드는 `motion/mplan.py`와 `app/src/Plan.java`가 여러 화면 크기에서 같은 계획을 만드는지도 확인합니다.
+
+## 시험
+`live/*_test.cpp`는 간격 맞추기와 자동 조절의 판단을 확인하는 작은 프로그램입니다. 기기에서 실행합니다.
+
+```powershell
+<ndk>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe --target=aarch64-linux-android33 -std=c++17 -O1 -static-libstdc++ live/ease_test.cpp -o out/ease_test
+adb push out/ease_test /data/local/tmp/
+adb shell "chmod 755 /data/local/tmp/ease_test; /data/local/tmp/ease_test; rm /data/local/tmp/ease_test"
+```
+
+## 측정 기록 보기
+```powershell
+adb shell setprop debug.fg.log 1
+```
+다음에 보간이 시작될 때부터 캡처 시각과 통계를 `/data/local/tmp/fg_control.log`에 남깁니다. 화면 내용은 남기지 않습니다. 끄려면 값을 `0`으로 바꿉니다.

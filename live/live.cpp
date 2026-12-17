@@ -1,0 +1,674 @@
+// Live interpolation of whatever is on the screen. Loaded by Live.java inside an adb shell process.
+// screen mirror (AHardwareBuffer) -> Engine -> overlay layer that the mirror does not see
+#define FG_TAG "fglive"
+#include "../engine/engine.hpp"
+#include "ease.hpp"
+#include "even.hpp"
+#include "pace.hpp"
+#include "rest.hpp"
+#include "sift.hpp"
+
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+
+#include <atomic>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+std::vector<uint8_t> file(const std::string& n) {
+    FILE* f = std::fopen(n.c_str(), "rb");
+    if (!f) DIE("missing %s", n.c_str());
+    std::fseek(f, 0, SEEK_END);
+    std::vector<uint8_t> d(size_t(std::ftell(f)));
+    std::rewind(f);
+    if (std::fread(d.data(), 1, d.size(), f) != d.size()) DIE("short %s", n.c_str());
+    std::fclose(f);
+    return d;
+}
+
+struct Shot { int64_t due, stamp; bool real; int lead; };
+
+struct Live : Engine {
+    AImageReader* reader = nullptr;
+    std::atomic<int> pending{0};
+    const int bell = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);  // rings for every capture
+    const bool split = std::getenv("FG_SPLIT");  // the two frames of a pair go to the GPU one by one, for comparison
+    const bool flip = std::getenv("FG_FLIP");  // change between the two plans every second, for tests
+    Ease ease;   // normal or light motion search
+    Work spare;  // the plan not in use
+    bool seed = false;  // the newest frame has no brightness in the images of this plan yet
+    static constexpr int EARLY = 2;  // up to this lead, frames are sent before the capture is checked
+    Pace pace;            // its lead: refreshes between the capture timestamp and the first frame made from it
+    const bool noRest = std::getenv("FG_NOREST");
+    const bool quiet = std::getenv("FG_NOMARKS");  // no white squares
+    const bool fps = std::getenv("FG_FPS");  // one line per second: frames in and out
+    int fpsIn = 0, fpsOut = 0;
+    int64_t fpsStart = 0;
+    std::atomic<int64_t> cycleNow{0};  // the refresh of the screen has changed to this (ns)
+    Even even;  // which of the refreshes after the lead
+    Rest rest;
+    // With something new in every refresh no refresh is free: once the system has skipped one, all frames after it are late,
+    // too. Leaving out an interpolated frame can end that, but not always (Mario Kart in Skull: never). Then it is tried less
+    // and less often: late by the same 8 ms all the time is no judder, missing frames are.
+    static constexpr int SLOW = 4;  // so many late in a row
+    int slow = 0;
+    int64_t leftAt = 0, leavePause = Pace::SEC;
+    uint32_t caught = 0;  // frames before this id were planned before that
+    int eased = 0;  // changes between the plans
+    int hidden = 0;  // pictures to send before the overlay is shown again
+    std::function<void(bool overlay, bool mirror)> layers;
+    bool bypass = false;  // show captured frames only (to measure the path itself)
+    int64_t target = 0, stamp = 0, lastDue = 0, seenAt = 0;
+    bool real = false;
+    std::map<uint32_t, Shot> shots;
+    std::map<int, int> inGaps, outGaps;
+    std::vector<double> got, arrive, sent, check, latReal, latMid;  // got: capture in our hands, arrive: copied and compared, sent: shown unseen
+    int64_t lastShown = 0, windowStart = 0;
+    uint32_t lastId = 0;
+    bool trace = false;
+    Sift sift;  // which changes are new pictures
+    // Where in a refresh the captures are stamped differs between devices. Right at the refresh (a Lenovo tablet) is right
+    // between two times snap() can choose, and every fifth frame went to the other one. Then all are planned a little earlier.
+    int64_t tilt = 0;
+    void level(int64_t s, int64_t r) {
+        const int64_t e = off(s + tilt);
+        if (std::abs(e) < r * 3 / 10) return;
+        tilt -= e > 0 ? e : r + e;
+        if (tilt <= -r) tilt += r;
+    }
+    int same = 0, frames = 0, made = 0, late = 0, lost = 0, skipped = 0, wasted = 0, count = 0, dropped = 0;
+
+    // FG_RECORD=<file>: keep clips of CLIP frames with strong motion, RGBA, for the PC tools in ../motion
+    static constexpr int CLIP = 17, CLIPS = 3;
+    std::string record;
+    uint8_t* recMap = nullptr;
+    VkBuffer recBuf = VK_NULL_HANDLE;
+    std::vector<std::vector<uint8_t>> clip;
+    int clips = 0;
+
+    // What the window would show, as RGBA in a buffer.
+    Img offImg{0, 0, 0};
+    VkFramebuffer offFb = VK_NULL_HANDLE;
+    void picture(bool interp, VkBuffer to, VkDeviceSize at) {
+        if (!offFb) {
+            offImg.w = W, offImg.h = H;
+            image(offImg, true);
+            offFb = framebuffer(offImg.im);
+        }
+        Frame& f = ring[head];
+        reap(f);
+        marks = 0;
+        motion(f, nullptr, false);
+        f.timed = interp;
+        draw(f, 0, offFb);
+        const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        VK(vkBeginCommandBuffer(ccb, &bi));
+        const VkBufferImageCopy c{at, 0, 0, LAY, {0, 0, 0}, {uint32_t(W), uint32_t(H), 1}};
+        vkCmdCopyImageToBuffer(ccb, offImg.im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, 1, &c);
+        VK(vkEndCommandBuffer(ccb));
+        batch.cb = {f.cb, f.render, ccb};
+        const Fence all = joined();
+        submit();
+        wait(all);
+        for (auto& u : f.use) u.reset();
+    }
+
+    void keepFrame(bool moving) {  // called with the new frame in slot cur
+        if (clips == CLIPS) return;
+        if (!moving) {
+            clip.clear();
+            return;
+        }
+        const size_t px = size_t(W) * size_t(H) * 4;
+        if (!recMap) {
+            void* m;
+            recBuf = hostBuffer(px, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &m);
+            recMap = static_cast<uint8_t*>(m);
+        }
+        picture(false, recBuf, 0);
+        clip.emplace_back(recMap, recMap + px);
+        if (clip.size() < CLIP) return;
+        FILE* f = std::fopen((record + std::to_string(clips) + ".rgba").c_str(), "wb");
+        for (const auto& x : clip)
+            if (!f || std::fwrite(x.data(), 1, px, f) != px) DIE("record");
+        std::fclose(f);
+        clip.clear();
+        std::printf("recorded clip %d\n", clips++);
+        std::fflush(stdout);
+    }
+
+    // first step of the plan for a new capture, with the duplicate check (take.comp)
+    VkDescriptorSetLayout cdsl;
+    VkPipelineLayout cpl;
+    VkPipeline cpipe;
+    VkCommandBuffer ccb;
+    Fence cfence;
+    VkSemaphore drawn;  // the system has finished drawing the capture
+    PFN_vkImportSemaphoreFdKHR importFd = nullptr;
+    uint32_t* changed;
+    VkBuffer count4;
+    VkDescriptorPool cdp;
+    uint32_t cells() const { return uint32_t(first[0]->pc[0] * first[0]->pc[1]); }
+
+    VkBuffer hostBuffer(VkDeviceSize size, VkBufferUsageFlags use, void** map) {
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size = size;
+        bi.usage = use;
+        VkBuffer b;
+        VK(vkCreateBuffer(dev, &bi, nullptr, &b));
+        VkMemoryRequirements rq;
+        vkGetBufferMemoryRequirements(dev, b, &rq);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = rq.size;
+        ai.memoryTypeIndex = memType(rq.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        VkDeviceMemory m;
+        VK(vkAllocateMemory(dev, &ai, nullptr, &m));
+        VK(vkBindBufferMemory(dev, b, m, 0));
+        VK(vkMapMemory(dev, m, 0, VK_WHOLE_SIZE, 0, map));
+        return b;
+    }
+
+    void initCompare() {
+        VkDescriptorSetLayoutBinding b[4];
+        for (uint32_t k = 0; k < 4; ++k)
+            b[k] = {k < 3 ? k : NT, k < 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : k < 3 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        li.bindingCount = 4;
+        li.pBindings = b;
+        VK(vkCreateDescriptorSetLayout(dev, &li, nullptr, &cdsl));
+        const VkPushConstantRange r{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+        VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pi.setLayoutCount = pi.pushConstantRangeCount = 1;
+        pi.pSetLayouts = &cdsl;
+        pi.pPushConstantRanges = &r;
+        VK(vkCreatePipelineLayout(dev, &pi, nullptr, &cpl));
+        VkPhysicalDeviceSubgroupProperties sg{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sg, {}};
+        vkGetPhysicalDeviceProperties2(pd, &p2);
+        const bool add = sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT && sg.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT && !std::getenv("FG_PLAIN");
+        cpipe = pipeline(load(add ? "take.spv" : "take_plain.spv"), cpl);
+        const VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 128}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128}};
+        VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        di.maxSets = 128;
+        di.poolSizeCount = 3;
+        di.pPoolSizes = ps;
+        VK(vkCreateDescriptorPool(dev, &di, nullptr, &cdp));
+        void* map;
+        count4 = hostBuffer(4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &map);
+        changed = static_cast<uint32_t*>(map);
+        VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ca.commandPool = pool;
+        ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ca.commandBufferCount = 1;
+        VK(vkAllocateCommandBuffers(dev, &ca, &ccb));
+        const VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        VK(vkCreateSemaphore(dev, &si, nullptr, &drawn));
+        if (fences && !std::getenv("FG_CPUWAIT")) importFd = PFN_vkImportSemaphoreFdKHR(vkGetDeviceProcAddr(dev, "vkImportSemaphoreFdKHR"));
+    }
+
+    // The newest capture. Not AImageReader_acquireLatestImageAsync: when several are waiting it hands out a fence it has
+    // already closed, and using that number later hits whatever file got it next, at worst the GPU itself.
+    bool latest(AImage** in, int* fd) {
+        AImage* a;
+        int f;
+        while (a = nullptr, f = -1, AImageReader_acquireNextImageAsync(reader, &a, &f) == AMEDIA_OK) {
+            if (*in) AImage_delete(*in);
+            if (*fd >= 0) close(*fd);
+            *in = a;
+            *fd = f;
+        }
+        return *in;
+    }
+
+    VkDescriptorSet setFor(Ext& e, size_t slot) {
+        VkDescriptorSet& ds = e.ds[slot + 2 * size_t(id)];
+        if (ds) return ds;
+        VkDescriptorSetAllocateInfo sa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        sa.descriptorPool = cdp;
+        sa.descriptorSetCount = 1;
+        sa.pSetLayouts = &cdsl;
+        VK(vkAllocateDescriptorSets(dev, &sa, &ds));
+        const VkDescriptorBufferInfo bi{count4, 0, 4};
+        const VkDescriptorImageInfo ii[3] = {{smp, e.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                             {smp, img[size_t(first[slot ^ 1]->out)].view, VK_IMAGE_LAYOUT_GENERAL},
+                                             {VK_NULL_HANDLE, img[size_t(first[slot]->out)].view, VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet w[4];
+        for (uint32_t k = 0; k < 4; ++k) {
+            w[k] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w[k].dstSet = ds;
+            w[k].dstBinding = k < 3 ? k : NT;
+            w[k].descriptorCount = 1;
+            w[k].descriptorType = k < 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : k < 3 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            w[k].pImageInfo = k < 2 ? &ii[k] : k < 3 ? nullptr : &ii[2];
+            w[k].pBufferInfo = k == 2 ? &bi : nullptr;
+        }
+        vkUpdateDescriptorSets(dev, 4, w, 0, nullptr);
+        return ds;
+    }
+
+    // Puts the capture in the place of the older frame, makes its brightness at analysis size and counts where that differs
+    // from the newest frame. The capture itself is not copied: it stays ours until no frame shows it any more.
+    // `fd`: signals when the capture is drawn, -1 if it is.
+    Pic old;  // the one it replaces
+    Ext* behind[2]{};
+    void take(AImage* in, int fd) {
+        const size_t slot = size_t(cur ^ 1);
+        AHardwareBuffer* hb = nullptr;
+        AImage_getHardwareBuffer(in, &hb);
+        Ext& e = import(hb);
+        const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+        VK(vkBeginCommandBuffer(ccb, &bi));
+        if (fresh) clearImages(ccb);
+        constexpr uint32_t q0 = (RING + 1) * 3;
+        vkCmdResetQueryPool(ccb, qp, q0, 3);
+        vkCmdWriteTimestamp(ccb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, qp, q0);
+        sync(ccb, true);
+        if (behind[slot]) barrier(ccb, behind[slot]->im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, qf, VK_QUEUE_FAMILY_FOREIGN_EXT);
+        barrier(ccb, e.im, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_QUEUE_FAMILY_FOREIGN_EXT, qf);
+        vkCmdWriteTimestamp(ccb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, q0 + 1);
+        old = pic[slot];
+        pic[slot] = own(in);
+        behind[slot] = &e;  // stays where it is in the map
+        view[slot] = e.view;
+        pyramid[slot] = false;
+        *changed = 0;
+        vkCmdBindPipeline(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, cpipe);
+        const auto shrink = [&](Ext& x, size_t s) {
+            const VkDescriptorSet ds = setFor(x, s);
+            vkCmdBindDescriptorSets(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, cpl, 0, 1, &ds, 0, nullptr);
+            vkCmdPushConstants(ccb, cpl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, first[s]->pc);
+            vkCmdDispatch(ccb, uint32_t(first[s]->gx), uint32_t(first[s]->gy), 1);
+        };
+        if (seed && behind[slot ^ 1]) {  // the frame before this one was made with the other plan
+            shrink(*behind[slot ^ 1], slot ^ 1);
+            VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
+            vkCmdPipelineBarrier(ccb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &m, 0, nullptr, 0, nullptr);
+            vkCmdFillBuffer(ccb, count4, 0, 4, 0);
+            sync(ccb);
+        }
+        seed = false;
+        shrink(e, slot);
+        VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(ccb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
+        vkCmdWriteTimestamp(ccb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, q0 + 2);
+        VK(vkEndCommandBuffer(ccb));
+        batch.cb.push_back(ccb);
+        if (fd >= 0) {
+            VkImportSemaphoreFdInfoKHR ii{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR};
+            ii.semaphore = drawn;
+            ii.flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT;
+            ii.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+            ii.fd = fd;  // closed by the driver
+            VK(importFd(dev, &ii));
+            batch.wait.push_back(drawn);
+            batch.at.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        }
+        cfence = joined();
+        submit();  // not with the frames after it: the answer would wait for them
+    }
+
+    uint32_t answer() {
+        wait(cfence);
+        cfence.reset();
+        old.reset();
+        double ms[2];
+        times(RING + 1, ms);
+        check.push_back(ms[1]);
+        return *changed;
+    }
+
+    void swap() {
+        const uint64_t before = cells();
+        std::swap(static_cast<Work&>(*this), spare);
+        for (uint32_t& s : sift.size) s = uint32_t(s * uint64_t(cells()) / before);
+        pyramid[0] = pyramid[1] = false;
+        fresh = seed = true;  // the history in it is old
+        heldCur = -1;
+        ++eased;
+        std::printf("%s\n", id ? "light" : "normal");
+    }
+
+    // The interpolated frame and the real one after it, `toReal` later.
+    void pair(int64_t toReal) {
+        if (split) {
+            real = false;
+            show(true);
+            target += toReal;
+            real = true;
+            return show(false);
+        }
+        uint32_t idx[2];
+        for (int k = 0; k < 2; ++k) {
+            Frame& f = ring[head];
+            head = (head + 1) % RING;
+            idx[k] = window(f);
+            motion(f, nullptr, !k);
+            draw(f, idx[k]);
+            add(f, idx[k]);
+        }
+        submit();
+        real = false;
+        present(idx[0]);
+        target += toReal;
+        real = true;
+        present(idx[1]);
+    }
+
+    int64_t plan() override {
+        int64_t due = snap(target);
+        if (due < lastDue + int64_t(refresh) * 3 / 4) due = lastDue + int64_t(refresh);
+        lastDue = due;
+        shots[pid] = {due, stamp, real, pace.lead};
+        return due;
+    }
+
+    void shown(uint32_t id, int64_t at) override {
+        const auto it = shots.find(id);
+        if (it == shots.end()) return;
+        const Shot s = it->second;
+        for (auto o = shots.begin(); o != it; ++o) {  // a later frame took their place
+            ++lost;
+            pace.frame(at, o->second.lead, true);
+            if (!o->second.real && pace.lead == pace.hi) ease.frame(true);
+        }
+        shots.erase(shots.begin(), std::next(it));
+        ++count;
+        ++fpsOut;
+        const bool miss = at - s.due > int64_t(refresh);
+        late += miss;
+        if (id >= caught) slow = miss ? slow + 1 : 0;
+        if (!s.real) {
+            const bool counts = miss && (id < caught || slow <= 2);  // a row of them is one miss
+            pace.frame(at, s.lead, counts);
+            if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
+        }
+        if (trace && s.real) std::printf("R %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at));
+        (s.real ? latReal : latMid).push_back(double(at - s.stamp) / 1e6);
+        if (lastShown && id == lastId + 1) ++outGaps[int(double(at - lastShown) / double(refresh) + .5)];
+        lastShown = at;
+        lastId = id;
+    }
+
+    static std::string text(const std::map<int, int>& m) {
+        std::string s;
+        for (const auto& [k, v] : m) s += " " + std::to_string(k) + ":" + std::to_string(v);
+        return s;
+    }
+
+    void report() {
+        if (fps) {
+            const double s = double(now() - fpsStart) / 1e9;
+            if (s >= 1) {
+                const double hz = 1e9 / double(refresh) / rest.mean;  // at rest only a few pictures are seen
+                if (fpsStart && rest.state == Rest::WORK) std::printf("FPS %.0f %.0f\n", fpsIn / s, fpsOut / s);
+                else if (fpsStart) std::printf("FPS %.0f %.0f\n", hz, hz);
+                std::fflush(stdout);
+                fpsIn = fpsOut = 0;
+                fpsStart = now();
+            }
+        }
+        const double el = double(now() - windowStart) / 1e9;
+        if (el < 5) return;
+        std::printf("STAT rest=%d light=%d eased=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
+                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld\n",
+                    int(rest.state != Rest::WORK), id, eased, pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
+                    pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp));
+        std::fflush(stdout);
+        clear();
+    }
+
+    void clear() {
+        inGaps.clear(), outGaps.clear(), got.clear(), arrive.clear(), sent.clear(), latReal.clear(), latMid.clear(), gpu.clear(), check.clear(), out[0].clear(), out[1].clear();
+        same = frames = made = late = lost = skipped = wasted = count = dropped = 0;
+        windowStart = now();
+    }
+
+    // The overlay starts again with what it learned forgotten: the times of the refreshes are old by now.
+    void restart() {
+        phase = 0;
+        pace.restart();
+        even.restart();
+        ease.restart();
+        shots.clear();
+        sift = {};
+        tilt = 0;
+        lastShown = lastDue = 0;
+        slow = 0, caught = pid;
+    }
+
+    void change() {
+        layers(false, rest.state != Rest::AWAY);
+        if (trace) std::printf("REST %d %lld\n", int(rest.state), static_cast<long long>(now()));
+        hidden = rest.state == Rest::WORK ? 6 : 0;
+        if (hidden) restart();
+    }
+
+    // The next interpolated frame, recorded while there is nothing else to do. Only its input is missing.
+    bool held = false;
+    int heldCur = 0;
+    uint32_t heldIdx = 0;
+    void prepare() {
+        Frame& f = ring[RING];
+        if (held && heldCur == cur) return;
+        if (!held) {
+            if (f.busy && vkGetFenceStatus(dev, f.fence.get()) != VK_SUCCESS) return;
+            heldIdx = window(f);
+            held = true;
+        }
+        heldCur = cur;
+        cur ^= 1;
+        motion(f, nullptr, true);
+        cur ^= 1;
+    }
+
+    void run(double seconds) {
+        const int64_t end = now() + int64_t(seconds * 1e9);
+        int64_t r = int64_t(refresh);
+        // less waiting for a CPU core; harmless if refused
+        setpriority(PRIO_PROCESS, 0, -10);
+        prctl(PR_SET_TIMERSLACK, 1000);
+        bool have = false;
+        clear();
+        while (now() < end) {
+            // a hot device may be taken from 120 to 60 Hz and back: plan for the new refresh from here on
+            if (const int64_t c = cycleNow.exchange(0); c && std::abs(c - r) > r / 50) {
+                refresh = uint64_t(r = c);
+                restart();  // until the next frame was seen on the screen
+                std::printf("refresh now %.3f ms\n", double(r) / 1e6);
+                clear();
+            }
+            const bool busy = collect();
+            if (rest.time(now())) change();
+            AImage* in = nullptr;
+            const int n = pending.exchange(0);
+            int fd = -1;
+            if (!n || !(importFd ? latest(&in, &fd) : AImageReader_acquireLatestImage(reader, &in) == AMEDIA_OK)) {
+                const bool ahead = have && !bypass && pace.lead <= EARLY && rest.state == Rest::WORK;
+                if (ahead) prepare();
+                report();
+                if (pending) continue;
+                // until the next capture, but the system needs its buffers back, and we the next frame recorded
+                pollfd p{bell, POLLIN, 0};
+                poll(&p, 1, busy || (ahead && !(held && heldCur == cur)) ? 2 : 10);
+                eventfd_t rung;
+                eventfd_read(bell, &rung);
+                continue;
+            }
+            if (rest.state == Rest::AWAY) {  // left over from before
+                AImage_deleteAsync(in, fd);
+                continue;
+            }
+            dropped += n - 1;
+            int64_t s = 0;
+            AImage_getTimestamp(in, &s);
+            const int64_t at = seenAt = now();
+            const int gap = int(double(s - stamp) / double(r) + .5);
+            // below 15 fps the screen is mostly still: do not hold the new frame back
+            Even next = even;  // kept if this turns out to be a new picture
+            const Even::Slot slot = next.step(gap);
+            const bool interp = have && !bypass && slot.mid >= 0 && rest.state == Rest::WORK;
+            if (flip) ease.light = s / 1000000000 & 1;
+            if (ease.on && ease.light != bool(id) && rest.state == Rest::WORK) swap();  // not earlier: take() has to fill its images first
+            take(in, fd);
+            // With little lead the system wants the frame before the answer of the comparison is there. So it is sent
+            // unseen. If the capture turns out to be no new picture, that frame looks like the one already shown.
+            level(s, r);
+            target = s + tilt + (pace.lead + (interp ? slot.mid : bypass ? 0 : slot.real)) * r;
+            const int64_t toReal = interp ? (slot.real - slot.mid) * r : 0;
+            const bool leave = interp && slow >= SLOW && toReal <= r && s - leftAt >= leavePause;
+            const bool early = interp && !leave && pace.lead <= EARLY && !sift.likely(s, r) && !(gap < 4 && snap(target) < lastDue + r * 3 / 4);
+            if (early) {
+                const int64_t before = stamp;
+                stamp = s;
+                real = false;
+                const bool ready = held && heldCur == cur;
+                cur ^= 1;
+                marks = quiet ? 0 : 2;
+                if (ready) {
+                    held = false;
+                    draw(ring[RING], heldIdx);
+                    send(ring[RING], heldIdx);
+                } else {
+                    show(true);
+                }
+                cur ^= 1;
+                stamp = before;
+                sent.push_back(double(sentAt - s) / 1e6);
+            }
+            const uint32_t diff = answer();
+            if (trace) std::printf("C %lld %d %u\n", static_cast<long long>(s), gap, diff);
+            if (sift.hold(s, r, diff, uint32_t(cells()))) {
+                ++same;
+                wasted += early;
+                report();
+                continue;
+            }
+            got.push_back(double(at - s) / 1e6);
+            arrive.push_back(double(now() - s) / 1e6);
+            if (have) ++inGaps[gap];
+            stamp = s;
+            even = next;
+            cur ^= 1;
+            ++frames;
+            ++fpsIn;
+            if (rest.state == Rest::WORK) ease.picture(s, gap);
+            if (!bypass && !noRest && rest.picture(gap, s)) change();
+            if (rest.state != Rest::WORK) {
+                have = true;
+                report();
+                continue;
+            }
+            if (!record.empty()) keepFrame(diff > cells() / 100 * 45 && gap <= 6);
+            marks = quiet ? 0 : interp ? 2 : 1;
+            const bool skipping = !early && (leave || (interp && gap < 4 && snap(target) < lastDue + r * 3 / 4));
+            if (early) {
+                ++made;
+                target += toReal;
+            } else if (skipping) {
+                // Its refresh is taken (the game stumbled, or the lead just went down). At this rate no refresh is free
+                // later on, so waiting for one would delay everything from now on. Leave this picture out instead.
+                ++skipped;
+                if (leave) {
+                    leavePause = s - leftAt < 4 * leavePause ? std::min(leavePause * 2, 64 * Pace::SEC) : Pace::SEC;
+                    leftAt = s;
+                    slow = 0, caught = pid;
+                }
+                target += toReal;
+            } else if (interp) {
+                ++made;
+                pair(toReal);
+            }
+            real = true;
+            if (early || !interp || skipping) show(false);
+            have = true;
+            if (hidden && !--hidden) {
+                layers(true, true);
+                restart();
+            }
+            report();
+        }
+    }
+
+    // Last input pair and result, for checking what the overlay showed (screenshots skip it).
+    void dump(const std::string& path) {
+        vkDeviceWaitIdle(dev);
+        const VkDeviceSize px = VkDeviceSize(W) * VkDeviceSize(H) * 4;
+        void* p;
+        const VkBuffer b = hostBuffer(px * 3, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &p);
+        cur ^= 1;
+        picture(false, b, 0);
+        cur ^= 1;
+        picture(true, b, px);
+        picture(false, b, 2 * px);
+        FILE* o = std::fopen(path.c_str(), "wb");
+        if (!o || std::fwrite(p, 1, size_t(px * 3), o) != size_t(px * 3)) std::printf("dump failed\n");
+        if (o) std::fclose(o);
+    }
+};
+
+Live live;
+}  // namespace
+
+// Returns the Surface the screen mirror has to draw into.
+extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring dir, jobject out, jint low, jint high, jboolean bypass, jboolean trace) {
+    const char* d = env->GetStringUTFChars(dir, nullptr);
+    const std::string folder = std::string(d) + "/";
+    live.load = [folder](const std::string& n) { return file(folder + n); };
+    env->ReleaseStringUTFChars(dir, d);
+    live.pace.set(low, high);
+    live.bypass = bypass;
+    live.trace = trace;
+    if (const char* e = std::getenv("FG_RECORD")) live.record = e;
+    live.direct = true;
+    live.even.on = !std::getenv("FG_UNEVEN");
+    live.images = 6;  // a frame can be sent five refreshes ahead
+    live.init();
+    if (access((folder + "light.bin").c_str(), R_OK) == 0) {
+        live.spare.id = 1;
+        live.read(live.spare, "light.bin");
+        live.ease.on = true;
+        live.ease.load = [] {  // of the last second; not every device lets us read it
+            unsigned long long busy = 0, all = 0;
+            if (FILE* f = std::fopen("/sys/class/kgsl/kgsl-3d0/gpubusy", "r")) {
+                if (std::fscanf(f, "%llu %llu", &busy, &all) != 2) all = 0;
+                std::fclose(f);
+            }
+            return all ? double(busy) / double(all) : -1;
+        };
+    }
+    live.initCompare();
+    std::printf("GPU priority: %s\n", live.high ? "high" : "normal");
+    // Qualcomm's allocator compresses a buffer for the GPU only if asked by this bit of its own (the GPU driver sets it for the
+    // windows of apps). Every read and the system's own drawing of the capture get cheaper: 49 -> 38 % load on the Duo.
+    const uint64_t use = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, packed = live.qualcomm && !std::getenv("FG_LINEAR") ? AHARDWAREBUFFER_USAGE_VENDOR_0 : 0;
+    const auto reader = [](uint64_t u) { return AImageReader_newWithUsage(live.W, live.H, AIMAGE_FORMAT_RGBA_8888, u, RING + 2, &live.reader) == AMEDIA_OK; };
+    if (!reader(use | packed) && !reader(use)) DIE("image reader");
+    AImageReader_ImageListener l{&live, [](void* c, AImageReader*) { ++static_cast<Live*>(c)->pending, eventfd_write(static_cast<Live*>(c)->bell, 1); }};
+    AImageReader_setImageListener(live.reader, &l);
+    ANativeWindow* in = nullptr;
+    AImageReader_getWindow(live.reader, &in);
+    live.openWindow(ANativeWindow_fromSurface(env, out));
+    return ANativeWindow_toSurface(env, in);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_Live_refresh(JNIEnv*, jclass, jdouble hz) {
+    if (hz >= 20 && hz <= 500) live.cycleNow = int64_t(1e9 / hz);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_Live_run(JNIEnv* env, jclass c, jdouble seconds, jstring dump) {
+    const jmethodID m = env->GetStaticMethodID(c, "layers", "(ZZ)V");
+    live.layers = [=](bool overlay, bool mirror) { env->CallStaticVoidMethod(c, m, jboolean(overlay), jboolean(mirror)); };
+    live.run(seconds);
+    if (dump) {
+        const char* d = env->GetStringUTFChars(dump, nullptr);
+        live.dump(d);
+        env->ReleaseStringUTFChars(dump, d);
+    }
+    live.closeWindow();
+}

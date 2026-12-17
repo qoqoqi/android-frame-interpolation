@@ -1,0 +1,10 @@
+// History for the next frame pair. T0 final field; i[0] = grid w, h;  f[0].z = S
+// xy = vector at this position, zw = vector of the block that will have moved here (full step = 2 v)
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    vec2 v = texelFetch(T0, g, 0).xy, c = (vec2(g) + 0.5) * pc.f[0].z;
+    ivec2 p = clamp(ivec2((c - 2.0 * v) / pc.f[0].z), ivec2(0), pc.i[0].xy - 1);
+    imageStore(O0, g, vec4(v, texelFetch(T0, p, 0).xy));
+}

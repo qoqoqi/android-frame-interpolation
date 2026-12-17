@@ -1,0 +1,43 @@
+// Checks pace.hpp with made-up GPU load. Build for the device or the PC and run; exit code 0 = all good.
+#include "pace.hpp"
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+constexpr int64_t R = 8333333, S = Pace::SEC;
+int failed = 0;
+void check(bool ok, const char* what) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    failed += !ok;
+}
+
+// The frame is finished `need` ns after its start; with lead L it has L * R - 10.5 ms until the deadline.
+struct Sim {
+    Pace p;
+    int64_t t = S, step = 2 * R;
+    Sim(int low = 2) { p.set(low, 3); }
+    void run(double seconds, double need, double slowShare = 0, double slowNeed = 0) {
+        for (const int64_t end = t + int64_t(seconds * 1e9); t < end; t += step) {
+            const double ms = std::rand() % 1000 < slowShare * 1000 ? slowNeed : need;
+            p.frame(t + p.lead * R, p.lead, p.lead * R - 10500000 < int64_t(ms * 1e6));
+        }
+    }
+};
+}  // namespace
+
+int main() {
+    { Sim s; s.run(4.5, 3); check(s.p.lead == 3, "no try before 5 s of calm"); s.run(2, 3); check(s.p.lead == 2 && s.p.downs == 1, "fast enough: goes down"); s.run(600, 3); check(s.p.downs == 1 && !s.p.ups, "and stays there"); }
+    { Sim s; int low = 0; for (int k = 0; k < 36000; ++k) s.run(.1, 9), low += s.p.lead == 2; check(s.p.downs <= 12 && low <= 24, "never fast enough: at most 12 short tries in an hour"); std::printf("     tries: %d\n", s.p.downs); }
+    { Sim s; s.run(9, 3, .03, 16); check(!s.p.downs, "3 % misses already at the high lead: no quick try"); s.run(600, 3, .03, 16); check(s.p.downs >= 1 && s.p.downs <= 8, "but some within 10 minutes"); std::printf("     tries: %d\n", s.p.downs); }
+    { Sim s; s.run(7, 3); const int64_t a = s.t; while (s.p.lead == 2 && s.t < a + S) s.run(.01, 9); check(s.p.lead == 3 && s.t - a < S / 5, "load starts: back up within 0.2 s"); }
+    { Sim s; s.run(7, 3); s.run(60, 3, .005, 9); check(s.p.ups <= 1, "rare single misses are tolerated"); }
+    { Sim s; for (int k = 0; k < 60; ++k) s.run(7, 3), s.run(5, 9); check(s.p.downs <= 8, "load on and off every few seconds for 12 min: at most 8 tries"); std::printf("     tries: %d\n", s.p.downs); }
+    { Sim s; for (int k = 0; k < 4; ++k) s.run(7, 3), s.run(5, 9); s.run(300, 3); check(s.p.lead == 2 && s.p.level[2].pause == Pace::WAIT, "calm again: goes down and forgets the failures"); }
+    { Sim s; s.step = 4 * R; s.run(8, 3); check(s.p.lead == 2, "30 fps source works too"); }
+    { Sim s; s.p.set(3, 3); s.run(60, 3); check(s.p.lead == 3, "fixed lead is left alone"); }
+    { Sim s; s.run(7, 3); for (int k = 0; k < 3; ++k) s.p.frame(s.t, 3, true); check(s.p.lead == 2, "frames planned before the change do not count"); }
+    { Sim s(1); s.run(12, -3); check(s.p.lead == 1 && s.p.downs == 2, "two steps down when there is time for both"); s.run(1, 9); check(s.p.lead == 3 && s.p.ups == 2, "and two steps up within 1 s when load starts"); }
+    { Sim s(1); int at1 = 0; for (int k = 0; k < 36000; ++k) s.run(.1, 3), at1 += s.p.lead == 1; check(s.p.lead == 2 && s.p.ups <= 12 && at1 <= 24, "lowest step never fits: stays one above, at most 12 short tries in an hour"); std::printf("     tries: %d\n", s.p.ups); }
+    { Sim s(1); s.run(12, -3); s.run(60, -3, .02, 3); check(s.p.ups >= 1, "2 % misses at the lowest step are too many"); }
+    return failed != 0;
+}

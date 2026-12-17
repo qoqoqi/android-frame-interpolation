@@ -1,0 +1,38 @@
+"""python start.py <adb.exe> <serial> [--auto]: start the broker of the installed app over USB.
+
+--auto, once per device: also register the app with the device's adb daemon, so that from then on it starts the broker by
+itself as soon as Wi-Fi is connected. The device asks; choose "always allow". For that the daemon listens on port 5555 of
+the network until this script ends."""
+import sys, subprocess, time
+adb = [sys.argv[1], '-s', sys.argv[2]]
+P, LOG, DONE = 'local.fg.control', '/data/local/tmp/fg_control.log', '/data/local/tmp/fg_enrolled'
+shell = lambda c: subprocess.run([*adb, 'shell', c], capture_output=True, text=True, encoding='utf-8').stdout.strip()
+
+def restart(*mode):
+    """The daemon restarts, and everything it started ends with it."""
+    subprocess.run([*adb, *mode], check=True)
+    time.sleep(2)
+    subprocess.run([*adb, 'wait-for-device'], check=True, timeout=30)
+
+if not shell(f'pm path {P}'):
+    sys.exit('the app is not installed')
+if '--auto' in sys.argv[3:]:
+    shell(f'rm -f {DONE}')
+    restart('tcpip', '5555')
+    try:
+        shell(f'am start -n {P}/.MainActivity --ei enroll 5555')
+        print('look at the device: "always allow from this computer" (fg-control), then allow', flush=True)
+        end = time.time() + 125
+        while not shell(f'ls {DONE}') and time.time() < end:
+            time.sleep(1)
+        ok = bool(shell(f'ls {DONE}'))
+        shell(f'rm -f {DONE}')
+    finally:
+        restart('usb')
+    print('registered' if ok else 'not registered')
+shell(f'''p=$(pm path {P} | head -1 | cut -d: -f2)
+CLASSPATH=$p setsid app_process / --nice-name=fg_broker {P}.Broker $p </dev/null >{LOG} 2>&1 &
+sleep 3''')
+log = shell(f'cat {LOG}')
+print(log)
+sys.exit('broker running' not in log)
