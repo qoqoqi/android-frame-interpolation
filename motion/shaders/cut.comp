@@ -1,0 +1,13 @@
+// One texel for the whole picture: 1 if this is another scene, where a frame in between would show both half transparent.
+// Then hardly any block finds its match: the mean cost is high, and not much better than standing still. Fast movement stays
+// below that. T0 final field; i[0] = samples across and down, each the mean of 2x2 blocks; f[0] = mean cost, part of the cost of no movement
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+void main() {
+    if (any(greaterThan(gl_GlobalInvocationID.xy, uvec2(0)))) return;
+    vec2 s = vec2(0.0), n = vec2(pc.i[0].xy), size = vec2(textureSize(T0, 0));
+    for (int y = 0; y < pc.i[0].y; ++y)
+        for (int x = 0; x < pc.i[0].x; ++x)
+            s += textureLod(T0, (floor((vec2(x, y) + 0.5) / n * (size - 1.0)) + 1.0) / size, 0.0).zw;
+    s /= n.x * n.y;
+    imageStore(O0, ivec2(0), vec4(s.x > pc.f[0].x && s.x > pc.f[0].y * s.y ? 1.0 : 0.0, s, 0.0));
+}

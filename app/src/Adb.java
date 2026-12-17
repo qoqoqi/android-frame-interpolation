@@ -34,7 +34,9 @@ import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPublicKeySpec;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.crypto.Cipher;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
@@ -94,6 +96,54 @@ final class Adb implements Closeable {
             close();
             throw e;
         }
+    }
+
+    /** Whether wireless debugging listens there: it answers a greeting by asking for TLS. */
+    static boolean listens(int port) {
+        try (Adb a = new Adb()) {
+            a.s.connect(new InetSocketAddress("127.0.0.1", port), 300);
+            a.s.setSoTimeout(1000);
+            a.streams();
+            a.send(CNXN, VERSION, MAX, "host::\0".getBytes(StandardCharsets.UTF_8));
+            a.read();
+            return a.cmd == STLS;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Looks through the ports the system hands out, for devices that do not announce wireless debugging or do not let us hear it.
+     * Nearly all of them refuse at once. 0 if it is not there.
+     */
+    static int scan() throws InterruptedException {
+        final AtomicInteger next = new AtomicInteger(32768), hit = new AtomicInteger();
+        final Thread[] all = new Thread[4];
+        for (int i = 0; i < all.length; ++i) {
+            all[i] = new Thread(() -> {
+                for (int p; hit.get() == 0 && (p = next.getAndIncrement()) < 61000; ) if (listens(p)) hit.set(p);
+            });
+            all[i].start();
+        }
+        for (Thread t : all) t.join();
+        return hit.get();
+    }
+
+    /** Does with the key what TLS will do, to tell a key store that cannot from other failures. */
+    static String tryKey(Context c) {
+        try {
+            final Cipher r = Cipher.getInstance("RSA/ECB/NoPadding");
+            r.init(Cipher.ENCRYPT_MODE, key(c).getPrivateKey());
+            final byte[] x = new byte[256];
+            x[255] = 2;
+            return r.doFinal(x).length == 256 ? "정상" : "길이가 다름";
+        } catch (Exception e) {
+            return Starter.chain(e);
+        }
+    }
+
+    private Adb() {
+        s = new Socket();
     }
 
     /** Runs the command and returns what it printed. */

@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("프레임 보간 설치 도구")]
-[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyVersion("0.10.0.0")]
 
 static class Look
 {
@@ -116,7 +116,7 @@ class Device
 
 class SetupWindow : Form
 {
-    const string Package = "local.fg.control", Log = "/data/local/tmp/fg_control.log", Done = "/data/local/tmp/fg_enrolled";
+    const string Package = "local.fg.control", Log = "/data/local/tmp/fg_control.log", Done = "/data/local/tmp/fg_enrolled", Refused = "/data/local/tmp/fg_refused";
     static readonly string Here = AppDomain.CurrentDomain.BaseDirectory;
     readonly string adb = FindAdb();
     readonly int version = int.Parse(Encoding.ASCII.GetString(Resource("version")));
@@ -373,27 +373,33 @@ class SetupWindow : Form
     // The daemon has to listen on the network for a moment so that the app on the device can reach it.
     string Register(string serial)
     {
-        var ok = false;
-        Shell(serial, "rm -f " + Done + "; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", 10);
+        bool ok = false, refused = false;
+        Shell(serial, "rm -f " + Done + " " + Refused + "; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", 10);
         try
         {
             Adb(serial, "tcpip 5555", 15);
             if (!Back(serial)) return "기기와 연결이 끊겼습니다. 케이블을 다시 꽂고 시도하세요.";
             Shell(serial, "am start --display 0 -n " + Package + "/.MainActivity --ei enroll 5555", 15);
-            for (var end = DateTime.Now.AddSeconds(125); !ok && DateTime.Now < end; System.Threading.Thread.Sleep(1000)) ok = Shell(serial, "ls " + Done + " 2>/dev/null", 10).Contains(Done);
+            for (var end = DateTime.Now.AddSeconds(125); !ok && !refused && DateTime.Now < end; System.Threading.Thread.Sleep(1000))
+            {
+                var there = Shell(serial, "ls " + Done + " " + Refused + " 2>/dev/null", 10);
+                ok = there.Contains(Done);
+                refused = there.Contains(Refused);
+            }
         }
         finally
         {
             Adb(serial, "usb", 15);
             Back(serial);
-            Shell(serial, "rm -f " + Done, 10);
+            Shell(serial, "rm -f " + Done + " " + Refused, 10);
         }
         if (Shell(serial, "echo P=$(getprop service.adb.tcp.port)", 10).Contains("P=5555")) return "디버깅 포트를 닫지 못했습니다. 기기를 다시 시작해 주세요.";
+        if (refused) return "기기가 앱에 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요. 등록하지 않아도 '지금 USB로 연결'로 쓸 수 있습니다.";
         if (!ok) return "등록하지 못했습니다. 기기 화면을 켜 두고, 뜨는 창에서 '항상 허용'을 체크한 뒤 허용을 눌러 주세요.";
         // Let the app connect by itself once, so that the device asks about wireless debugging now and not after a reboot.
         Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/.MainActivity", 10);
-        for (var end = DateTime.Now.AddSeconds(45); DateTime.Now < end; System.Threading.Thread.Sleep(1000)) if (Shell(serial, "echo B=$(pidof fg_broker)", 10).Any(char.IsDigit)) return null;
-        return Start(serial) ?? "지금은 연결했지만 와이파이 자동 연결은 확인하지 못했습니다. 기기의 와이파이를 켜고 '다시 등록'을 눌러 주세요.";
+        for (var end = DateTime.Now.AddSeconds(70); DateTime.Now < end; System.Threading.Thread.Sleep(1000)) if (Shell(serial, "echo B=$(pidof fg_broker)", 10).Any(char.IsDigit)) return null;
+        return Start(serial) ?? "지금은 연결했지만 와이파이 자동 연결은 확인하지 못했습니다. 기기의 와이파이를 켜고 '다시 등록'을 눌러 주세요. 계속 안 되면 앱 맨 아래의 '진단 정보 복사'로 알려 주세요.";
     }
 
     bool Back(string serial)

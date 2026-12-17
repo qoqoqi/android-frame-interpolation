@@ -5,6 +5,7 @@
 // i[2].w = use history (T3): vectors of the previous frame pair, level-0 pixels
 // f[0] = S, base position scale (level px -> base level px), base vector scale, sample stride
 // f[1] = sa, sb, lam, lamParent;  f[2] = first step size, history vector scale, centre -> history uv (x, y);  f[3].x = length where the vector penalty stops growing, f[3].y = history penalty
+// f[3].zw: the penalties go down to the part w where standing still is clearly wrong (its cost against 1 / z)
 layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
 vec2 inv, centre;
 
@@ -46,6 +47,11 @@ void main() {
     vec2 base = vec2(0.0), buv = centre * pc.f[0].y / (pc.f[0].x * vec2(pc.i[1].xy));
     if (pc.i[1].z != 0) base = textureLod(T2, buv, 0.0).xy * pc.f[0].z;
     mediump float r0 = raw(vec2(0.0)), rb = raw(base);
+    if (pc.f[3].z > 0.0) {
+        float part = mix(1.0, pc.f[3].w, clamp(r0 * pc.f[3].z - 0.5, 0.0, 1.0));
+        lam *= part;
+        lamP *= part;
+    }
     vec2 v = base;
     float best = rb + lam * min(length(base), cap);
     if (pc.i[1].w != 0 && r0 < best) { best = r0; rb = r0; v = vec2(0.0); }

@@ -34,6 +34,7 @@ final class Link {
                 broker = null;
                 handle.gone();
                 // it ends right after every start: stop trying until the user asks for it or the app starts anew
+                Starter.ended(SystemClock.elapsedRealtime() - since);
                 shortLives = SystemClock.elapsedRealtime() - since < 60000 ? shortLives + 1 : 0;
                 if (shortLives >= 3) {
                     Starter.problem = "연결 프로그램이 계속 멈춰 자동 연결을 중단했습니다.";

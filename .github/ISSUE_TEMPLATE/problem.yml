@@ -1,6 +1,9 @@
 name: 문제 알리기
 description: 켜지지 않거나 화면이 이상할 때
 body:
+  - type: markdown
+    attributes:
+      value: 이슈는 누구나 볼 수 있습니다. 개인 정보는 적지 마세요.
   - type: input
     id: device
     attributes:
@@ -9,26 +12,21 @@ body:
     validations:
       required: true
   - type: input
-    id: version
-    attributes:
-      label: 앱 버전
-      placeholder: "예: 0.9"
-    validations:
-      required: true
-  - type: input
     id: game
     attributes:
       label: 게임이나 앱 이름
   - type: textarea
-    id: state
-    attributes:
-      label: 앱 맨 위에 나오는 상태 문구
-      description: 보이는 그대로 적어 주세요.
-    validations:
-      required: true
-  - type: textarea
     id: what
     attributes:
       label: 무슨 일이 있었나요?
+      description: 어느 단계에서 안 되는지 적어 주세요. 예를 들어 설치, 등록, 연결, 게임에서 켜기.
+    validations:
+      required: true
+  - type: textarea
+    id: diag
+    attributes:
+      label: 진단 정보
+      description: 0.10부터 앱 맨 아래의 "GitHub에 알리기"나 "진단 정보 복사"로 채울 수 있습니다. 0.9에서는 앱 버전과 앱 맨 위의 상태 문구를 그대로 적어 주세요.
+      render: text
     validations:
       required: true

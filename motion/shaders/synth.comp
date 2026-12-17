@@ -1,5 +1,6 @@
-// Single full-resolution pass. T0 A, T1 B, T2 field, T3 occlusion
+// Single full-resolution pass. T0 A, T1 B, T2 field, T3 occlusion, or cut.comp
 // i[0] = W, H, use occlusion, use fallback
+// i[1].x = T3 is from cut.comp: show A if it is another scene
 // f[0] = field uv scale (x, y), vector scale to uv (x, y);  f[1] = occlusion uv scale (x, y), occl_k, gate start;  f[2] = gate width, floor, static gain (0 = off), static floor
 // f[3] = detail gain: constant part, part that grows with the softness of the read;  distance of the blur reads in pixels
 // With FRAG this is a fragment shader that draws straight into the window (../../engine/engine.hpp).
@@ -48,6 +49,7 @@ void main() {
         }
         c = mix(c, 0.5 * (za + zb), gate);
     }
+    if (pc.i[1].x != 0 && texelFetch(T3, ivec2(0), 0).x > 0.5) c = textureLod(T0, uv, 0.0).rgb;
 #ifdef FRAG
     colour = vec4(c, 1.0);
 #else

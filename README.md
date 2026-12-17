@@ -32,7 +32,7 @@
 
 ## 알아 둘 점
 - **지연이 생깁니다.** 다음 프레임을 기다려야 해서 화면이 35~40ms쯤 늦습니다. 격투나 리듬 게임에는 맞지 않습니다.
-- **빠른 물체 주변이 번지거나 겹쳐 보일 수 있습니다.** 장면이 확 바뀌는 순간은 따로 처리하지 않습니다.
+- **빠른 물체 주변이 번지거나 겹쳐 보일 수 있습니다.** 0.9는 장면이 확 바뀌는 순간에 두 장면이 잠깐 섞입니다(0.10에서 고칠 예정).
 - **배터리와 발열이 늘 수 있습니다.** 얼마나 느는지는 재지 않았습니다.
 - **온라인 게임에서는 쓰지 않는 것을 권합니다.** 운영 정책에 따라 제재 대상이 될 수 있습니다.
 - 일부 금융 앱이나 게임은 USB 디버깅이 켜져 있으면 실행되지 않을 수 있습니다.
@@ -64,7 +64,7 @@
 *The overall structure of the engine is informed by MAKO FG: its public documents, and the names and call order of functions and stages seen by decompiling its closed runtime. The code and shaders here are newly written; no code, shaders or models of MAKO or other products are included. Not affiliated with or endorsed by its author.*
 
 ## 문제 알리기
-[Issues](../../issues)에 기기 이름, Android 버전, 게임 이름, 앱 맨 위의 상태 문구를 적어 주세요.
+[Issues](../../issues/new?template=problem.yml)에 기기 이름, Android 버전, 게임 이름, 앱 맨 위의 상태 문구를 적어 주세요. 준비 중인 0.10부터는 앱 맨 아래의 **GitHub에 알리기**를 누르면 기기와 연결 기록이 채워진 채로 열립니다. 이슈는 누구나 볼 수 있으니 개인 정보는 적지 마세요.
 
 ## 라이선스
 [GPL-3.0-or-later](LICENSE). 함께 쓰는 다른 소프트웨어는 [THIRD_PARTY.md](THIRD_PARTY.md)에 있습니다.

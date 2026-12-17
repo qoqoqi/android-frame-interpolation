@@ -16,21 +16,22 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 
-import java.io.IOException;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.NetworkInterface;
-import java.net.Socket;
+import java.util.Locale;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /** Starts the broker without a PC: turns wireless debugging on for a moment and connects to this device itself. Needs Wi-Fi. */
 public class Starter extends JobService {
     private static final String WIRELESS = "adb_wifi_enabled", TAG = "fgcontrol";
-    static volatile String problem = "";
+    static volatile String problem = "", step = "";  // step: what the user can do while it is busy
+    private static final Object LOCK = new Object();
+    private static long began, off;  // off: when we last switched wireless debugging off
     static volatile boolean busy;
 
     /** After a boot, and whenever the broker is gone. Waits for Wi-Fi by itself. */
@@ -63,39 +64,43 @@ public class Starter extends JobService {
         return !Link.alive();
     }
 
-    /** True once the broker runs. Blocks for up to about half a minute. */
+    /** True once the broker runs. Blocks for up to about a minute. */
     static boolean start(Context c) {
         synchronized (Starter.class) {
             if (Link.alive()) return true;
             busy = true;
+            begin("연결 시작");
             boolean mine = Link.prefs.getBoolean("wireless", false);  // left on when the app was ended in the middle
             try {
                 if (!enrolled() || !allowed(c)) throw new IllegalStateException("처음 등록을 다시 해야 합니다.");
                 // The broker ends together with the adb daemon, which without this would stop as soon as wireless debugging goes off.
-                if (Settings.Global.getInt(c.getContentResolver(), Settings.Global.ADB_ENABLED, 0) != 1) throw new IllegalStateException("개발자 옵션에서 USB 디버깅을 켜 두세요. 꺼져 있으면 연결이 유지되지 않습니다.");
+                if (setting(c, Settings.Global.ADB_ENABLED) != 1) throw new IllegalStateException("개발자 옵션에서 USB 디버깅을 켜 두세요. 꺼져 있으면 연결이 유지되지 않습니다.");
                 if (!wifi(c)) throw new IllegalStateException("와이파이에 연결되어 있지 않습니다.");
-                if (Settings.Global.getInt(c.getContentResolver(), WIRELESS, 0) != 1) {
+                if (setting(c, WIRELESS) != 1) {
                     mine = true;
                     Link.prefs.edit().putBoolean("wireless", true).commit();
                     Settings.Global.putInt(c.getContentResolver(), WIRELESS, 1);
                 }
                 final int port = port(c);
-                if (port <= 0) throw new IllegalStateException("무선 디버깅이 켜지지 않았습니다. 화면에 허용 여부를 묻는 창이 있으면 '항상 허용'을 선택하세요.");
                 try (Adb a = new Adb(c, port, false)) {
-                    Log.i(TAG, a.shell(command(c)));
+                    note("adb 접속됨");
+                    note("연결 프로그램 실행: " + a.shell(command(c)).trim());
                 }
                 for (int i = 0; i < 50 && !Link.alive(); ++i) Thread.sleep(100);
                 if (!Link.alive()) throw new IllegalStateException("연결 프로그램이 시작되지 않았습니다.");
                 problem = "";
+                note("연결됨");
                 return true;
             } catch (Exception e) {
                 Log.w(TAG, "start", e);
+                note("실패: " + chain(e));
                 problem = e instanceof IllegalStateException ? e.getMessage() : e instanceof Adb.Refused ? "이 기기가 앱의 등록을 기억하지 못합니다. 처음 등록을 다시 해 주세요." : "연결하지 못했습니다: " + e.getMessage();
                 return false;
             } finally {
                 if (mine && allowed(c)) {
                     Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
                     Link.prefs.edit().remove("wireless").apply();
+                    off = now();
                 }
                 busy = false;
             }
@@ -106,19 +111,32 @@ public class Starter extends JobService {
     static void enroll(Context c, int port) {
         synchronized (Starter.class) {
             busy = true;
+            begin("등록 시작");
             try (Adb a = new Adb(c, port, true)) {
-                a.shell("pm grant " + Broker.PKG + " " + Manifest.permission.WRITE_SECURE_SETTINGS);
-                if (!allowed(c)) throw new IllegalStateException("기기가 권한을 주지 않았습니다.");
+                note("기기가 열쇠를 허용함");
+                final String said = a.shell("pm grant " + Broker.PKG + " " + Manifest.permission.WRITE_SECURE_SETTINGS + " 2>&1").trim();
+                if (!allowed(c)) {
+                    note("권한 거부: " + said.substring(0, Math.min(300, said.length())));
+                    a.shell("touch /data/local/tmp/fg_refused");
+                    throw new IllegalStateException("기기가 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요.");
+                }
                 Link.prefs.edit().putBoolean("enrolled", true).commit();
                 a.shell("touch /data/local/tmp/fg_enrolled");
                 problem = "";
+                note("등록됨");
             } catch (Exception e) {
                 Log.w(TAG, "enroll", e);
+                note("실패: " + chain(e));
                 problem = "등록하지 못했습니다: " + e.getMessage();
             } finally {
                 busy = false;
             }
         }
+    }
+
+    /** The broker ended by itself. With some systems that may be our switching off of wireless debugging. */
+    static void ended(long lived) {
+        note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (off != 0 && now() - off < 5000 ? ", 무선 디버깅을 끈 직후" : ""));
     }
 
     static boolean allowed(Context c) {
@@ -156,7 +174,10 @@ public class Starter extends JobService {
         return false;
     }
 
-    // Wireless debugging picks a new port every time and announces it on the network. Other devices may do so too.
+    /**
+     * Wireless debugging picks a new port every time and announces it on the network. Other devices may do so too, and old announcements live on for a while,
+     * so what we hear is tried here. Not every device lets us hear it: after a few seconds we look for the port ourselves.
+     */
     private static int port(Context c) throws Exception {
         final NsdManager m = c.getSystemService(NsdManager.class);
         final LinkedBlockingQueue<NsdServiceInfo> found = new LinkedBlockingQueue<>(), resolved = new LinkedBlockingQueue<>();
@@ -165,36 +186,106 @@ public class Starter extends JobService {
             @Override public void onServiceLost(NsdServiceInfo i) { }
             @Override public void onDiscoveryStarted(String t) { }
             @Override public void onDiscoveryStopped(String t) { }
-            @Override public void onStartDiscoveryFailed(String t, int e) { }
+            @Override public void onStartDiscoveryFailed(String t, int e) { note("알림 듣기 실패 " + e); }
             @Override public void onStopDiscoveryFailed(String t, int e) { }
         };
-        m.discoverServices("_adb-tls-connect._tcp", NsdManager.PROTOCOL_DNS_SD, l);
         try {
-            for (final long end = System.nanoTime() + 20_000_000_000L; System.nanoTime() < end; ) {
-                final NsdServiceInfo i = found.poll(1, TimeUnit.SECONDS);
+            m.discoverServices("_adb-tls-connect._tcp", NsdManager.PROTOCOL_DNS_SD, l);
+        } catch (RuntimeException e) {
+            note("알림 듣기 실패 " + chain(e));
+        }
+        try {
+            long on = 0, look = 0;  // since when wireless debugging is on, when to look for the port ourselves
+            for (final long start = now(); ; ) {
+                if (setting(c, WIRELESS) != 1) {  // the system takes it back while it asks about this network, and where it does not allow it
+                    if (on != 0 || step.isEmpty()) note("시스템이 무선 디버깅을 아직 켜 주지 않음");
+                    on = 0;
+                    step = "화면에 무선 디버깅을 허용할지 묻는 창이 있으면 '항상 허용'을 선택하세요.";
+                    if (now() - start > 45000) throw new IllegalStateException("기기가 무선 디버깅을 켜 주지 않았습니다. 개발자 옵션에서 '무선 디버깅'을 직접 켜고, 묻는 창에서 '항상 허용'을 선택한 뒤 '지금 연결'을 누르세요.");
+                } else if (on == 0) {
+                    note("무선 디버깅 켜짐");
+                    on = now();
+                    look = on + 4000;
+                    step = "";
+                } else if (now() > look) {
+                    final int p = Adb.scan();
+                    note("포트 직접 찾기: " + (p > 0 ? "찾음" : "없음"));
+                    if (p > 0) return p;
+                    look = now() + 4000;
+                }
+                if (on != 0 && now() - on > 25000) throw new IllegalStateException("무선 디버깅은 켜졌지만 접속할 곳을 찾지 못했습니다. 무선 디버깅을 껐다 켜거나 기기를 다시 시작해 보세요.");
+                final NsdServiceInfo i = found.poll(500, TimeUnit.MILLISECONDS);
                 if (i == null) continue;
                 m.resolveService(i, new NsdManager.ResolveListener() {
                     @Override public void onResolveFailed(NsdServiceInfo x, int e) { }
                     @Override public void onServiceResolved(NsdServiceInfo x) { resolved.add(x); }
                 });
                 final NsdServiceInfo r = resolved.poll(3, TimeUnit.SECONDS);
-                if (r == null) {
-                    found.add(i);  // try again
-                    continue;
-                }
-                final InetAddress h = r.getHost();
-                if (h == null || NetworkInterface.getByInetAddress(h) == null) continue;
-                try (Socket s = new Socket()) {  // announcements of earlier ports live on for a while
-                    s.connect(new InetSocketAddress("127.0.0.1", r.getPort()), 1000);
+                if (r != null && Adb.listens(r.getPort())) {
+                    note("알림으로 포트 찾음");
                     return r.getPort();
-                } catch (IOException e) {
-                    Thread.sleep(300);
-                    found.add(i);
                 }
+                if (r != null) Thread.sleep(300);
+                found.add(i);  // try again
             }
-            return 0;
         } finally {
-            m.stopServiceDiscovery(l);
+            step = "";
+            try {
+                m.stopServiceDiscovery(l);
+            } catch (RuntimeException ignored) {  // it never started
+            }
         }
+    }
+
+    private static long now() {
+        return SystemClock.elapsedRealtime();
+    }
+
+    private static int setting(Context c, String name) {
+        return Settings.Global.getInt(c.getContentResolver(), name, 0);
+    }
+
+    // ---- for the user to pass on when it does not work ----
+
+    /** What the last attempt did. Nothing about the network or the user goes in here. */
+    static void note(String s) {
+        Log.i(TAG, s);
+        synchronized (LOCK) {  // not the lock of start(), which is held for long
+            final String all = Link.prefs.getString("trace", "") + String.format(Locale.ROOT, "%6.1f초 %s\n", (now() - began) / 1000., s);
+            Link.prefs.edit().putString("trace", all.substring(Math.max(0, all.length() - 3000))).apply();
+        }
+    }
+
+    private static void begin(String s) {
+        began = now();
+        Link.prefs.edit().remove("trace").apply();
+        note(s);
+    }
+
+    static String chain(Throwable e) {
+        final StringBuilder b = new StringBuilder();
+        for (int i = 0; e != null && i < 5; e = e.getCause(), ++i) b.append(i == 0 ? "" : " ← ").append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());
+        return b.toString();
+    }
+
+    static final String LAST = "\n마지막 시도:\n";
+
+    static String report(Context c) {
+        String version = "?";
+        try {
+            version = c.getPackageManager().getPackageInfo(Broker.PKG, 0).versionName;
+        } catch (PackageManager.NameNotFoundException ignored) {  // it is this app
+        }
+        final Bundle s = Link.status();
+        return "프레임 보간 " + version
+                + "\n기기: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL + ")"
+                + "\nAndroid " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
+                + "\n연결: " + (s != null ? "됨" : "안 됨") + ", 등록: " + (enrolled() ? "함" : "안 함") + ", 설정 변경 권한: " + (allowed(c) ? "있음" : "없음")
+                + "\nUSB 디버깅: " + setting(c, Settings.Global.ADB_ENABLED) + ", 무선 디버깅: " + setting(c, WIRELESS) + ", 와이파이: " + (wifi(c) ? "연결됨" : "없음")
+                + (problem.isEmpty() ? "" : "\n문제: " + problem)
+                + (s == null || s.getString("message", "").isEmpty() ? "" : "\n보간: " + s.getString("message"))
+                + (s == null || s.getString("stat", "").isEmpty() ? "" : "\n" + s.getString("stat"))
+                + "\n열쇠: " + (enrolled() ? Adb.tryKey(c) : "-")
+                + LAST + Link.prefs.getString("trace", "없음");
     }
 }

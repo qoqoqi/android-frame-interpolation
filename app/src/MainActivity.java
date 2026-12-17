@@ -2,10 +2,15 @@ package local.fg.control;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,6 +26,7 @@ import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.Locale;
 
@@ -114,7 +120,49 @@ public class MainActivity extends Activity {
                 .setMessage("adb 열쇠를 지우고 시스템 설정 변경 권한을 돌려줍니다. 지금 연결은 기기를 끌 때까지 유지됩니다. 그 뒤에는 PC의 설치도구로 연결해야 합니다.")
                 .setPositiveButton("해제", (d, w) -> new Thread(() -> Starter.withdraw(getApplicationContext())).start())
                 .setNegativeButton("취소", null).show());
+
+        LinearLayout tell = Ui.card(this, col);
+        tell.addView(Ui.title(this, "문제 알리기"));
+        TextView what = Ui.text(this, "기기와 Android 버전, 연결 상태, 마지막 시도의 기록을 복사합니다. 와이파이 이름이나 주소, 화면 내용은 들어가지 않습니다.\n'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. 확인하고 직접 등록해야 올라가며, 올린 글은 누구나 볼 수 있습니다. GitHub 로그인이 필요합니다.", 14, Ui.TEXT);
+        tell.addView(what);
+        Ui.gap(what, 6);
+        Button issue = button(tell, "GitHub에 알리기");
+        Ui.gap(issue, 10);
+        issue.setOnClickListener(v -> tell(true));
+        button(tell, "진단 정보 복사").setOnClickListener(v -> tell(false));
         enroll(getIntent());
+    }
+
+    /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
+    private void tell(boolean issue) {
+        new Thread(() -> {
+            final String r = Starter.report(getApplicationContext());
+            final Uri to = issue ? form(r) : null;
+            main.post(() -> {
+                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("진단 정보", r));
+                String said = issue ? "진단 정보를 복사해 두었습니다. 칸이 비어 있으면 붙여 넣으세요." : "복사했습니다.";
+                try {
+                    if (issue) startActivity(new Intent(Intent.ACTION_VIEW, to));
+                } catch (ActivityNotFoundException e) {
+                    said = "브라우저가 없습니다. 진단 정보를 복사했습니다.";
+                }
+                Toast.makeText(this, said, Toast.LENGTH_LONG).show();
+            });
+        }).start();
+    }
+
+    private static Uri form(String report) {
+        final int log = report.indexOf(Starter.LAST) + Starter.LAST.length();
+        final String head = report.substring(0, log);
+        String tail = report.substring(log);
+        for (; ; ) {  // GitHub refuses addresses over 8 KB: the oldest lines go first
+            final Uri u = Uri.parse("https://github.com/qoqoqi/android-frame-interpolation/issues/new").buildUpon().appendQueryParameter("template", "problem.yml")
+                    .appendQueryParameter("title", Build.MODEL + ": ").appendQueryParameter("device", Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE)
+                    .appendQueryParameter("diag", head + tail).build();
+            final int line = tail.indexOf('\n');
+            if (u.toString().length() < 7000 || line < 0) return u;
+            tail = tail.substring(line + 1);
+        }
     }
 
     private static String right(String name, boolean on, String about) {
@@ -230,7 +278,7 @@ public class MainActivity extends Activity {
                     : "PC로 연결해야 합니다. USB 디버깅을 켠 채 PC에 연결하고 PC의 프레임보간 설치도구에서 설치를 누르세요. 자동 연결을 등록하지 않았다면 기기를 켤 때마다 설치도구에서 '지금 USB로 연결'을 누르면 됩니다.");
             connect.setVisibility(known ? View.VISIBLE : View.GONE);
             connect.setEnabled(!Starter.busy);
-            if (Starter.busy) say("연결하는 중", known ? "" : "화면에 뜬 창에서 '항상 허용'을 선택하세요.", Ui.TEXT);
+            if (Starter.busy) say("연결하는 중", known ? Starter.step : "화면에 뜬 창에서 '항상 허용'을 선택하세요.", Ui.TEXT);
             else say("연결되지 않음", Starter.problem.isEmpty() ? "보간을 켜려면 먼저 연결해야 합니다." : Starter.problem, Ui.WARN);
         } else if (!s.getBoolean("running")) {
             final String why = s.getString("message", "");

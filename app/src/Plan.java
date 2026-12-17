@@ -11,8 +11,8 @@ import java.util.List;
  * defaults, or with LIGHT; the build compares the two byte by byte (../test/PlanTest.java).
  */
 final class Plan {
-    private static final String[] KERNELS = {"luma", "half", "search", "search4", "search5", "search6", "search8", "median", "occl", "synth", "keep", "pack", "search4p"};
-    private static final int LUMA = 0, HALF = 1, MEDIAN = 7, SYNTH = 9, KEEP = 10, PACK = 11, SEARCH = 12;
+    private static final String[] KERNELS = {"luma", "half", "search", "search4", "search5", "search6", "search8", "median", "occl", "synth", "keep", "pack", "search4p", "cut"};
+    private static final int LUMA = 0, HALF = 1, MEDIAN = 7, SYNTH = 9, KEEP = 10, PACK = 11, SEARCH = 12, CUT = 13;
     private static final int RGBA8 = 0, R16F = 1, RGBA16F = 2, LEVELS = 4, OP = 44;
     private static final int[] S = {8, 4, 4, 4};  // block size on each level, finest first
 
@@ -89,14 +89,16 @@ final class Plan {
                     final double ratio = fine ? 1 : .5, up = 1 << l;
                     run(SEARCH, gw, gh, new int[]{packed[0][l], packed[1][l], has ? v : packed[0][l], fine ? packed[0][l] : history}, o, true,
                             new int[]{gw, gh, w[l], h[l], own ? gw : blocks(w[l + 1], l + 1), own ? gh : blocks(h[l + 1], l + 1), has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, 2, fine ? 0 : 1},
-                            S[l], ratio * S[l] / (own ? S[l] : S[l + 1]), 1 / ratio, 4, -1, 1, fine ? 0 : .004, fine ? 0 : .006, fine ? .5 : 1, 1 / up, up / (S[0] * fw), up / (S[0] * fh), 2, .02);
+                            S[l], ratio * S[l] / (own ? S[l] : S[l + 1]), 1 / ratio, 4, -1, 1, fine ? 0 : .004, fine ? 0 : .006, fine ? .5 : 1, 1 / up, up / (S[0] * fw), up / (S[0] * fh), 2, .01, fine ? 0 : 15, fine ? 0 : .25);
                 }
                 v = o;
             }
         }
         mark("motion");
+        final int cut = image(RGBA16F, 1, 1);
+        run(CUT, 1, 1, new int[]{v}, cut, true, new int[]{20, 12}, .1, .5);
         mark("occlusion");
-        run(SYNTH, W, H, new int[]{a, b, v, v}, out, true, new int[]{W, H, 0, 1},
+        run(SYNTH, W, H, new int[]{a, b, v, cut}, out, true, new int[]{W, H, 0, 1, 1},
                 w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], 1, 1, .06, .6, .4, 1e-3, 0, .1, 0, 2, .75);
         mark("synthesis");
         run(KEEP, fw, fh, new int[]{v}, history, true, new int[]{fw, fh}, 0, 0, S[0]);
