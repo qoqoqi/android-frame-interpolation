@@ -1,4 +1,4 @@
-"""python build.py <ndk_dir> <glslang.exe> <out_dir>: build fg_img_host (arm64) and the validated kernels."""
+"""python build.py <ndk_dir> <glslang> <out_dir>: build fg_img_host (arm64) and the validated kernels."""
 import sys, subprocess, platform
 from pathlib import Path
 here, ndk, out = Path(__file__).resolve().parent, Path(sys.argv[1]).resolve(), Path(sys.argv[3]).resolve()

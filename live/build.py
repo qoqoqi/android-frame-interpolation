@@ -1,11 +1,12 @@
-"""python build.py <sdk_dir> <ndk_dir> <glslang.exe> <motion_spv_dir> <out_dir> [width=1920 height=1080]: everything `Live` needs, in one folder."""
-import sys, subprocess, shutil
+"""python build.py <sdk_dir> <ndk_dir> <glslang> <motion_spv_dir> <out_dir> [width=1920 height=1080]: everything `Live` needs, in one folder."""
+import sys, subprocess, shutil, platform
 from pathlib import Path
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent / 'motion'))
 import mplan, device
 sdk, ndk, glslang, spv, out = (Path(a).resolve() for a in sys.argv[1:6])
 jar = sdk / 'platforms/android-35/android.jar'
+host, exe = {'Windows': ('windows-x86_64', '.exe'), 'Darwin': ('darwin-x86_64', ''), 'Linux': ('linux-x86_64', '')}[platform.system()]
 run = lambda *c: subprocess.run([str(x) for x in c], check=True)
 out.mkdir(parents=True, exist_ok=True)
 plan = mplan.build(*(map(int, sys.argv[6:8]) if len(sys.argv) > 6 else (1920, 1080)))
@@ -16,7 +17,7 @@ for k in {o.kernel for o in plan.ops if isinstance(o, mplan.Dispatch)} - {'luma'
     shutil.copy(spv / f'{k}.spv', out)
 for f, t, *d in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('live/take.comp', 'take'), ('live/take.comp', 'take_plain', '-DPLAIN'):
     run(glslang, '-V', '--target-env', 'vulkan1.1', '-Os', *d, '-o', out / f'{t}.spv', here.parent / f)
-run(ndk / 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe', '--target=aarch64-linux-android30', '-O2', '-fPIC', '-std=c++17', '-Wall', '-Wextra',
+run(ndk / 'toolchains/llvm/prebuilt' / host / 'bin' / f'clang++{exe}', '--target=aarch64-linux-android30', '-O2', '-fPIC', '-std=c++17', '-Wall', '-Wextra',
     '-Wno-missing-field-initializers', '-Werror', '-shared', '-static-libstdc++', '-Wl,--no-undefined', here / 'live.cpp',
     '-lnativewindow', '-lvulkan', '-landroid', '-llog', '-lmediandk', '-o', out / 'liblive.so')
 cls = out.parent / (out.name + '-classes')

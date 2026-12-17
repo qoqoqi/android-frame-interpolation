@@ -1,4 +1,4 @@
-"""python build_shaders.py <glslang.exe> <out_dir> [spirv-val]"""
+"""python build_shaders.py <glslang> <out_dir> [spirv-val]"""
 import sys, subprocess, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))

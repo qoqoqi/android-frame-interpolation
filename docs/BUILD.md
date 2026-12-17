@@ -1,6 +1,19 @@
 # 직접 빌드하기
 
-빌드 스크립트는 Windows에서만 시험했습니다.
+배포본은 Windows에서 빌드합니다. 앱은 리눅스에서도 빌드할 수 있게 만들었지만 아직 시험하지 못했습니다. 설치 도구는 Windows에서만 빌드됩니다.
+
+## 리눅스와 클라우드
+```bash
+bash tools/build_linux.sh
+```
+필요한 도구를 `~/.cache/fg-tools`에 한 번 내려받고, 기기가 필요 없는 시험을 실행한 뒤 `out/app/fgcontrol.apk`를 만듭니다.
+
+- `curl`, `unzip`, `g++`, JDK 17, Python 3(`numpy`, `Pillow`)이 있어야 합니다.
+- Android SDK와 NDK를 내려받으므로 [이용약관](https://developer.android.com/studio/terms)에 동의하는 것이 됩니다.
+- 앱은 임시 열쇠로 서명됩니다. **고친 코드가 빌드되는지 확인하는 용도**이고, 설치된 배포본 위에 업데이트할 수 없습니다.
+- 화면에 실제로 나오는지와 속도는 기기에서만 확인할 수 있습니다.
+
+아래는 Windows 기준입니다.
 
 ## 준비물
 | 도구 | 쓴 버전 |
