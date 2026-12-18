@@ -13,7 +13,7 @@ plan = mplan.build(*(map(int, sys.argv[6:8]) if len(sys.argv) > 6 else (1920, 10
 (out / 'plan.bin').write_bytes(device.encode(plan))
 for f in out.glob('*.spv'):  # from an older build
     f.unlink()
-for k in {o.kernel for o in plan.ops if isinstance(o, mplan.Dispatch)} - {'luma', 'synth'} | {'synth_frag'}:
+for k in {o.kernel for o in plan.ops if isinstance(o, mplan.Dispatch)} - {'luma', 'synth'} | {'synth_frag', 'occl'}:
     shutil.copy(spv / f'{k}.spv', out)
 for f, t, *d in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('live/take.comp', 'take'), ('live/take.comp', 'take_plain', '-DPLAIN'):
     run(glslang, '-V', '--target-env', 'vulkan1.1', '-Os', *d, '-o', out / f'{t}.spv', here.parent / f)

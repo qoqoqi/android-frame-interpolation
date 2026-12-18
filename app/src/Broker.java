@@ -336,7 +336,9 @@ public class Broker extends Binder {
         if (child != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (!want || child != null || gaveUp || w <= 0 || h <= 0) return;
         try {
-            Files.write(new File(DIR, "plan.bin").toPath(), Plan.build(w, h, light));
+            final boolean occlusion = "1".equals(Class.forName("android.os.SystemProperties")
+                    .getMethod("get", String.class).invoke(null, "debug.fg.occl"));
+            Files.write(new File(DIR, "plan.bin").toPath(), Plan.build(w, h, light, occlusion));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
             final File other = new File(DIR, "light.bin");
             if (light) Files.deleteIfExists(other.toPath());

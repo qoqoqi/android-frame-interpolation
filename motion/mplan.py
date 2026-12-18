@@ -117,18 +117,19 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
     V, = estimate([(0, 1, -1.0, 1.0)], 0, Sl, refine, hist)
     ops.append(Mark('motion'))
     OC, ouv = V, (1.0, 1.0)
+    if cut:
+        OC = image(RGBA16F, 1, 1)
+        ops.append(Dispatch('cut', 1, 1, [V], OC, [20, 12], [*cut]))
     if occl:
         K, J = estimate([(0, 1, 0.0, 1.0), (1, 0, 0.0, 1.0)], fb_level, [fb_S] * levels, 0)
         gw, gh = grid(fb_level, fb_S)
+        inputs = [K, J, OC] if cut else [K, J]
         OC = image(RGBA16F, gw, gh)
-        ops.append(Dispatch('occl', gw, gh, [K, J], OC, [gw, gh], [fb_S, fb_thr, fb_soft]))
+        ops.append(Dispatch('occl', gw, gh, inputs, OC, [gw, gh, int(bool(cut))], [fb_S, fb_thr, fb_soft]))
         ouv = (sizes[fb_level][0] / (fb_S * gw), sizes[fb_level][1] / (fb_S * gh))
-    elif cut:
-        OC = image(RGBA16F, 1, 1)
-        ops.append(Dispatch('cut', 1, 1, [V], OC, [20, 12], [*cut]))
     ops.append(Mark('occlusion'))
     (aw, ah), (gw, gh) = sizes[0], grid(0, Sl[0])
-    ops.append(Dispatch('synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut) and not occl)],
+    ops.append(Dispatch('synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut))],
                         [aw / (Sl[0] * gw), ah / (Sl[0] * gh), 1 / aw, 1 / ah, *ouv, occl_k, gate0, gate1, gate_floor, static, static_floor, detail, soft, around]))
     ops.append(Mark('synthesis'))
     if history:

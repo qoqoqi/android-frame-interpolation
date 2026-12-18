@@ -12,16 +12,20 @@ import java.util.List;
  */
 final class Plan {
     private static final String[] KERNELS = {"luma", "half", "search", "search4", "search5", "search6", "search8", "median", "occl", "synth", "keep", "pack", "search4p", "cut"};
-    private static final int LUMA = 0, HALF = 1, MEDIAN = 7, SYNTH = 9, KEEP = 10, PACK = 11, SEARCH = 12, CUT = 13;
+    private static final int LUMA = 0, HALF = 1, MEDIAN = 7, OCCL = 8, SYNTH = 9, KEEP = 10, PACK = 11, SEARCH = 12, CUT = 13;
     private static final int RGBA8 = 0, R16F = 1, RGBA16F = 2, LEVELS = 4, OP = 44;
     private static final int[] S = {8, 4, 4, 4};  // block size on each level, finest first
 
     private final List<int[]> images = new ArrayList<>(), ops = new ArrayList<>();
 
     static byte[] build(int w, int h, boolean light) {
+        return build(w, h, light, false);
+    }
+
+    static byte[] build(int w, int h, boolean light, boolean occlusion) {
         // the motion is searched at 640x360 for 1080p; larger screens get about the same, not more
         final int n = w * h > 3000000 ? 4 : 3;
-        return new Plan().encode(w, h, light ? 2. / (3 * n) : 1. / n);
+        return new Plan().encode(w, h, light ? 2. / (3 * n) : 1. / n, occlusion && !light);
     }
 
     private int image(int format, int w, int h) {
@@ -58,7 +62,7 @@ final class Plan {
         return (size + S[level] - 1) / S[level];
     }
 
-    private byte[] encode(int W, int H, double scale) {
+    private byte[] encode(int W, int H, double scale, boolean occlusion) {
         final int a = image(RGBA8, W, H), b = image(RGBA8, W, H), out = image(RGBA8, W, H);
         final int[] w = new int[LEVELS], h = new int[LEVELS];
         w[0] = (int) Math.rint(W * scale);
@@ -97,9 +101,38 @@ final class Plan {
         mark("motion");
         final int cut = image(RGBA16F, 1, 1);
         run(CUT, 1, 1, new int[]{v}, cut, true, new int[]{20, 12}, .1, .5);
+        int mask = cut;
+        double ux = 1, uy = 1;
+        if (occlusion) {
+            // Separate A->B and B->A fields at half analysis resolution, sharing the packed pyramid.
+            final int[] flow = {-1, -1};
+            for (int l = LEVELS - 1; l >= 1; --l) {
+                final int gw = (w[l] + 7) / 8, gh = (h[l] + 7) / 8;
+                final boolean parent = l < LEVELS - 1;
+                final int pw = parent ? (w[l + 1] + 7) / 8 : gw, ph = parent ? (h[l + 1] + 7) / 8 : gh;
+                final double up = 1 << l;
+                for (int k = 0; k < 2; ++k) {
+                    final int src = packed[k][l], dst = image(RGBA16F, gw, gh);
+                    run(SEARCH, gw, gh, new int[]{src, packed[1 - k][l], parent ? flow[k] : src, src}, dst, k == 1,
+                            new int[]{gw, gh, w[l], h[l], pw, ph, parent ? 1 : 0, 1, 4, parent ? 4 : 0, 2, 0},
+                            8, .5, 2, 4, 0, 1, .004, .006, 1, 1 / up, up / (8 * fw), up / (8 * fh), 2, .01, 15, .25);
+                    flow[k] = dst;
+                }
+                for (int k = 0; k < 2; ++k) {
+                    final int dst = image(RGBA16F, gw, gh);
+                    run(MEDIAN, gw, gh, new int[]{flow[k]}, dst, k == 1, new int[]{gw, gh});
+                    flow[k] = dst;
+                }
+            }
+            final int gw = (w[1] + 7) / 8, gh = (h[1] + 7) / 8;
+            mask = image(RGBA16F, gw, gh);
+            run(OCCL, gw, gh, new int[]{flow[0], flow[1], cut}, mask, true, new int[]{gw, gh, 1}, 8, 1, 1);
+            ux = w[1] / (8. * gw);
+            uy = h[1] / (8. * gh);
+        }
         mark("occlusion");
-        run(SYNTH, W, H, new int[]{a, b, v, cut}, out, true, new int[]{W, H, 0, 1, 1},
-                w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], 1, 1, .06, .6, .4, 1e-3, 0, .1, 0, 2, .75);
+        run(SYNTH, W, H, new int[]{a, b, v, mask}, out, true, new int[]{W, H, occlusion ? 1 : 0, 1, 1},
+                w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], ux, uy, .06, .6, .4, 1e-3, 0, .1, 0, 2, .75);
         mark("synthesis");
         run(KEEP, fw, fh, new int[]{v}, history, true, new int[]{fw, fh}, 0, 0, S[0]);
         mark("history");
