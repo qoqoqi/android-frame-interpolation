@@ -47,7 +47,14 @@ python app/build_pc.py out/app/fgcontrol.apk <platform-tools> out/release
 앱 빌드는 `motion/mplan.py`와 `app/src/Plan.java`가 여러 화면 크기에서 같은 계획을 만드는지도 확인합니다.
 
 ## 시험
-`live/*_test.cpp`는 간격 맞추기와 자동 조절의 판단을 확인하는 작은 프로그램입니다. 기기에서 실행합니다.
+`live/*_test.cpp`는 간격 맞추기와 자동 조절의 판단을 확인하는 작은 프로그램입니다. `app/plans.py`는 `app/src/Plan.java`와 `motion/mplan.py`가 같은 계획을 만드는지 봅니다. 기기와 Android SDK 없이 한꺼번에 돌릴 수 있습니다.
+
+```bash
+bash tools/test.sh
+```
+`g++`, JDK 11 이상, Python 3(`numpy`, `Pillow`)이 있어야 합니다. GitHub도 푸시와 PR마다 같은 시험을 돌립니다(`.github/workflows/test.yml`).
+
+기기에서 돌리려면:
 
 ```powershell
 <ndk>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe --target=aarch64-linux-android33 -std=c++17 -O1 -static-libstdc++ live/ease_test.cpp -o out/ease_test

@@ -28,12 +28,7 @@ get $G/android-ndk-r27c-linux.zip sha1sum 090e8083a715fdb1a3e402d0763c388abb03fb
 get https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-linux-x86_64-release.zip \
     sha256sum ee144a7353953a92ab4f80847d352697fb5124b0b103a912ea6b005083f7d1ef '' glslang
 
-for t in live/*_test.cpp; do
-    n=$(basename "$t" .cpp)
-    g++ -std=c++17 -O1 "$t" -o "out/$n"
-    echo "== $n"
-    "out/$n"
-done
+bash tools/test.sh
 python3 motion/android/build.py "$T/ndk" "$T/glslang/bin/glslang" out/motion
 python3 app/build.py "$T/sdk" "$T/ndk" "$T/glslang/bin/glslang" out/motion/spv out/app out/throwaway.jks out/throwaway.txt
 echo "built out/app/fgcontrol.apk"

@@ -39,5 +39,12 @@ int main() {
     { Sim s(1); s.run(12, -3); check(s.p.lead == 1 && s.p.downs == 2, "two steps down when there is time for both"); s.run(1, 9); check(s.p.lead == 3 && s.p.ups == 2, "and two steps up within 1 s when load starts"); }
     { Sim s(1); int at1 = 0; for (int k = 0; k < 36000; ++k) s.run(.1, 3), at1 += s.p.lead == 1; check(s.p.lead == 2 && s.p.ups <= 12 && at1 <= 24, "lowest step never fits: stays one above, at most 12 short tries in an hour"); std::printf("     tries: %d\n", s.p.ups); }
     { Sim s(1); s.run(12, -3); s.run(60, -3, .02, 3); check(s.p.ups >= 1, "2 % misses at the lowest step are too many"); }
+    // after a pause at the same refresh rate (the overlay comes back) and after a change of the refresh rate
+    { Sim s; s.run(12, 3); s.p.resume(s.t); check(s.p.lead == 2, "a pause keeps the lead that held"); s.run(1, 9); check(s.p.lead == 3, "load after it: back up within 1 s"); }
+    { Sim s; s.run(5.5, 3); const bool down = s.p.lead == 2; s.p.resume(s.t); check(down && s.p.lead == 3, "a pause right after an unproven step down takes it back"); s.run(7, 3); check(s.p.lead == 2, "and it is tried again after calm"); }
+    { Sim s(1); while (s.p.downs < 2) s.run(.01, -3); s.run(.3, -3); s.p.resume(s.t); s.run(.1, -3); s.p.resume(s.t); check(s.p.lead == 2, "two pauses in a row take back only one step"); }
+    { Sim s(1); s.run(12, -3); s.run(.3, 9); const int up = s.p.lead; s.p.resume(s.t); check(up > 1 && s.p.lead == up, "a step up is not made bigger by a pause"); }
+    { Sim s; s.run(12, 3); s.p.rate(s.t, R, 2 * R); check(s.p.lead == 3, "a new refresh rate starts at the highest lead"); s.p.rate(s.t, 2 * R, R); check(s.p.lead == 2, "back at a known rate: the lead that held there"); }
+    { Sim s; s.run(5.5, 3); s.p.rate(s.t, R, 2 * R); s.p.rate(s.t, 2 * R, R); check(s.p.lead == 3, "an unproven step down is not remembered"); }
     return failed != 0;
 }
