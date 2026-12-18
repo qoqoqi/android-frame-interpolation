@@ -30,6 +30,17 @@ public class Update extends JobService {
     private static final int ID = 2;
     private static final long DAY = 24 * 3600 * 1000L;
     static volatile boolean busy;
+    private static final String SESSION = "updateSession";
+    private static final long APPROVAL_WINDOW = 10 * 60 * 1000L;
+    private static volatile long waitingUntil;
+
+    static boolean waiting() {
+        return android.os.SystemClock.elapsedRealtime() < waitingUntil;
+    }
+
+    static boolean protectSession(boolean active, boolean sealed, long age) {
+        return active || (sealed && age >= 0 && age < APPROVAL_WINDOW);
+    }
     static volatile String problem = "";
 
     static boolean on() {
@@ -130,14 +141,24 @@ public class Update extends JobService {
     static void install(Context c) {
         final String v = newest(c);
         synchronized (Update.class) {
-            if (busy || v == null) return;
+            if (busy || waiting() || v == null) return;
             busy = true;
         }
         problem = "";
         final PackageInstaller all = c.getPackageManager().getPackageInstaller();
         int id = -1;
         try {
-            for (PackageInstaller.SessionInfo x : all.getMySessions()) all.abandonSession(x.getSessionId());  // never answered
+            // The process may have restarted while the system confirmation screen was open.
+            for (PackageInstaller.SessionInfo x : all.getMySessions()) {
+                if (!Broker.PKG.equals(x.getAppPackageName())) continue;
+                long age = System.currentTimeMillis() - x.getCreatedMillis();
+                if (protectSession(x.isActive(), x.isSealed(), age)) {
+                    problem = "이전 설치 요청이 진행 중입니다. 설치 창을 확인하고 잠시 후 다시 시도하세요.";
+                    busy = false;
+                    return;
+                }
+                all.abandonSession(x.getSessionId());
+            }
             final HttpURLConnection h = open(RELEASES + "download/v" + v + "/frame-interpolation-" + v + ".apk");
             try {
                 if (h.getResponseCode() != 200) throw new IOException("응답 " + h.getResponseCode());
@@ -153,12 +174,14 @@ public class Update extends JobService {
                         s.fsync(out);
                     }
                     if (size >= 0 && n != size) throw new IOException(n + " / " + size);
-                    s.commit(PendingIntent.getBroadcast(c, 0, new Intent(c, Result.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
+                    Link.prefs.edit().putInt(SESSION, id).apply();
+                    s.commit(PendingIntent.getBroadcast(c, id, new Intent(c, Result.class).putExtra(SESSION, id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
                 }
             } finally {
                 h.disconnect();
             }
         } catch (IOException | RuntimeException e) {
+            if (id >= 0) Link.prefs.edit().remove(SESSION).apply();
             if (id >= 0) try {
                 all.abandonSession(id);
             } catch (RuntimeException ignored) {  // already gone
@@ -172,11 +195,20 @@ public class Update extends JobService {
     public static class Result extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent i) {
-            busy = false;
+            final int id = i.getIntExtra(SESSION, -1);
+            if (id < 0 || id != Link.prefs.getInt(SESSION, -1)) return;
             final int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             // the settings page where the user allowed this app to install can still be there: without CLEAR_TASK it would come to the front instead of the question
-            if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) c.startActivity(((Intent) i.getParcelableExtra(Intent.EXTRA_INTENT)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
-            else if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED)
+            if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
+                busy = false;
+                c.startActivity(((Intent) i.getParcelableExtra(Intent.EXTRA_INTENT)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                return;
+            }
+            Link.prefs.edit().remove(SESSION).apply();
+            waitingUntil = 0;
+            busy = false;
+            if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED)
                 problem = "설치하지 못했습니다. PC의 새 설치도구로 업데이트하세요. (" + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) + ")";
         }
     }

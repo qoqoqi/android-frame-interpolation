@@ -19,7 +19,7 @@ struct Pace {
     struct Seen { int64_t t; bool miss; };
     std::deque<Seen> seen;
     int64_t since = 0;  // last change
-    int64_t moved = 0;  // when the lead last went down; 0 if it went up since, or that step was looked at already
+    bool trial = false;  // a step down still needs feedback at this lead
     struct Level { int64_t wait = 0, pause = WAIT; } level[8];  // per lead: no try before, how long to wait after the next failure
     std::map<int64_t, int> known;  // per refresh (0.1 ms steps): the lead that held there
 
@@ -28,7 +28,8 @@ struct Pace {
     // The refresh rate has changed: what was learned no longer holds.
     void restart() {
         lead = hi;
-        since = moved = 0;
+        since = 0;
+        trial = false;
         seen.clear();
         for (Level& l : level) l = {};
     }
@@ -36,23 +37,29 @@ struct Pace {
     // The refresh rate changes at t from one refresh (ns) to another. A rate seen before starts again at the lead that held
     // there (a hot device goes from 120 to 60 Hz and back), a new one at the highest. A step down that had not proven
     // itself yet is not kept.
-    void rate(int64_t t, int64_t from, int64_t to) {
-        known[from / 100000] = moved && t - moved < PROOF ? std::min(lead + 1, hi) : lead;
+    void rate(int64_t /*t*/, int64_t from, int64_t to) {
+        known[from / 100000] = trial ? std::min(lead + 1, hi) : lead;
         restart();
         if (const auto it = known.find(to / 100000); it != known.end()) lead = std::clamp(it->second, lo, hi);
     }
 
     // The overlay is back after a pause at the same refresh rate. What was learned still holds, only the window of misses
     // starts again. A step down that had not proven itself yet is taken back, to be tried again later.
-    void resume(int64_t t) {
-        if (moved && t - moved < PROOF && lead < hi) ++lead;
-        since = moved = 0;
+    void resume(int64_t /*t*/) {
+        if (trial && lead < hi) ++lead;
+        since = 0;
+        trial = false;
         seen.clear();
     }
 
     // One interpolated frame planned with `with`: shown at t, or never shown (t: when that became known).
     void frame(int64_t t, int with, bool miss) {
         if (lo == hi || with != lead) return;  // planned before the last change
+        // A menu can hide the overlay for longer than PROOF. Only feedback can finish a trial.
+        if (trial && (seen.empty() || t - seen.back().t > SEC)) {
+            seen.clear();
+            since = t;
+        }
         if (!since) since = t;
         seen.push_back({t, miss});
         while (seen.front().t < t - PROOF) seen.pop_front();
@@ -69,6 +76,7 @@ struct Pace {
             }
             if (t - since > GOOD) l.pause = WAIT;
         }
+        if (trial && t - since >= PROOF && int(seen.size()) >= ENOUGH) trial = false;
         if (lead > lo && t >= level[lead - 1].wait && t - since >= PROOF && int(seen.size()) >= ENOUGH) {
             const auto bad = std::count_if(seen.begin(), seen.end(), [](const Seen& s) { return s.miss; });
             // misses that stay for long are no reason to keep the high lead: with a new frame in every refresh it can be the
@@ -81,7 +89,7 @@ struct Pace {
     }
 
     void change(int to, int64_t t) {
-        moved = to < lead ? t : 0;
+        trial = to < lead;
         lead = to;
         since = t;
         seen.clear();

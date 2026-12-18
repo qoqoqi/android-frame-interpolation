@@ -310,8 +310,9 @@ public class MainActivity extends Activity {
         if (v != null) {
             freshTitle.setText("새 버전이 나왔습니다: " + v);
             freshHow.setText("지금 쓰는 버전은 " + Update.installed(this) + "입니다. " + (Update.problem.isEmpty() ? "GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 자동 연결 등록은 그대로 남습니다." : Update.problem));
-            update.setText(Update.busy ? "받는 중" : "지금 업데이트");
-            update.setEnabled(!Update.busy);
+            final boolean waiting = Update.waiting();
+            update.setText(waiting ? "설치 승인 대기 중" : Update.busy ? "받는 중" : "지금 업데이트");
+            update.setEnabled(!Update.busy && !waiting);
         }
         notify.setVisibility(Update.on() && !Update.mayNotify(this) ? View.VISIBLE : View.GONE);
         final Bundle s = Link.status();
