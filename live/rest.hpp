@@ -12,6 +12,12 @@ struct Rest {
     int64_t until = 0;
     double mean = 1;      // refreshes per picture when it last decided
 
+    // Gaps count refreshes. Discard the interval spanning a rate change too.
+    void rateChanged() {
+        n = -1;
+        sum = 0;
+    }
+
     void to(State s, int64_t t) {
         state = s;
         n = s == LOOKING ? -1 : 0;  // the first picture of a look came after a pause

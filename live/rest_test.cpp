@@ -26,6 +26,23 @@ struct Screen {
 };
 
 int main() {
+    {
+        Screen s;
+        for (int i = 0; i < 50; ++i) s.r.picture(1, s.t += 2 * R);  // 60 fps at 60 Hz
+        s.r.rateChanged();
+        s.r.picture(1, s.t += R);  // straddles the switch to 120 Hz
+        for (int i = 0; i < Rest::FULL; ++i) CHECK(!s.r.picture(2, s.t += 2 * R));
+        CHECK(s.r.state == Rest::WORK && s.r.mean == 2);
+        s.r.to(Rest::AWAY, s.t);
+        s.r.rateChanged();
+        CHECK(!s.r.time(s.t + Rest::PAUSE - 1));
+        CHECK(s.r.time(s.t += Rest::PAUSE));
+        for (int i = 0; i < 10; ++i) s.r.picture(1, s.t += R);
+        s.r.rateChanged();
+        s.r.picture(1, s.t += R);
+        for (int i = 0; i < Rest::LOOK - 1; ++i) CHECK(!s.r.picture(2, s.t += 2 * R));
+        CHECK(s.r.picture(2, s.t += 2 * R) && s.r.state == Rest::WORK);
+    }
     const int f120[] = {1}, f94[] = {1, 1, 1, 2}, f60[] = {2}, f60rough[] = {1, 3, 2, 2, 1, 3}, f40[] = {3}, f30[] = {4}, f70[] = {2, 2, 1, 2, 2, 2, 1};
     for (const auto& [g, n] : {std::pair{f120, 1}, {f94, 4}}) {
         Screen s;
