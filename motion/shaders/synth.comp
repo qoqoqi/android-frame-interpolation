@@ -1,6 +1,6 @@
 // Single full-resolution pass. T0 A, T1 B, T2 field, T3 occlusion, or cut.comp
 // i[0] = W, H, use occlusion, use fallback
-// i[1].x = T3 is from cut.comp: show A if it is another scene
+// i[1].x = scene flag in T3 (z with occlusion, x otherwise): show A if it is another scene
 // f[0] = field uv scale (x, y), vector scale to uv (x, y);  f[1] = occlusion uv scale (x, y), occl_k, gate start;  f[2] = gate width, floor, static gain (0 = off), static floor
 // f[3] = detail gain: constant part, part that grows with the softness of the read;  distance of the blur reads in pixels
 // With FRAG this is a fragment shader that draws straight into the window (../../engine/engine.hpp).
@@ -13,7 +13,7 @@ layout(set = 0, binding = 4, rgba8) uniform writeonly mediump image2D O0;
 
 mediump vec3 synthesize(vec2 pos) {
     // The cut flag is shared by the entire frame. Skip all motion and detail reads on a cut.
-    if (pc.i[1].x != 0 && texelFetch(T3, ivec2(0), 0).x > 0.5)
+    if (pc.i[1].x != 0 && texelFetch(T3, ivec2(0), 0)[pc.i[0].z != 0 ? 2 : 0] > 0.5)
         return textureLod(T0, pos, 0.0).rgb;
     vec4 m = textureLod(T2, pos * pc.f[0].xy, 0.0);
     vec2 d = m.xy * pc.f[0].zw, ua = pos - d, ub = pos + d;
