@@ -106,6 +106,10 @@ A는 버퍼를 레이어와 같은 순간에 얻으면서 게임 밖에 있습�
 - **보안 여부는 트랜잭션에 없습니다.** 창 관리자가 부모 레이어에 겁니다. 어댑터는 SurfaceFlinger의 레이어 상태를 물어봐야 하고, 이 부분이 버전마다 가장 많이 다릅니다.
 - 제조사가 SurfaceFlinger를 고친 기기(삼성 등)는 AOSP와 다를 수 있습니다. 어댑터는 기기에서 `readelf`로 심볼을 확인한 버전에만 켭니다.
 - 첫 어댑터는 확인한 기기인 Retroid Pocket Duo(Android 16)로 만드는 것을 제안합니다.
+- **Duo(Android 16, API 36)에서 확인한 것**(2026-12-18, 기기 파일을 읽기만 함):
+  - `/system/lib64/libgui.so`가 `TransactionState::readFromParcel`, `layer_state_t::read`, `BufferData::readFromParcel`, `ComposerState::read`를 모두 내보냅니다.
+  - `/system/bin/surfaceflinger`는 libgui를 쓰지만 이 중 `BufferData::readFromParcel`만 가져다 씁니다. `TransactionState::readFromParcel`은 libgui 안(`ISurfaceComposer`)에서 바로 불립니다.
+  - 그래서 가져오기 표(PLT/GOT)를 바꾸는 훅으로는 잡히지 않고, 함수 첫머리를 고치는 인라인 훅이어야 합니다. 컴파일러가 이 함수를 호출하는 곳에 끼워 넣었는지(인라인)는 아직 보지 않았습니다.
 
 ## 불칸 레이어 경로와의 관계
 - **레이어 경로는 이 설계에서 뺍니다.** 게임 프로세스에 코드를 올리는 방식이라 원칙에 맞지 않고, 탭의 지연이 레이어와 거의 같아서 따로 둘 이유도 없습니다. 허용 목록을 둔 레이어도 만들지 않습니다.
