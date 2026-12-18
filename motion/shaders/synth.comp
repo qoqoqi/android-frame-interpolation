@@ -11,18 +11,21 @@ layout(location = 0) out mediump vec4 colour;
 layout(set = 0, binding = 4, rgba8) uniform writeonly mediump image2D O0;
 #endif
 
-void main() {
-#ifndef FRAG
-    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
-    vec2 uv = (vec2(g) + 0.5) / vec2(pc.i[0].xy);
-#endif
-    vec4 m = textureLod(T2, uv * pc.f[0].xy, 0.0);
-    vec2 d = m.xy * pc.f[0].zw, ua = uv - d, ub = uv + d;
+mediump vec3 synthesize(vec2 pos) {
+    // The cut flag is shared by the entire frame. Skip all motion and detail reads on a cut.
+    if (pc.i[1].x != 0 && texelFetch(T3, ivec2(0), 0).x > 0.5)
+        return textureLod(T0, pos, 0.0).rgb;
+    vec4 m = textureLod(T2, pos * pc.f[0].xy, 0.0);
+    vec2 d = m.xy * pc.f[0].zw, ua = pos - d, ub = pos + d;
     mediump vec3 wa = textureLod(T0, ua, 0.0).rgb, wb = textureLod(T1, ub, 0.0).rgb;
     mediump vec3 c = 0.5 * (wa + wb);
     mediump float move = min(length(d * vec2(pc.i[0].xy)), 1.0);  // nothing to restore where nothing moves
-    if (move > 0.0) {
+    // CLAMP_TO_EDGE repeats a border pixel where one frame has no coverage.
+    // Use the other frame there, retaining the normal fallback for uncertain motion.
+    bool outsideA = any(greaterThan(abs(ua - 0.5), vec2(0.5)));
+    bool outsideB = any(greaterThan(abs(ub - 0.5), vec2(0.5)));
+    if (outsideA != outsideB) c = outsideA ? wb : wa;
+    else if (move > 0.0 && (pc.f[3].x != 0.0 || pc.f[3].y != 0.0)) {
         // Bilinear reads between pixels lose fine detail, and sharp and soft frames taking turns look like motion blur. What
         // the mean of two reads to either side lacks is put back, most where the reads are softest: half way between two
         // pixels. One side comes from each frame, so a slope in brightness cancels out.
@@ -32,7 +35,7 @@ void main() {
         mediump float gain = move * (pc.f[3].x + pc.f[3].y * 0.5 * (dot(fa, 1.0 - fa) + dot(fb, 1.0 - fb)));
         c += clamp(gain * (dot(c, LUMA) - blur), -0.12, 0.12);
     }
-    if (pc.i[0].z != 0) {
+    if (pc.i[0].z != 0 && outsideA == outsideB) {
         mediump float oA = textureLod(T3, ua * pc.f[1].xy, 0.0).x, oB = textureLod(T3, ub * pc.f[1].xy, 0.0).y;
         // weights (1 - oA + oB) / 2 and (1 - oB + oA) / 2, faded in by mismatch or occlusion difference
         mediump float q = oB - oA;
@@ -41,7 +44,7 @@ void main() {
     }
     mediump float gate = clamp((m.z - pc.f[1].w * m.w) / (pc.f[2].x * m.w + pc.f[2].y), 0.0, 1.0);
     if ((pc.i[0].w != 0 && gate > 0.0) || pc.f[2].z > 0.0) {
-        mediump vec3 za = textureLod(T0, uv, 0.0).rgb, zb = textureLod(T1, uv, 0.0).rgb;
+        mediump vec3 za = textureLod(T0, pos, 0.0).rgb, zb = textureLod(T1, pos, 0.0).rgb;
         if (pc.i[0].w == 0) gate = 0.0;
         if (pc.f[2].z > 0.0) {  // pixels that did not change while the warp disagrees: HUD, static text
             mediump float dz = dot(abs(za - zb), vec3(1.0)), dw = dot(abs(wa - wb), vec3(1.0));
@@ -49,7 +52,16 @@ void main() {
         }
         c = mix(c, 0.5 * (za + zb), gate);
     }
-    if (pc.i[1].x != 0 && texelFetch(T3, ivec2(0), 0).x > 0.5) c = textureLod(T0, uv, 0.0).rgb;
+    return c;
+}
+
+void main() {
+#ifndef FRAG
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    vec2 uv = (vec2(g) + 0.5) / vec2(pc.i[0].xy);
+#endif
+    mediump vec3 c = synthesize(uv);
 #ifdef FRAG
     colour = vec4(c, 1.0);
 #else
