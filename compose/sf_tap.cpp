@@ -30,7 +30,7 @@
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/un.h>
-#include <thread>
+#include <pthread.h>
 
 namespace {
 
@@ -103,6 +103,7 @@ void seen(const Seen& s) {
     if (s.secure != Seen::NO || protectedContent || !s.buffer) return;
     Got g{s, now()};
     g.s.fence = s.fence >= 0 ? fcntl(s.fence, F_DUPFD_CLOEXEC, 0) : -1;
+    if (s.fence >= 0 && g.s.fence < 0) return;  // without its fence the frame would read as already drawn
     keep(g.s.buffer);
     Buffer* b = g.s.buffer;
     const int f = g.s.fence;
@@ -207,8 +208,22 @@ __attribute__((constructor)) void start() {
         if (ADAPTERS[i].api == api) {
             bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
             if (bell < 0) return;
-            std::thread([] { Line().run(); }).detach();  // before the hook, so nothing is offered to nobody
-            TAP_LOG(ADAPTERS[i].install(seen) ? "on for API %d" : "API %d: hook not in place, off", api);
+            // The hook first: until the thread connects and a WANT arrives, seen() returns at its first compare.
+            // A hook that did not go in leaves no thread behind, so the interpolation never finds a tap that is off.
+            if (!ADAPTERS[i].install(seen)) {
+                close(bell), bell = -1;
+                TAP_LOG("API %d: hook not in place, off", api);
+                return;
+            }
+            // pthread_create, not std::thread: a failure must not throw out of a constructor in SurfaceFlinger.
+            // If it fails, the hook stays in but nothing ever asks for an app, so seen() keeps returning at once.
+            pthread_t t;
+            if (pthread_create(&t, nullptr, [](void*) -> void* { Line().run(); }, nullptr)) {
+                TAP_LOG("API %d: no thread, off", api);
+                return;
+            }
+            pthread_detach(t);
+            TAP_LOG("on for API %d", api);
             return;
         }
     TAP_LOG("no adapter for API %d: off", api);

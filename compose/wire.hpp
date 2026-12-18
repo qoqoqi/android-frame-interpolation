@@ -68,7 +68,9 @@ inline Sent put(int sock, const Msg& m, int fd = -1) {
 }
 
 // The next message. Returns false when the peer is gone or sent something that is not this protocol; the caller then
-// closes the socket. `fd` gets the descriptor that came with it, or -1. Descriptors nobody asked for are closed.
+// closes the socket. With MSG_DONTWAIT, false with errno EAGAIN means only that nothing is there yet; any other errno
+// means the connection is over. `fd` gets the descriptor that came with it, or -1. Descriptors nobody asked for are
+// closed.
 inline bool take(int sock, Msg* m, int* fd, int flags = 0) {
     *fd = -1;
     Msg c;
@@ -87,8 +89,10 @@ inline bool take(int sock, Msg* m, int* fd, int flags = 0) {
                       c.version == VERSION && c.kind >= BUFFER && c.kind <= WANT && c.slot < SLOTS &&
                       count == ((c.flags & HAS_FD) ? 1 : 0);
     if (!good) {
+        const bool later = n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
         for (int i = 0; i < count; ++i) close(got[i]);
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) errno = EAGAIN;
+        // recvmsg sets no errno for a closed peer (n == 0) or a bad message, so a stale EAGAIN must not survive.
+        errno = later ? EAGAIN : n == 0 ? ECONNRESET : n < 0 && errno != EAGAIN ? errno : EPROTO;
         return false;
     }
     if (count) *fd = got[0];

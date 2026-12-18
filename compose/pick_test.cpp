@@ -69,6 +69,13 @@ int main() {
         }
         check(f[0] >= 60, "layers come and go: still forwarded after many replacements");
     }
+    {
+        tap::Pick p;
+        const Layer ls[] = {{1, 1920, 1080, 105}};  // 9.5 frames a second, just under MIN
+        int f[1];
+        play(p, ls, 1, 0, 5000, f);
+        check(f[0] == 0, "a layer slower than MIN is not counted as steady because of a long window");
+    }
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed != 0;
 }

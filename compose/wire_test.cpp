@@ -162,6 +162,15 @@ int main() {
         send(p.tap, junk, sizeof junk, 0);
         check(!tap::take(p.us, &got, &fd), "a message of the wrong size is refused");
     }
+    {
+        Pair p;
+        tap::Msg got;
+        int fd;
+        close(p.tap), p.tap = -1;
+        errno = EAGAIN;  // left over from an earlier call, as on the tap's thread
+        const bool r = tap::take(p.us, &got, &fd, MSG_DONTWAIT);
+        check(!r && errno != EAGAIN, "the other end has closed: not mistaken for nothing to read yet");
+    }
     check(fds_open() == before, "no descriptor left open");
     std::printf(failed ? "%d FAILED\n" : "all passed\n", failed);
     return failed != 0;

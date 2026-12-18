@@ -38,7 +38,8 @@ struct Pick {
         }
         x->area = uint64_t(w) * h;
         if (t - x->since >= SEC) {
-            x->rate = t - x->since < 2 * SEC ? x->count : 0;
+            // frames per second over the window just ended, which runs from 1 to 2 seconds when frames are sparse
+            x->rate = t - x->since < 2 * SEC ? int(x->count * SEC / (t - x->since)) : 0;
             x->count = 0, x->since = t;
         }
         ++x->count, x->last = t;
