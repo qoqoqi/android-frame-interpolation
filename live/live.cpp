@@ -429,10 +429,11 @@ struct Live : Engine {
         windowStart = now();
     }
 
-    // The overlay starts again with what it learned forgotten: the times of the refreshes are old by now.
+    // The overlay starts again with what it learned forgotten: the times of the refreshes are old by now. The lead that held
+    // is kept (a pause in a menu should not cost 8 ms for the next seconds), only the misses are counted afresh.
     void restart() {
         phase = 0;
-        pace.restart();
+        pace.resume(now());
         even.restart();
         ease.restart();
         shots.clear();
@@ -478,6 +479,7 @@ struct Live : Engine {
         while (now() < end) {
             // a hot device may be taken from 120 to 60 Hz and back: plan for the new refresh from here on
             if (const int64_t c = cycleNow.exchange(0); c && std::abs(c - r) > r / 50) {
+                pace.rate(now(), r, c);
                 refresh = uint64_t(r = c);
                 restart();  // until the next frame was seen on the screen
                 std::printf("refresh now %.3f ms\n", double(r) / 1e6);
