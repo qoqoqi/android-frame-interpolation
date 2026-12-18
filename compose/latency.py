@@ -18,7 +18,7 @@ def added(path, r, gpu, mirror, steps=2000):
     for i in range(steps):
         q = (i + .5) / steps * r          # the game's frame is ready
         k = math.ceil(q / r)              # the latch that would show it
-        have = {'layer': q,               # vkQueuePresentKHR, in the game's process
+        have = {'layer': q,               # vkQueuePresentKHR in the game's process: for comparison only, not built
                 'tap': q + BINDER,        # SurfaceFlinger receives the transaction (this branch)
                 'latch': k * r,           # SurfaceFlinger latches it
                 'mirror': k * r + mirror, # the mirror is composed at the latch, then drawn on the GPU (today's path)

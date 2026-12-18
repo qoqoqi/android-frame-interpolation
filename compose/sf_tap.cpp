@@ -1,38 +1,49 @@
 // The tap: a small library loaded into SurfaceFlinger on a rooted device (how: ../docs/COMPOSITOR_PATH.md). It sees
 // each buffer an app queues for display the moment SurfaceFlinger receives it, and passes the buffers of the game it is
-// told to follow to the interpolation process. It only reads: it changes no transaction, holds no lock of
-// SurfaceFlinger, never waits, and does nothing until a root process asks for an app. Nothing goes into the game.
+// told to follow to the interpolation process. Nothing is loaded into the game, and nothing the game sends or gets back
+// is changed, held or delayed:
+//  - transactions are only read; the tap changes no state of SurfaceFlinger and takes none of its locks;
+//  - on the binder thread that carries the game's transaction it does a fixed few steps (a uid compare; for the
+//    followed app also a fence dup, a reference on the buffer, a try_lock and a wake-up of its own thread) and never
+//    a socket call;
+//  - its reference on a buffer does not keep the buffer from the game: the game gets it back when SurfaceFlinger
+//    releases it from the screen, as before (to be confirmed on a device, see the design);
+//  - sending, connecting and choosing the layer happen on the tap's own thread; a busy moment drops a frame for us.
+// And: nothing from a layer marked secure (FLAG_SECURE) or with protected content, or while that is unknown; frames go
+// only to a peer running as root, and only for the one uid it asked for.
 //
 // DRAFT. Not built or run yet. What still has to be written is in `ADAPTERS` below: where to hook, and how to read
 // a layer's buffer and its secure flag, both differ between Android versions. Without an adapter for the running
-// version the tap stays off; that is the only state it can be in today.
-//
-// Rules this file must keep (SurfaceFlinger going down takes the whole screen with it, and restarts the system UI):
-//  - no blocking call on a binder thread: sockets are non-blocking, the lock is try_lock, a busy moment drops a frame;
-//  - nothing from a layer marked secure (FLAG_SECURE) or with protected content, and nothing while that is unknown;
-//  - frames go only to a peer running as root, and only for the one uid it asked for.
+// version the tap stays off, and no thread is started; that is the only state it can be in today.
 #ifdef __ANDROID__
 #include <android/api-level.h>
 #include <android/hardware_buffer.h>
 #include <android/log.h>
 #endif
+#include "mailbox.hpp"
 #include "pick.hpp"
 #include "wire.hpp"
 #include <atomic>
 #include <cstddef>
 #include <ctime>
 #include <fcntl.h>
-#include <mutex>
+#include <poll.h>
+#include <sys/eventfd.h>
 #include <sys/un.h>
+#include <thread>
 
 namespace {
 
 #ifdef __ANDROID__
 #define TAP_LOG(...) __android_log_print(ANDROID_LOG_INFO, "fg_tap", __VA_ARGS__)
 using Buffer = AHardwareBuffer;
+void keep(Buffer* b) { AHardwareBuffer_acquire(b); }
+void drop(Buffer* b) { AHardwareBuffer_release(b); }
 #else  // lets the logic be compiled and checked on a PC
 #define TAP_LOG(...) ((void)0)
 struct Buffer;
+void keep(Buffer*) {}
+void drop(Buffer*) {}
 #endif
 
 // What an adapter reports for one buffer an app queued, on the binder thread that received it.
@@ -40,7 +51,7 @@ struct Seen {
     uint64_t layer = 0;      // stable for the life of the layer
     uint64_t id = 0;         // the buffer's own id (GraphicBuffer::getId), stable across frames
     Buffer* buffer = nullptr;
-    int fence = -1;          // acquire fence, owned by SurfaceFlinger: dup it to keep it
+    int fence = -1;          // acquire fence, owned by SurfaceFlinger: the tap only dups it
     uint32_t width = 0, height = 0, format = 0;
     uint64_t usage = 0;
     uint64_t frame = 0;
@@ -65,12 +76,14 @@ struct Adapter {
 constexpr Adapter* ADAPTERS = nullptr;
 constexpr int ADAPTER_COUNT = 0;
 
-std::mutex lock;  // only try_lock: binder threads never wait here
-int sock = -1;
-int64_t triedAt = -(int64_t(1) << 62);
+// What the binder thread leaves for the tap's thread: its own reference on the buffer and its own copy of the fence.
+struct Got {
+    Seen s;
+    int64_t at = 0;
+};
+tap::Mailbox<Got, 4> box;
 std::atomic<uint32_t> want{0};
-tap::Announcer announcer;
-tap::Pick pick;
+int bell = -1;  // eventfd: the binder thread rings, the tap's thread wakes
 
 int64_t now() {
     timespec t{};
@@ -78,88 +91,123 @@ int64_t now() {
     return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
 }
 
-void hang_up() {
-    if (sock >= 0) close(sock);
-    sock = -1;
-    want = 0;
-    announcer.reset(), pick.reset();
-}
-
-// Connects at most once a second, and keeps the connection only if the other end runs as root: any app could have
-// taken the socket's name first.
-bool connected() {
-    if (sock >= 0) return true;
-    const int64_t t = now();
-    if (t - triedAt < 1000000000) return false;
-    triedAt = t;
-    const int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (s < 0) return false;
-    sockaddr_un a{};
-    a.sun_family = AF_UNIX;
-    std::memcpy(a.sun_path + 1, tap::SOCKET, sizeof tap::SOCKET - 1);  // abstract: sun_path[0] stays 0
-    const socklen_t len = socklen_t(offsetof(sockaddr_un, sun_path) + 1 + sizeof tap::SOCKET - 1);
-    ucred who{};
-    socklen_t wl = sizeof who;
-    if (connect(s, reinterpret_cast<sockaddr*>(&a), len) || getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &wl) || who.uid != 0) {
-        close(s);
-        return false;
-    }
-    sock = s;
-    TAP_LOG("connected to pid %d", int(who.pid));
-    return true;
-}
-
-void read_requests() {
-    tap::Msg m;
-    int fd;
-    while (sock >= 0) {
-        if (tap::take(sock, &m, &fd, MSG_DONTWAIT)) {
-            if (fd >= 0) close(fd);
-            if (m.kind == tap::WANT && m.uid != want) want = m.uid, announcer.reset(), pick.reset();
-            continue;
-        }
-        if (errno != EAGAIN) hang_up();
-        return;
-    }
-}
-
+// On the binder thread, inside the game's own transaction: as little as possible, and nothing that can wait.
 void seen(const Seen& s) {
     const uint32_t w = want.load(std::memory_order_relaxed);
-    if (w && s.uid != w) return;  // another app than the one asked for: the common case, and the cheapest
-    // with no app asked for, buffers only serve as the moment to look for a peer (at most once a second) and its requests
-    std::unique_lock<std::mutex> l(lock, std::try_to_lock);
-    if (!l.owns_lock() || !connected()) return;
-    read_requests();
-    if (!want || s.uid != want) return;
+    if (!w || s.uid != w) return;  // no app asked for, or another one: the common case, one compare
 #ifdef __ANDROID__
     const bool protectedContent = s.usage & AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT;
 #else
     const bool protectedContent = false;
 #endif
     if (s.secure != Seen::NO || protectedContent || !s.buffer) return;
-    if (!pick.frame(s.layer, s.width, s.height, now())) return;
-
-    tap::Msg b, f;
-    b.width = s.width, b.height = s.height, b.format = s.format, b.usage = s.usage, b.uid = s.uid;
-    f.uid = s.uid, f.frame = s.frame, f.queued = now(), f.desired = s.desired;
-    Buffer* buffer = s.buffer;
-    const auto send_buffer = [buffer](int to) {
-#ifdef __ANDROID__
-        const int e = AHardwareBuffer_sendHandleToUnixSocket(buffer, to);
-        return e == 0 ? tap::OK : e == -EAGAIN || e == -EWOULDBLOCK ? tap::BUSY : tap::GONE;
-#else
-        (void)buffer, (void)to;
-        return tap::GONE;
-#endif
-    };
-    if (announcer.frame(sock, s.id, b, f, s.fence, send_buffer) == tap::GONE) hang_up();
+    Got g{s, now()};
+    g.s.fence = s.fence >= 0 ? fcntl(s.fence, F_DUPFD_CLOEXEC, 0) : -1;
+    keep(g.s.buffer);
+    Buffer* b = g.s.buffer;
+    const int f = g.s.fence;
+    if (!box.offer(std::move(g))) {  // busy or full: this frame is not forwarded
+        drop(b);
+        if (f >= 0) close(f);
+        return;
+    }
+    eventfd_write(bell, 1);
 }
+
+// Everything else runs here, on a thread of the tap's own.
+struct Line {
+    int sock = -1;
+    int64_t triedAt = -(int64_t(1) << 62);
+    tap::Announcer announcer;
+    tap::Pick pick;
+
+    void hang_up() {
+        if (sock >= 0) close(sock);
+        sock = -1;
+        want = 0;
+        announcer.reset(), pick.reset();
+    }
+
+    // At most once a second, and kept only if the other end runs as root: any app could have taken the name first.
+    void connect_now() {
+        const int64_t t = now();
+        if (sock >= 0 || t - triedAt < 1000000000) return;
+        triedAt = t;
+        const int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        if (s < 0) return;
+        sockaddr_un a{};
+        a.sun_family = AF_UNIX;
+        std::memcpy(a.sun_path + 1, tap::SOCKET, sizeof tap::SOCKET - 1);  // abstract: sun_path[0] stays 0
+        const socklen_t len = socklen_t(offsetof(sockaddr_un, sun_path) + 1 + sizeof tap::SOCKET - 1);
+        ucred who{};
+        socklen_t wl = sizeof who;
+        if (connect(s, reinterpret_cast<sockaddr*>(&a), len) || getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &wl) || who.uid != 0) {
+            close(s);
+            return;
+        }
+        sock = s;
+        TAP_LOG("connected to pid %d", int(who.pid));
+    }
+
+    void read_requests() {
+        tap::Msg m;
+        int fd;
+        while (sock >= 0) {
+            if (tap::take(sock, &m, &fd, MSG_DONTWAIT)) {
+                if (fd >= 0) close(fd);
+                if (m.kind == tap::WANT && m.uid != want) want = m.uid, announcer.reset(), pick.reset();
+                continue;
+            }
+            if (errno != EAGAIN) hang_up();
+            return;
+        }
+    }
+
+    void forward(const Got& g) {
+        const Seen& s = g.s;
+        if (sock < 0 || s.uid != want || !pick.frame(s.layer, s.width, s.height, g.at)) return;
+        tap::Msg b, f;
+        b.width = s.width, b.height = s.height, b.format = s.format, b.usage = s.usage, b.uid = s.uid;
+        f.uid = s.uid, f.frame = s.frame, f.queued = g.at, f.desired = s.desired;
+        Buffer* buffer = s.buffer;
+        const auto send_buffer = [buffer](int to) {
+#ifdef __ANDROID__
+            const int e = AHardwareBuffer_sendHandleToUnixSocket(buffer, to);
+            return e == 0 ? tap::OK : e == -EAGAIN || e == -EWOULDBLOCK ? tap::BUSY : tap::GONE;
+#else
+            (void)buffer, (void)to;
+            return tap::GONE;
+#endif
+        };
+        if (announcer.frame(sock, s.id, b, f, s.fence, send_buffer) == tap::GONE) hang_up();
+    }
+
+    [[noreturn]] void run() {
+        for (;;) {
+            pollfd p[2] = {{bell, POLLIN, 0}, {sock, POLLIN, 0}};
+            poll(p, sock >= 0 ? 2 : 1, sock >= 0 ? -1 : 1000);
+            eventfd_t n;
+            eventfd_read(bell, &n);
+            connect_now();
+            read_requests();
+            Got g;
+            while (box.take(&g)) {  // the references are let go of at once, forwarded or not
+                forward(g);
+                drop(g.s.buffer);
+                if (g.s.fence >= 0) close(g.s.fence);
+            }
+        }
+    }
+};
 
 __attribute__((constructor)) void start() {
 #ifdef __ANDROID__
     const int api = android_get_device_api_level();
     for (int i = 0; i < ADAPTER_COUNT; ++i)
         if (ADAPTERS[i].api == api) {
+            bell = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+            if (bell < 0) return;
+            std::thread([] { Line().run(); }).detach();  // before the hook, so nothing is offered to nobody
             TAP_LOG(ADAPTERS[i].install(seen) ? "on for API %d" : "API %d: hook not in place, off", api);
             return;
         }
