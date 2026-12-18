@@ -46,6 +46,7 @@ struct Live : Engine {
     static constexpr int EARLY = 2;  // up to this lead, frames are sent before the capture is checked
     Pace pace;            // its lead: refreshes between the capture timestamp and the first frame made from it
     const bool noRest = std::getenv("FG_NOREST");
+    const bool absLate = std::getenv("FG_ABSLATE");
     const bool quiet = std::getenv("FG_NOMARKS");  // no white squares
     const bool fps = std::getenv("FG_FPS");  // one line per second: frames in and out
     int fpsIn = 0, fpsOut = 0;
@@ -82,6 +83,8 @@ struct Live : Engine {
         tilt -= e > 0 ? e : r + e;
         if (tilt <= -r) tilt += r;
     }
+    int worse = 0;  // shown later than the frame before, measured from what each asked for
+    int64_t lastOff = 0;
     int same = 0, frames = 0, made = 0, late = 0, lost = 0, skipped = 0, wasted = 0, count = 0, dropped = 0;
 
     // FG_RECORD=<file>: keep clips of CLIP frames with strong motion, RGBA, for the PC tools in ../motion
@@ -336,7 +339,8 @@ struct Live : Engine {
 
     // The interpolated frame and the real one after it, `toReal` later.
     void pair(int64_t toReal) {
-        if (split) {
+        // A prepared frame may still own an image when we missed the early path.
+        if (split || acquireLimit < (held ? 3u : 2u)) {
             real = false;
             show(true);
             target += toReal;
@@ -380,11 +384,20 @@ struct Live : Engine {
         shots.erase(shots.begin(), std::next(it));
         ++count;
         ++fpsOut;
-        const bool miss = at - s.due > int64_t(refresh);
+        // Late is a frame shown a refresh or more after it asked to be. Some screens show everything a refresh later for
+        // seconds at a time, the game's own frames as well (the Duo, while something changes in every refresh): no lead
+        // ends that, and a frame left out does not either. What the lead decides is whether our frame was there in time,
+        // and a frame that was not comes later than the one before it. So only that counts as a miss. FG_ABSLATE=1: the
+        // old way, any late frame.
+        const int64_t off = at - s.due;
+        const bool miss = off > int64_t(refresh);
+        const bool behind = absLate || !lastShown || id != lastId + 1 ? miss : off - lastOff > int64_t(refresh) / 2;
+        lastOff = off;
         late += miss;
-        if (id >= caught) slow = miss ? slow + 1 : 0;
+        worse += behind;
+        if (id >= caught) slow = behind ? slow + 1 : 0;
         if (!s.real) {
-            const bool counts = miss && (id < caught || slow <= 2);  // a row of them is one miss
+            const bool counts = behind && (id < caught || slow <= 2);  // a row of them is one miss
             pace.frame(at, s.lead, counts);
             if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
         }
@@ -416,16 +429,16 @@ struct Live : Engine {
         const double el = double(now() - windowStart) / 1e9;
         if (el < 5) return;
         std::printf("STAT rest=%d light=%d eased=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
-                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld\n",
+                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d\n",
                     int(rest.state != Rest::WORK), id, eased, pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
-                    pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp));
+                    pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp), worse);
         std::fflush(stdout);
         clear();
     }
 
     void clear() {
         inGaps.clear(), outGaps.clear(), got.clear(), arrive.clear(), sent.clear(), latReal.clear(), latMid.clear(), gpu.clear(), check.clear(), out[0].clear(), out[1].clear();
-        same = frames = made = late = lost = skipped = wasted = count = dropped = 0;
+        worse = same = frames = made = late = lost = skipped = wasted = count = dropped = 0;
         windowStart = now();
     }
 
@@ -480,6 +493,7 @@ struct Live : Engine {
             // a hot device may be taken from 120 to 60 Hz and back: plan for the new refresh from here on
             if (const int64_t c = cycleNow.exchange(0); c && std::abs(c - r) > r / 50) {
                 pace.rate(now(), r, c);
+                rest.rateChanged();
                 refresh = uint64_t(r = c);
                 restart();  // until the next frame was seen on the screen
                 std::printf("refresh now %.3f ms\n", double(r) / 1e6);
@@ -491,7 +505,7 @@ struct Live : Engine {
             const int n = pending.exchange(0);
             int fd = -1;
             if (!n || !(importFd ? latest(&in, &fd) : AImageReader_acquireLatestImage(reader, &in) == AMEDIA_OK)) {
-                const bool ahead = have && !bypass && pace.lead <= EARLY && rest.state == Rest::WORK;
+                const bool ahead = acquireLimit >= 2 && have && !bypass && pace.lead <= EARLY && rest.state == Rest::WORK;
                 if (ahead) prepare();
                 report();
                 if (pending) continue;

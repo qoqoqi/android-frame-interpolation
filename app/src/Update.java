@@ -44,42 +44,77 @@ public class Update extends JobService {
         if (newest(c) == null) c.getSystemService(NotificationManager.class).cancel(ID);
     }
 
+    private Check running;  // accessed on the main thread
+
+    private static final class Check {
+        volatile boolean cancelled;
+        volatile HttpURLConnection connection;
+
+        void cancel() {
+            cancelled = true;
+            final HttpURLConnection h = connection;
+            if (h != null) new Thread(h::disconnect).start();  // never block the job callback
+        }
+
+        String fetch() {
+            if (cancelled || !on()) return null;
+            try {
+                final HttpURLConnection h = open(PAGE);
+                connection = h;
+                try {
+                    if (cancelled) return null;
+                    h.setRequestMethod("HEAD");
+                    h.setInstanceFollowRedirects(false);
+                    return version(h.getHeaderField("Location"));
+                } finally {
+                    connection = null;
+                    h.disconnect();
+                }
+            } catch (IOException | RuntimeException e) {  // offline or disconnected by onStopJob
+                return null;
+            }
+        }
+    }
+
     @Override
     public boolean onStartJob(JobParameters p) {
+        final Check check = new Check();
+        running = check;
         new Thread(() -> {
-            check(this);
-            jobFinished(p, false);
+            final String v = check.fetch();
+            getMainExecutor().execute(() -> {
+                if (running != check) return;
+                running = null;
+                try {
+                    publish(this, v);
+                } finally {
+                    jobFinished(p, false);
+                }
+            });
         }).start();
         return true;
     }
 
     @Override
     public boolean onStopJob(JobParameters p) {
+        if (running != null) running.cancel();
+        running = null;
         return false;
     }
 
     /** For the app's window: the daily job can be late. */
     static void look(Context c) {
-        if (on() && Math.abs(System.currentTimeMillis() - Link.prefs.getLong("checked", 0)) > DAY) new Thread(() -> check(c)).start();
+        if (!on() || Math.abs(System.currentTimeMillis() - Link.prefs.getLong("checked", 0)) <= DAY) return;
+        final Context app = c.getApplicationContext();
+        new Thread(() -> {
+            final String v = new Check().fetch();
+            app.getMainExecutor().execute(() -> publish(app, v));
+        }).start();
     }
 
-    private static synchronized void check(Context c) {
-        if (!on()) return;
-        try {
-            final HttpURLConnection h = open(PAGE);
-            h.setRequestMethod("HEAD");
-            h.setInstanceFollowRedirects(false);  // the address it points to ends with the version: nothing else is needed
-            final String v;
-            try {
-                v = version(h.getHeaderField("Location"));
-            } finally {
-                h.disconnect();
-            }
-            if (v == null) return;
-            Link.prefs.edit().putString("latest", v).putLong("checked", System.currentTimeMillis()).apply();
-        } catch (IOException e) {  // no network: the next time will do
-            return;
-        }
+    private static void publish(Context c, String v) {
+        if (v == null || !on()) return;
+        Link.prefs.edit().putString("latest", v).putLong("checked", System.currentTimeMillis()).apply();
         tell(c);
     }
 
@@ -102,6 +137,7 @@ public class Update extends JobService {
         final PackageInstaller all = c.getPackageManager().getPackageInstaller();
         int id = -1;
         try {
+            for (PackageInstaller.SessionInfo x : all.getMySessions()) all.abandonSession(x.getSessionId());  // never answered
             final HttpURLConnection h = open(RELEASES + "download/v" + v + "/frame-interpolation-" + v + ".apk");
             try {
                 if (h.getResponseCode() != 200) throw new IOException("응답 " + h.getResponseCode());
@@ -138,7 +174,8 @@ public class Update extends JobService {
         public void onReceive(Context c, Intent i) {
             busy = false;
             final int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
-            if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) c.startActivity(((Intent) i.getParcelableExtra(Intent.EXTRA_INTENT)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            // the settings page where the user allowed this app to install can still be there: without CLEAR_TASK it would come to the front instead of the question
+            if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) c.startActivity(((Intent) i.getParcelableExtra(Intent.EXTRA_INTENT)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             else if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED)
                 problem = "설치하지 못했습니다. PC의 새 설치도구로 업데이트하세요. (" + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) + ")";
         }

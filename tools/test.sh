@@ -11,13 +11,10 @@ for t in live/*_test.cpp; do
     echo "== $n"
     "out/test/$n"
 done
-for t in compose/*_test.cpp; do
-    n=$(basename "$t" .cpp)
-    g++ -std=c++17 -O1 -Wall -Wextra -pthread "$t" -o "out/test/$n"
-    echo "== $n"
-    "out/test/$n"
-done
 echo "== plans"
 rm -rf out/test/classes
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/test/PlanTest.java
 python3 app/plans.py out/test/classes
+echo "== lifecycle"
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/ChildSlot.java app/src/DisplayOverride.java app/test/LifecycleTest.java
+java -cp out/test/classes local.fg.control.LifecycleTest

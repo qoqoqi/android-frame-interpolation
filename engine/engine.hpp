@@ -94,6 +94,7 @@ struct Engine : Work {
     std::vector<VkFence> idle;
     Frame ring[RING + 1]{};  // the extra one is for a frame recorded ahead (../live)
     uint32_t head = 0;
+    uint32_t acquireLimit = 1;  // maximum images held at once with guaranteed acquisition progress
     uint32_t images = 5;  // of the window
 
     VkSurfaceKHR surf = VK_NULL_HANDLE;
@@ -600,9 +601,11 @@ struct Engine : Work {
         ci.clipped = VK_TRUE;
         VK(vkCreateSwapchainKHR(dev, &ci, nullptr, &sc));
         uint32_t n = 0;
-        vkGetSwapchainImagesKHR(dev, sc, &n, nullptr);
+        VK(vkGetSwapchainImagesKHR(dev, sc, &n, nullptr));
         si.resize(n);
-        vkGetSwapchainImagesKHR(dev, sc, &n, si.data());
+        VK(vkGetSwapchainImagesKHR(dev, sc, &n, si.data()));
+        // WSI guarantees progress when at most n - minImageCount images are held before acquire.
+        acquireLimit = n - c.minImageCount + 1;
         done.resize(n);
         for (auto im : si) fb.push_back(framebuffer(im));
         const VkSemaphoreCreateInfo sm{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};

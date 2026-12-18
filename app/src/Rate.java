@@ -13,7 +13,7 @@ import java.lang.reflect.Method;
  * The rate it goes back to is the one the system allowed before, so a user who chose 60 Hz keeps it.
  * The system sends its wish only when it changes, so it is checked every second.
  */
-class Rate {
+class Rate extends DisplayOverride {
     static final int HOT = 4;  // PowerManager.THERMAL_STATUS_CRITICAL
 
     // The lowest rate apps may ask for, normally 0. Without this our wish could look just like the one the system sends when
@@ -22,7 +22,6 @@ class Rate {
 
     private float usual = Float.MAX_VALUE;  // what the system allows when it is not hot
     private int lower;  // seconds it has allowed less than that
-    private Object system, ours;  // SurfaceControl.DesiredDisplayModeSpecs: what Android asked for, and what we put there
     private IBinder token;
     private long id;
     private Class<?> control;
@@ -75,9 +74,7 @@ class Rate {
         }
         if (best == null || top(is) > rate(best) - 1) return false;  // no limit
         Object want = make(is, (int) number(best, "id"), rate(best), MARK);
-        if (!set(want)) throw new IllegalStateException("refused");
-        system = is;
-        ours = get();
+        apply(is, want);
         return true;
     }
 
@@ -85,10 +82,8 @@ class Rate {
         return Math.abs(rate(mode) - 120) < 1;
     }
 
-    /** Puts back what the system asked for last. */
-    void release() throws Throwable {
-        if (ours != null && get().equals(ours)) set(system);
-        ours = system = null;
+    @Override boolean marked(Object specs) throws Throwable {
+        return least(specs) == MARK;
     }
 
     // ---- hidden interfaces, different up to Android 13 and since 14 ----
@@ -118,8 +113,8 @@ class Rate {
         if (least(is) != MARK) return;
         for (Object m : modes(info())) if (rate(m) < 61 && (low == null || rate(m) > rate(low))) low = m;
         if (low == null) return;
-        ours = is;
         system = make(is, (int) number(low, "id"), rate(low), 0);
+        ours = is;
     }
 
     private Object info() throws Throwable {
@@ -127,11 +122,11 @@ class Rate {
                 : SurfaceControl.class.getMethod("getDynamicDisplayInfo", long.class).invoke(null, id);
     }
 
-    private Object get() throws Throwable {
+    @Override Object get() throws Throwable {
         return SurfaceControl.class.getMethod("getDesiredDisplayModeSpecs", IBinder.class).invoke(null, token);
     }
 
-    private boolean set(Object specs) throws Throwable {
+    @Override boolean set(Object specs) throws Throwable {
         return (boolean) SurfaceControl.class.getMethod("setDesiredDisplayModeSpecs", IBinder.class, specs.getClass()).invoke(null, token, specs);
     }
 
