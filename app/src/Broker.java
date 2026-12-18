@@ -55,14 +55,16 @@ public class Broker extends Binder {
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
     boolean full;           // the game has as many pictures as the limited screen can show
-    boolean screenOff;      // the interfaces are missing here
+    long retryRateAt;      // back off after a display service error
     IBinder handle;         // the touch side of the frame rate window, in the app
     int handleW, handleH;   // the screen it was last shown for
     String place = "";
     List<String> games = new ArrayList<>();
 
     // running
-    volatile java.lang.Process child;
+    final ChildSlot<java.lang.Process> slot = new ChildSlot<>();
+    String foreground = "";
+    boolean moving;
     int childW, childH, away;
     final ArrayDeque<Long> crashes = new ArrayDeque<>();
     boolean gaveUp;
@@ -93,7 +95,8 @@ public class Broker extends Binder {
         b.unpack();
         new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start().waitFor();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            b.kill();
+            final java.lang.Process c = b.slot.active;
+            if (c != null) c.destroy();
             b.free();
         }));
         b.connect();
@@ -180,7 +183,7 @@ public class Broker extends Binder {
         } else if (code == LOG) {
             reply.writeString((gpu.isEmpty() ? "" : gpu + "\n") + tail());
         } else {
-            final boolean running = child != null;
+            final boolean running = slot.active != null;
             Bundle b = new Bundle();
             b.putBoolean("running", running);
             b.putString("stat", running ? stat : "");
@@ -212,6 +215,7 @@ public class Broker extends Binder {
         lead = l;
         marks = b.getBoolean("marks");
         fps = b.getBoolean("fps");
+        if (hold && !b.getBoolean("hold")) resetRate();
         hold = b.getBoolean("hold");
         light = b.getBoolean("light");
         even = b.getBoolean("even");
@@ -234,7 +238,12 @@ public class Broker extends Binder {
     // ---- the interpolation ----
 
     void tick() {
-        if (!new File(apk).exists()) moved();
+        if (!new File(apk).exists()) {
+            moving = true;
+            kill();
+            if (slot.available()) moved();
+            return;
+        }
         update();
         rate();
         hud();
@@ -245,10 +254,17 @@ public class Broker extends Binder {
     // limit single games (a Lenovo tablet: Genshin Impact). At 60 Hz a 60 fps game leaves no room for new frames, so that
     // limit is lifted, too, but only once the game was seen to fill the screen.
     void rate() {
-        if (screenOff) return;
+        if (SystemClock.elapsedRealtime() < retryRateAt) {
+            free();  // retry a failed release even when rate detection is disabled
+            return;
+        }
         try {
+            if (retryRateAt != 0) {
+                screen.release();
+                retryRateAt = 0;
+            }
             final boolean hot = Rate.thermal() >= Rate.HOT;
-            if (child == null) {
+            if (slot.active == null) {
                 screen.release();
                 if (!hot) screen.cool();
                 heat = 0;
@@ -272,22 +288,31 @@ public class Broker extends Binder {
             }
         } catch (Throwable e) {
             System.out.println("refresh rate: " + cause(e));
-            screenOff = true;
-            heat = 0;
+            retryRateAt = SystemClock.elapsedRealtime() + 30000;
+            resetRate();
         }
+    }
+
+    void resetRate() {
+        full = false;
+        heat = 0;
+        hz = 0;
+        rate = "";
+        free();
     }
 
     void free() {
         try {
             screen.release();
         } catch (Throwable e) {
+            if (retryRateAt == 0) retryRateAt = SystemClock.elapsedRealtime() + 30000;
             System.out.println("refresh rate: " + cause(e));
         }
     }
 
     // The frame rate window is there while the interpolation runs: the app takes the touches, the interpolation draws.
     void hud() {
-        final boolean want = fps && child != null;
+        final boolean want = fps && slot.active != null;
         if (handleW != (want ? childW : 0) || handleH != (want ? childH : 0)) {
             handleW = want ? childW : 0;
             handleH = want ? childH : 0;
@@ -310,7 +335,7 @@ public class Broker extends Binder {
     }
 
     void tell(String line) {
-        final java.lang.Process c = child;
+        final java.lang.Process c = slot.active;
         if (c == null) return;
         try {
             c.getOutputStream().write((line + "\n").getBytes(StandardCharsets.UTF_8));
@@ -331,10 +356,18 @@ public class Broker extends Binder {
         } catch (Throwable e) {
             message = "화면 정보를 읽지 못했습니다: " + cause(e);
         }
-        final boolean want = awake && (mode == ON || mode == GAMES && games.contains(front()));
+        final String pkg = awake && mode != OFF ? front() : "";
+        final boolean want = awake && (mode == ON || mode == GAMES && games.contains(pkg));
+        if (want && !pkg.isEmpty() && !pkg.equals(foreground)) {
+            foreground = pkg;
+            resetRate();
+            crashes.clear();
+            gaveUp = false;
+            stat = "";
+        }
         away = want ? 0 : away + 1;  // a game may lose the front for a moment
-        if (child != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
-        if (!want || child != null || gaveUp || w <= 0 || h <= 0) return;
+        if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
+        if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
         try {
             Files.write(new File(DIR, "plan.bin").toPath(), Plan.build(w, h, light));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
@@ -365,37 +398,53 @@ public class Broker extends Binder {
         final java.lang.Process c = p.start();
         stat = message = rate = "";
         hz = 0;
-        child = c;
+        slot.started(c);
         new Thread(() -> {
             String last = "";
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
                 for (String l; (l = r.readLine()) != null; ) {
                     if (log) System.out.println(l);
-                    if (l.startsWith("GPU: ")) gpu = l;
-                    if (l.startsWith("FPS ")) {
-                        if (child != c) continue;
-                        rate = l;
-                        main.post(this::hud);
-                    } else if (l.startsWith("STAT ")) {
-                        if (child == c) stat = l;
+                    if (l.startsWith("GPU: ") || l.startsWith("FPS ") || l.startsWith("STAT ")) {
+                        final String line = l;
+                        main.post(() -> {
+                            if (slot.active != c) return;
+                            if (line.startsWith("GPU: ")) gpu = line;
+                            else if (line.startsWith("STAT ")) stat = line;
+                            else {
+                                rate = line;
+                                hud();
+                            }
+                        });
                     } else if (!log) System.out.println(last = l);
                     else if (l.length() > 1 && l.charAt(1) != ' ') last = l;
                 }
             } catch (Exception ignored) {  // closed by kill()
             }
-            String end = last;
-            try {
-                end += " (종료 코드 " + c.waitFor() + ")";  // 128 + the signal: a crash in the GPU driver says nothing else
-            } catch (InterruptedException ignored) {  // nobody does that
+            int exit;
+            for (;;) {
+                try {
+                    exit = c.waitFor();
+                    break;
+                } catch (InterruptedException ignored) {  // only a confirmed exit frees the slot
+                }
             }
-            final String why = end;
+            final String why = last + " (종료 코드 " + exit + ")";
             main.post(() -> ended(c, why));
         }).start();
     }
 
     void ended(java.lang.Process c, String why) {
-        if (child != c) return;  // we stopped it
-        child = null;
+        if (slot.stopped(c)) {
+            if (moving) moved();
+            else {
+                update();  // re-read current settings and dimensions after the old process exits
+                hud();
+            }
+            return;
+        }
+        if (slot.active != c) return;
+        slot.active = null;
+        resetRate();
         final long now = SystemClock.elapsedRealtime();
         crashes.add(now);
         while (crashes.peek() < now - 60000) crashes.poll();
@@ -405,9 +454,13 @@ public class Broker extends Binder {
     }
 
     void kill() {
-        final java.lang.Process c = child;
-        child = null;
-        if (c != null) c.destroy();  // the overlay and the hidden gesture bar go back with the process
+        final java.lang.Process c = slot.stop();
+        if (c == null) return;
+        c.destroy();
+        main.postDelayed(() -> {
+            if (c.isAlive()) c.destroyForcibly();
+        }, 2000);
+        resetRate();
     }
 
     static String front() {
@@ -428,7 +481,7 @@ public class Broker extends Binder {
 
     // The app was updated or removed. A new version brings its own broker.
     void moved() {
-        kill();
+        free();
         try {
             java.lang.Process p = new ProcessBuilder("/system/bin/pm", "path", PKG).start();
             String l = new BufferedReader(new InputStreamReader(p.getInputStream())).readLine();
