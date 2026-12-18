@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <deque>
+#include <map>
 
 struct Pace {
     static constexpr int64_t SEC = 1000000000;
@@ -18,16 +19,35 @@ struct Pace {
     struct Seen { int64_t t; bool miss; };
     std::deque<Seen> seen;
     int64_t since = 0;  // last change
+    int64_t moved = 0;  // when the lead last went down; 0 if it went up since, or that step was looked at already
     struct Level { int64_t wait = 0, pause = WAIT; } level[8];  // per lead: no try before, how long to wait after the next failure
+    std::map<int64_t, int> known;  // per refresh (0.1 ms steps): the lead that held there
 
     void set(int low, int high) { lo = low, hi = lead = high; }
 
     // The refresh rate has changed: what was learned no longer holds.
     void restart() {
         lead = hi;
-        since = 0;
+        since = moved = 0;
         seen.clear();
         for (Level& l : level) l = {};
+    }
+
+    // The refresh rate changes at t from one refresh (ns) to another. A rate seen before starts again at the lead that held
+    // there (a hot device goes from 120 to 60 Hz and back), a new one at the highest. A step down that had not proven
+    // itself yet is not kept.
+    void rate(int64_t t, int64_t from, int64_t to) {
+        known[from / 100000] = moved && t - moved < PROOF ? std::min(lead + 1, hi) : lead;
+        restart();
+        if (const auto it = known.find(to / 100000); it != known.end()) lead = std::clamp(it->second, lo, hi);
+    }
+
+    // The overlay is back after a pause at the same refresh rate. What was learned still holds, only the window of misses
+    // starts again. A step down that had not proven itself yet is taken back, to be tried again later.
+    void resume(int64_t t) {
+        if (moved && t - moved < PROOF && lead < hi) ++lead;
+        since = moved = 0;
+        seen.clear();
     }
 
     // One interpolated frame planned with `with`: shown at t, or never shown (t: when that became known).
@@ -61,6 +81,7 @@ struct Pace {
     }
 
     void change(int to, int64_t t) {
+        moved = to < lead ? t : 0;
         lead = to;
         since = t;
         seen.clear();
