@@ -15,7 +15,7 @@
 
 ## 지금 구조에서 확인한 것
 - **비루팅 경로는 MediaProjection이 아닙니다.** `live/Live.java`가 adb 셸 권한으로 앱 영역의 미러(`mirrorSurface`)를 만들고, SurfaceFlinger가 그것을 비공개 디스플레이에 GPU로 합성해 `AImageReader` 버퍼로 넘깁니다(`live/live.cpp`). 출력은 불칸 스왑체인 오버레이이고, 표시 시각을 예약합니다(`engine/engine.hpp`, `VK_GOOGLE_display_timing`).
-- **불칸 레이어 경로는 코드가 없습니다.** [루팅/비루팅 통합 설계](https://claude.ai/artifact/D8xewuoGsx8SFKRwzVhj77)에 `layer/`로 적혀 있을 뿐입니다. 이 문서는 그 자리를 `compose/`로 바꿉니다.
+- **불칸 레이어 경로는 코드가 없습니다.** 저장소 밖에서 쓴 루팅·비루팅 통합 설계 초안에 `layer/`로 적혀 있었을 뿐입니다. 이 문서는 그 자리를 `compose/`로 바꿉니다.
 - README의 지연 "35~40ms"는 앱의 설명 문구입니다. 어느 기기·배율에서 잰 값인지는 저장소에 없습니다. 기기에서는 `STAT` 줄의 `stamp_to_mid_ms`, `stamp_to_real_ms`로 잴 수 있습니다.
 
 ## 합성 단계에 끼어드는 방법들
@@ -109,7 +109,7 @@ A는 버퍼를 레이어와 같은 순간에 얻으면서 게임 밖에 있습�
 
 ## 불칸 레이어 경로와의 관계
 - **레이어 경로는 이 설계에서 뺍니다.** 게임 프로세스에 코드를 올리는 방식이라 원칙에 맞지 않고, 탭의 지연이 레이어와 거의 같아서 따로 둘 이유도 없습니다. 허용 목록을 둔 레이어도 만들지 않습니다.
-- 통합 설계의 큰 틀(공유 코어, `Broker.java`에서 모드 선택, 실패하면 캡처로 돌아가기)은 그대로입니다. 모드는 둘입니다: 캡처(기본), 합성 단계 탭(루팅, 사용자가 켬).
+- 그 초안의 큰 틀(공유 코어, `Broker.java`에서 모드 선택, 실패하면 캡처로 돌아가기)은 그대로입니다. 모드는 둘입니다: 캡처(기본), 합성 단계 탭(루팅, 사용자가 켬).
 - 탭이 연결되지 않거나 1초 안에 프레임이 오지 않으면 지금의 미러 경로로 돌아갑니다.
 
 ## 밴 위험에서 줄어드는 것과 그대로인 것
@@ -126,7 +126,7 @@ A는 버퍼를 레이어와 같은 순간에 얻으면서 게임 밖에 있습�
 | `compose/sf_tap.cpp` | SurfaceFlinger 안에서 도는 탭. 바인더 스레드에서 받기, 자기 스레드에서 연결·권한·고르기·전달 | 어댑터가 없어 늘 꺼짐. 빌드 안 함, 문법 검사만 |
 | `compose/latency.py` | 위 지연 표의 모델 | |
 
-시험: `g++ -std=c++17 -Wall -Wextra compose/wire_test.cpp -o wire_test && ./wire_test` (`pick_test.cpp`도 같고, `mailbox_test.cpp`는 `-pthread`를 더함).
+시험: `bash tools/test.sh`가 `compose/*_test.cpp`도 돌립니다(GitHub도 푸시마다 돌림).
 
 ## 다음 단계
 1. Duo(Android 16)에서 `readelf -Ws /system/lib64/libgui.so`로 훅할 함수가 보이는지, SurfaceFlinger의 레이어 상태에서 보안 여부를 읽을 방법을 확인하고 첫 어댑터를 씁니다.
