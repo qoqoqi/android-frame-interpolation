@@ -61,14 +61,11 @@ struct Pace {
         // A delayed capture and its catch-up (3, 1) still take four ticks.
         // Keep protection when the next ordinary three-tick gap follows them.
         const int n = int(gaps.size());
-        const int ticks = std::accumulate(gaps.begin(), gaps.end(), 0);
+        // One held picture per second should not disable protection for
+        // the following 24 pictures. Repeated stalls still count.
+        const int held = std::find(gaps.begin(), gaps.end(), 4) != gaps.end() ? 2 : 0;
+        const int ticks = std::accumulate(gaps.begin(), gaps.end(), 0) - held;
         return 19*n <= 10*ticks && 10*ticks <= 21*n && std::count(gaps.begin(), gaps.end(), 2) * 4 >= 3*n;
-    }
-
-    // A capture phase adjustment can take nearly a whole refresh away even at lead 2.
-    // Move both members of the pair together. A fixed lead is an explicit override.
-    bool needsTick(int64_t budget, int64_t r) const {
-        return lo != hi && lead == 2 && budget < 3 * r / 2;
     }
 
     static bool tightPair(int64_t span, int64_t budget, int64_t refresh, bool dense = false) {
@@ -77,14 +74,25 @@ struct Pace {
         return (span >= 2 * refresh || dense) && budget - refresh < 3 * refresh / 2;
     }
 
-    bool quickTrial() const {
-        // A clean first second can precede a startup stall (Duo: 6-7 ticks
-        // around 1.7 s). Wait two seconds, then check the last 60 samples.
-        if (lead != 3 || level[2].wait || int(seen.size()) < ENOUGH) return false;
-        if (seen.back().t - since < 2 * SEC) return false;
+    // Decide on the current snapped reservation, not the lead seen by
+    // delayed feedback. The same lead can land either two or three ticks out.
+    // Return a shift for BOTH pictures. Do not consume slack from Even.
+    int reserve(int64_t now, int64_t budget, int64_t r, bool regular) {
+        if (lo == hi) return 0;
+        if (budget < 3*r/2) return 1;
+        if (!regular || budget - r < 3*r/2 || lead != 3 || level[2].wait) return 0;
+        // Do not speculate during startup or on stale feedback. One four-tick
+        // input gap can leave a wider pair in the last second.
+        if (int(seen.size()) < ENOUGH || now - since < 2*SEC) return 0;
         const auto first = seen.end() - ENOUGH;
-        if (seen.back().t - first->t > SEC * 11 / 10) return false;
-        return std::all_of(first, seen.end(), [](const Seen& s) { return s.dense && !s.miss && !s.tight; });
+        if (now - first->t > SEC*11/10 || !seen.back().dense) return 0;
+        int wide = 0;
+        for (auto it = first; it != seen.end(); ++it) {
+            if (it->miss || (!it->dense && ++wide > 1)) return 0;
+        }
+        change(2, now);
+        ++downs;
+        return -1;
     }
 
     // One interpolated frame planned with `with`: shown at t, or never shown (t: when that became known).
@@ -113,14 +121,16 @@ struct Pace {
         }
         if (trial && t - since >= PROOF && int(seen.size()) >= ENOUGH) trial = false;
         if (lead > lo && t >= level[lead - 1].wait && int(seen.size()) >= ENOUGH) {
-            const bool quick = quickTrial();
-            if (!quick && t - since < PROOF) return;
+            if (t - since < PROOF) return;
+            // reserve() owns the first dense step. A failed trial falls
+            // back to the normal five-second proof and retry schedule.
+            if (dense && lead == 3 && !level[2].wait) return;
             // A single longer input gap must not authorize a shorter lead for the whole stream.
-            if (!quick && std::any_of(seen.begin(), seen.end(), [](const Seen& s) { return s.tight; })) return;
+            if (std::any_of(seen.begin(), seen.end(), [](const Seen& s) { return s.tight; })) return;
             const auto bad = std::count_if(seen.begin(), seen.end(), [](const Seen& s) { return s.miss; });
             // misses that stay for long are no reason to keep the high lead: with a new frame in every refresh it can be the
             // worse one (Duo, 60 to 120: 3 to 17 % late with 3, none with 2)
-            if (quick || size_t(bad) * 300 <= seen.size() || t - since >= STUCK) {
+            if (size_t(bad) * 300 <= seen.size() || t - since >= STUCK) {
                 change(lead - 1, t);
                 ++downs;
             }

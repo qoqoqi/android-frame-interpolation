@@ -543,7 +543,11 @@ struct Live : Engine {
             const int64_t toReal = interp ? (slot.real - slot.mid) * r : 0;
             pairSpan = toReal;
             dense = Pace::densePair(toReal, r, next.gaps);
-            if (dense && pace.needsTick(snap(target) - s, r)) target += r;
+            if (dense) {
+                const int64_t due = snap(target);
+                const bool regular = gap == 2 && slot.mid == 0 && due >= lastDue + r * 3 / 4;
+                target += pace.reserve(at, due - s, r, regular) * r;
+            }
             const bool leave = interp && slow >= SLOW && toReal <= r && s - leftAt >= leavePause;
             const bool early = interp && !leave && pace.lead <= EARLY && !sift.likely(s, r) && !(gap < 4 && snap(target) < lastDue + r * 3 / 4);
             if (early) {
