@@ -18,3 +18,5 @@ python3 app/plans.py out/test/classes
 echo "== lifecycle"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/ChildSlot.java app/src/DisplayOverride.java app/test/LifecycleTest.java
 java -cp out/test/classes local.fg.control.LifecycleTest
+echo "== frame probe"
+python3 tools/frame_probe_test.py

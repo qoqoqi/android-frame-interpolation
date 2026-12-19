@@ -55,6 +55,7 @@
 | [`app`](app) | 안드로이드 앱, 브로커, Windows 설치 도구, 사용설명서 |
 
 - [동작 방식](docs/HOW_IT_WORKS.md)
+- [프레임 보간 실기 측정 도구](docs/FRAME_PROBE.md)
 - [직접 빌드하기](docs/BUILD.md)
 - [변경 내역](CHANGELOG.md)
 

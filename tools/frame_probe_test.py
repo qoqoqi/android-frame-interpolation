@@ -1,0 +1,59 @@
+"""Host checks for the frame probe. No device or SDK required."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from frame_probe import analyse, report
+
+
+TRACE = """DISPLAY 1920 1080 120
+R 10000000 40000000 38000000
+M 30000000 50000000 48000000
+R 30000000 60000000 58000000
+STAT rest=0 in_fps=50.0 out_fps=100.0 in_gaps=[ 2:8 ] lost=1 late=12.25% gpu_p95=2.3
+M 50000000 72000000 68000000
+R 50000000 80000000 78000000
+R 123
+"""
+
+
+class TestProbe(unittest.TestCase):
+    def test_timing(self):
+        data, frames, windows, notes = analyse(TRACE, 0)
+        self.assertEqual(len(frames), 5)
+        self.assertEqual(data['출력 FPS'], 100)
+        self.assertEqual(data['중앙 배치 표본'], 2)
+        self.assertEqual(data['중앙 오차 P95 (ms)'], 2)
+        self.assertEqual(data['간격 P99 (ms)'], 12)
+        self.assertEqual(data['원본 지연 P95 (ms)'], 30)
+        self.assertEqual(windows[0]['late'], '12.25')
+        self.assertFalse(notes)
+
+    def test_wrong_pair(self):
+        data, *_ = analyse(TRACE.replace('M 50000000', 'M 49000000'), 0)
+        self.assertEqual(data['중앙 배치 표본'], 1)
+
+    def test_stale_feedback(self):
+        data, frames, _, notes = analyse(TRACE + 'R 90000000 80000000 78000000\n', 0)
+        self.assertEqual(data['무효 표시 기록'], 1)
+        self.assertEqual(len(frames), 5)
+        self.assertTrue(notes)
+
+    def test_missing(self):
+        with self.assertRaises(ValueError):
+            analyse('FPS 120 120\n', 0)
+        with self.assertRaises(ValueError):
+            analyse(TRACE, 2)
+
+    def test_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.assertFalse(report('PROBE <test> 30 interp 20\n' + TRACE, 0, out))
+            self.assertNotIn('<test>', (out / 'report.html').read_text(encoding='utf8'))
+            self.assertEqual(len((out / 'frames.csv').read_text().splitlines()), 6)
+            self.assertEqual(json.loads((out / 'summary.json').read_text(encoding='utf8'))['windows'][0]['lost'], '1')
+
+
+if __name__ == '__main__':
+    unittest.main()
