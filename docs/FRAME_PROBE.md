@@ -48,3 +48,17 @@ check는 기기·앱 버전과 화면 정보를 출력합니다. STATE 2는 화�
 python tools/frame_probe.py --trace 경로/run.trace --warmup 5
 python tools/frame_probe_test.py
 ~~~
+
+## 고정 획 보호 회귀 테스트
+
+ADB로 연결된 Android 기기의 Vulkan에서 실제 합성 커널을 실행합니다. 화면을 켜거나 APK를 설치할 필요가 없습니다. 기기가 여러 대라면 ANDROID_SERIAL로 선택하세요. Python 환경에 numpy와 Pillow, PATH에 adb, glslang, spirv-val이 필요합니다.
+
+~~~sh
+mkdir -p out/stroke
+# CXX는 대상 기기용 NDK 컴파일러입니다. arm64 예시는 aarch64-linux-android31-clang++입니다.
+"$CXX" -std=c++17 -O2 -static-libstdc++ motion/android/fg_img_host.cpp -lvulkan -o out/stroke/fg_img_host
+python motion/build_shaders.py glslang out/stroke/spv spirv-val
+python tools/stroke_test.py out/stroke/fg_img_host out/stroke/spv/synth.spv
+~~~
+
+같은 장면을 위쪽은 정방향, 아래쪽은 역방향으로 구성하고 이동량을 각각 +3, −3픽셀로 지정합니다. 보통과 경량 각각에서 양쪽 화면 경계, 밝기가 변하는 이동선, 밝고 어두운 고정선, 바뀐 글자 화소와 반대 극성의 윤곽을 확인합니다. RGB 8비트 회색 입력에서 허용 오차는 2입니다. 기기 임시 디렉터리의 테스트용 keep.spv만 지정 벡터를 생성합니다. 실제 모션 탐색과 화면 표시 지연은 이 검사에 포함되지 않습니다.
