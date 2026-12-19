@@ -1,0 +1,36 @@
+// T0/T1: consecutive luma, T2: prior state, T3: cut. Output: cut, confidence, last luma, reserved.
+// Two ordered passes keep history independent of frame-slot parity and skipped interpolations.
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+
+vec4 neighbours(sampler2D tex, ivec2 g) {
+    ivec2 hi = pc.i[0].xy - 1;
+    return vec4(texelFetch(tex, max(g - ivec2(2, 0), ivec2(0)), 0).r,
+                texelFetch(tex, min(g + ivec2(2, 0), hi), 0).r,
+                texelFetch(tex, max(g - ivec2(0, 2), ivec2(0)), 0).r,
+                texelFetch(tex, min(g + ivec2(0, 2), hi), 0).r);
+}
+
+float largest(vec4 a) { return max(max(a.x, a.y), max(a.z, a.w)); }
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    if (pc.i[0].z != 0) {
+        imageStore(O0, g, texelFetch(T0, g, 0));
+        return;
+    }
+    float cut = texelFetch(T3, ivec2(0), 0).x;
+    float a = texelFetch(T0, g, 0).r, b = texelFetch(T1, g, 0).r;
+    vec4 prior = texelFetch(T2, g, 0);
+    float confidence = 0.0;
+    if (cut < 0.5 && abs(a - b) < 0.035) {
+        vec4 x = neighbours(T0, g), y = neighbours(T1, g);
+        // Require contrast of the same polarity against the same neighbour in both frames.
+        float edge = max(largest(min(a - x, b - y)), largest(min(x - a, y - b)));
+        if (edge > 0.10) {
+            float old = abs(prior.z - a) < 0.035 ? prior.y : 0.0;
+            confidence = clamp(old + (largest(abs(x - y)) > 0.035 ? 0.2 : -0.1), 0.0, 1.0);
+        }
+    }
+    imageStore(O0, g, vec4(cut, confidence, b, 0.0));
+}

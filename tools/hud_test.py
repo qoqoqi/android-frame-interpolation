@@ -6,7 +6,7 @@ import moderngl
 import numpy as np
 
 
-def render(ctx, variant, a, b, dx, cut=False):
+def render(ctx, variant, a, b, dx, cut=False, mask=None):
     root = Path(__file__).resolve().parents[1] / 'motion/shaders'
     code = (root / 'common.glsl').read_text() + '\n' + (root / 'synth.comp').read_text()
     if variant:
@@ -15,6 +15,8 @@ def render(ctx, variant, a, b, dx, cut=False):
     h, w = a.shape
     field = ctx.texture((1, 1), 4, struct.pack('4f', dx, 0, 0, 0), dtype='f4')
     scene = ctx.texture((1, 1), 4, struct.pack('4f', int(cut), 0, 0, 0), dtype='f4')
+    if mask is not None:
+        scene = mask
     images = [ctx.texture((w, h), 3, np.repeat(t[:, :, None], 3, axis=2).tobytes()) for t in (a, b)]
     for unit, tex in enumerate([*images, field, scene]):
         tex.repeat_x = tex.repeat_y = False

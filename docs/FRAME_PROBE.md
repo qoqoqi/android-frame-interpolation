@@ -69,3 +69,15 @@ python tools/frame_probe.py --scene 60 --hud cross
 python -m pip install moderngl numpy
 python tools/hud_test.py
 ~~~
+
+### 시간 누적형 HUD 마스크
+
+~~~sh
+python -m pip install numpy pillow moderngl
+python tools/frame_probe.py --scene 60 --seconds 12 --hud temporal
+python tools/temporal_test.py
+~~~
+
+같은 위치의 밝기와 경계 방향이 유지되고 주변 밝기가 변하면 분석 프레임 쌍마다 신뢰도를 0.2 더합니다. 주변이 멈추면 0.1씩 줄이고, 중심 밝기 변화나 경계 소실, 장면 전환 시 초기화합니다. 0.55부터 0.95까지 정적 보호와 교차 검증의 강도를 높입니다. 1080p에서 분석용 640×360 RGBA16F 이미지 두 장에 약 3.52 MiB를 사용합니다.
+
+오프라인에서는 전용 출력 폴더에 `python motion/build_shaders.py glslang build-hud spirv-val --temporal-hud`로 빌드하고 `mplan.build(..., temporal_hud=True)`와 함께 사용합니다. 클립마다 이력을 초기화하고 연속 프레임을 순서대로 넣으세요. 같은 두 장을 반복 실행하면 신뢰도가 과대평가될 수 있습니다. 위 GPU 테스트는 분석 밝기를 3×3 평균으로 근사하고 지정된 변위를 사용합니다. 실제 영상에서는 off와 동일 구간의 ghost, gone, flick 및 표시 간격 P99를 비교하세요.

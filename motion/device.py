@@ -18,18 +18,19 @@ def name32(s):
 
 
 def encode(p):
+    kernels = M.KERNELS + (['hud_mask'] if any(isinstance(o, M.Dispatch) and o.kernel == 'hud_mask' for o in p.ops) else [])
     ops = np.zeros((len(p.ops), 44), np.int32)
     for r, o in zip(ops, p.ops):
         if isinstance(o, M.Mark):
             r[0], r[12:20] = 1, name32(o.name)
             continue
-        r[:4] = 0, M.KERNELS.index(o.kernel), (o.w + 7) // 8, (o.h + 7) // 8
+        r[:4] = 0, kernels.index(o.kernel), (o.w + 7) // 8, (o.h + 7) // 8
         r[4:4 + len(o.tex)] = o.tex
         r[8:11] = o.out, int(o.barrier), len(o.tex)
         r[12:12 + len(o.i)] = o.i
         r[28:28 + len(o.f)] = np.array(o.f, np.float32).view(np.int32)
-    head = [int.from_bytes(b'FGI1', 'little'), 1, p.W, p.H, len(M.KERNELS), len(p.images), len(p.ops)]
-    return b''.join([np.array(head, np.int32).tobytes(), *(name32(k).tobytes() for k in M.KERNELS),
+    head = [int.from_bytes(b'FGI1', 'little'), 1, p.W, p.H, len(kernels), len(p.images), len(p.ops)]
+    return b''.join([np.array(head, np.int32).tobytes(), *(name32(k).tobytes() for k in kernels),
                      np.array(p.images, np.int32).tobytes(), ops.tobytes()])
 
 

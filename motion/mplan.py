@@ -51,7 +51,7 @@ def analysis(W, H, light=False):
 
 def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4.0, lam=0.004, lam_parent=0.006, neighbours=4, steps=2,
           refine=2, median=True, occl=False, fb_level=1, fb_S=8, fb_thr=1.0, fb_soft=1.0, occl_k=0.06,
-          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0):
+          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0, temporal_hud=False):
     """S and stride may be lists: one entry per pyramid level, finest first."""
     scale = scale or analysis(W, H, light)
     imgs, ops = [], []
@@ -72,6 +72,7 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
     for l in range(1, levels):
         for k in range(2):
             ops.append(Dispatch('half', *sizes[l], [L[k][l - 1]], L[k][l], [*sizes[l]], barrier=k == 1))
+    luma = [L[0][0], L[1][0]]
     if packed:
         assert N == 4 and fixed and set(st) == {4.0}
         P = [[image(RGBA8, *s) for s in sizes] for _ in range(2)]
@@ -126,6 +127,14 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
     elif cut:
         OC = image(RGBA16F, 1, 1)
         ops.append(Dispatch('cut', 1, 1, [V], OC, [20, 12], [*cut]))
+    if temporal_hud:
+        if occl or not cut:
+            raise ValueError('temporal HUD requires the scene cut input')
+        w, h = sizes[0]
+        previous, mask = (image(RGBA16F, w, h) for _ in range(2))
+        ops.append(Dispatch('hud_mask', w, h, [*luma, previous, OC], mask, [w, h, 0]))
+        ops.append(Dispatch('hud_mask', w, h, [mask], previous, [w, h, 1]))
+        OC = mask
     ops.append(Mark('occlusion'))
     (aw, ah), (gw, gh) = sizes[0], grid(0, Sl[0])
     ops.append(Dispatch('synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut) and not occl)],

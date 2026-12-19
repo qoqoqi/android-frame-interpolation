@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,10 +33,14 @@ def build(directory):
 def hud_shader(directory, variant):
     src = ROOT / 'motion/shaders'
     shader = directory / 'synth.frag'
-    defines = '#version 450\n#define FRAG\n#define HUD_TEST ' + ('1' if variant == 'static' else '2')
+    mode = {'static': 1, 'cross': 2, 'temporal': 3}[variant]
+    defines = f'#version 450\n#define FRAG\n#define HUD_TEST {mode}'
     shader.write_text((src / 'common.glsl').read_text().replace('#version 450', defines, 1)
                       + '\n' + (src / 'synth.comp').read_text())
-    spv = directory / 'synth_frag.spv'
+    return compile_shader(shader, directory / 'synth_frag.spv')
+
+
+def compile_shader(shader, spv):
     subprocess.run(['glslang', '-V', '--target-env', 'vulkan1.1', '-Os', '-o', spv, shader], check=True)
     subprocess.run(['spirv-val', '--target-env', 'vulkan1.1', spv], check=True)
     return spv
@@ -74,10 +79,29 @@ def capture(args):
         if args.hud != 'off':
             with tempfile.TemporaryDirectory() as tmp:
                 run('push', str(hud_shader(Path(tmp), args.hud)), remote + '/synth_frag.spv')
+        if args.hud == 'temporal':
+            sys.path.insert(0, str(ROOT / 'motion'))
+            import device
+            import mplan
+            info = shell(f'CLASSPATH={remote}/probe.dex:{apk[0][8:]} app_process / FrameProbe {remote} check')
+            display = re.search(r'DISPLAY (\d+) (\d+)', info)
+            if not display:
+                raise SystemExit('Missing display dimensions')
+            w, h = map(int, display.groups())
+            with tempfile.TemporaryDirectory() as tmp:
+                src = ROOT / 'motion/shaders'
+                shader = Path(tmp) / 'hud_mask.comp'
+                shader.write_text((src / 'common.glsl').read_text() + '\n' + (src / 'hud_mask.comp').read_text())
+                run('push', str(compile_shader(shader, Path(tmp) / 'hud_mask.spv')), remote + '/hud_mask.spv')
+                for light, name in enumerate(('plan.bin', 'light.bin')):
+                    plan = mplan.build(w, h, light=bool(light), temporal_hud=True)
+                    path = Path(tmp) / name
+                    path.write_bytes(device.encode(plan))
+                    run('push', str(path), remote + '/' + name)
         flags = '' if args.scene == 'game' else 'FG_NOREST=1'
         cmd = (f'CLASSPATH={remote}/probe.dex:{apk[0][8:]} FG_FPS=1 FG_NOMARKS=1 {flags} '
                f'timeout {args.seconds + 10} app_process / --nice-name=fg_probe FrameProbe '
-               f'{remote} {args.scene} {args.seconds} {args.mode}')
+               f'{remote} {args.scene} {args.seconds} {args.mode} {args.hud}')
         model = shell('getprop ro.product.model')
         version = shell('dumpsys package local.fg.control | grep versionName')
         meta = f'PROBE {model} hud={args.hud} {version} {args.scene} {args.mode} {args.seconds}'
@@ -196,7 +220,7 @@ def main():
     parser.add_argument('--adb', default='adb')
     parser.add_argument('-s', '--serial')
     parser.add_argument('--scene', choices=['check', '30', '40', '60', '65', '70', 'sweep', 'game'], default='30')
-    parser.add_argument('--hud', choices=['off', 'static', 'cross'], default='off')
+    parser.add_argument('--hud', choices=['off', 'static', 'cross', 'temporal'], default='off')
     parser.add_argument('--mode', choices=['interp', 'bypass'], default='interp')
     parser.add_argument('--seconds', type=int, default=20)
     parser.add_argument('--warmup', type=int, default=2)
@@ -204,7 +228,7 @@ def main():
     parser.add_argument('--out', type=Path)
     args = parser.parse_args()
     if args.hud != 'off' and (args.scene == 'check' or args.mode == 'bypass' or args.trace):
-        parser.error('--hud static/cross needs a live interpolation run')
+        parser.error('--hud static/cross/temporal needs a live interpolation run')
     if not 6 <= args.seconds <= 600 or args.warmup < 0 or (not args.trace and args.warmup >= args.seconds):
         parser.error('6 <= seconds <= 600, 0 <= warmup < seconds')
     try:
