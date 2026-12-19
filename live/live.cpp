@@ -369,6 +369,8 @@ struct Live : Engine {
         if (due < lastDue + int64_t(refresh) * 3 / 4) due = lastDue + int64_t(refresh);
         lastDue = due;
         shots[pid] = {due, stamp, real, pace.lead};
+        if (traceTiming) std::printf("PLAN %u %c %lld %lld %lld %d\n", pid, real ? 'R' : 'M',
+                                     (long long)stamp, (long long)due, (long long)seenAt, pace.lead);
         return due;
     }
 
@@ -641,6 +643,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     live.pace.set(low, high);
     live.bypass = bypass;
     live.trace = trace;
+    live.traceTiming = trace && std::getenv("FG_TIMING");
     if (const char* e = std::getenv("FG_RECORD")) live.record = e;
     live.direct = true;
     live.even.on = !std::getenv("FG_UNEVEN");

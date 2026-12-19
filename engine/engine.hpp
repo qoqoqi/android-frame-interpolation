@@ -46,7 +46,7 @@ using Pic = std::shared_ptr<AImage>;  // a buffer of the system, given back when
 Pic own(AImage* i) { return Pic(i, AImage_delete); }
 using Fence = std::shared_ptr<VkFence_T>;  // shared by all that went to the GPU together, used again when nobody asks any more
 // cb: motion, render: the pass that draws into the window
-struct Frame { VkCommandBuffer cb, render; VkDescriptorSet ds; Fence fence; VkSemaphore acquired; Pic use[2]; bool timed, busy; };
+struct Frame { VkCommandBuffer cb, render; VkDescriptorSet ds; Fence fence; VkSemaphore acquired; Pic use[2]; bool timed, busy; uint32_t traceId; };
 
 // A plan and what belongs to it. There can be two, to change from one to the other between two frames (../live).
 struct Work {
@@ -122,6 +122,7 @@ struct Engine : Work {
     virtual int64_t plan() = 0;  // wanted display time (ns) of the frame being presented
     virtual void shown(uint32_t id, int64_t at) = 0;
 
+    bool traceTiming = false;
     uint32_t pid = 1;
     uint32_t memType(uint32_t bits, VkMemoryPropertyFlags want) {
         for (uint32_t t = 0; t < mem.memoryTypeCount; ++t)
@@ -640,11 +641,14 @@ struct Engine : Work {
     void reap(Frame& f) {
         if (!f.busy) return;
         wait(f.fence);
+        // An upper bound on completion, not the time at which the GPU signalled.
+        const auto observed = traceTiming ? now() : 0;
         f.fence.reset();
         f.busy = false;
         for (auto& u : f.use) u.reset();
         double ms[2];
         times(uint32_t(&f - ring), ms);
+        if (traceTiming) std::printf("GPU %u %lld %.6f %.6f\n", f.traceId, (long long)observed, ms[0], ms[1]);
         if (f.timed) gpu.push_back(ms[0]);
         out[f.timed].push_back(ms[1]);
     }
@@ -724,7 +728,14 @@ struct Engine : Work {
         su.pCommandBuffers = batch.cb.data();
         su.signalSemaphoreCount = uint32_t(batch.signal.size());
         su.pSignalSemaphores = batch.signal.data();
-        VK(vkQueueSubmit(q, 1, &su, joined().get()));
+        const auto fence = joined();
+        const auto start = traceTiming && !batch.signal.empty() ? now() : 0;
+        VK(vkQueueSubmit(q, 1, &su, fence.get()));
+        if (start) {
+            const auto end = now();
+            for (uint32_t i = 0; i < su.signalSemaphoreCount; ++i)
+                std::printf("SUB %u %lld %lld\n", pid + i, (long long)start, (long long)end);
+        }
         batch.cb.clear(), batch.wait.clear(), batch.signal.clear(), batch.at.clear();
         batch.fence.reset();
     }
@@ -840,6 +851,8 @@ struct Engine : Work {
         batch.cb.insert(batch.cb.end(), {f.cb, f.render});
         batch.wait.push_back(f.acquired);
         batch.at.push_back(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+        // pair() adds both frames before submitting, then presents them in order.
+        if (traceTiming) f.traceId = pid + uint32_t(batch.signal.size());
         batch.signal.push_back(done[idx]);
         f.fence = joined();
         f.busy = true;
@@ -856,9 +869,11 @@ struct Engine : Work {
         pi.pWaitSemaphores = &done[idx];
         pi.pSwapchains = &sc;
         pi.pImageIndices = &idx;
+        const auto enter = traceTiming ? now() : 0;
         const VkResult pres = vkQueuePresentKHR(q, &pi);
         if (pres != VK_SUCCESS && pres != VK_SUBOPTIMAL_KHR) DIE("present %d", int(pres));
         sentAt = now();
+        if (traceTiming) std::printf("PRES %u %lld %lld\n", pt.presentID, (long long)enter, (long long)sentAt);
         feedback();
     }
 
@@ -875,6 +890,8 @@ struct Engine : Work {
         if (n) past(dev, sc, &n, t.data());
         for (uint32_t k = 0; k < n; ++k) {
             phase = int64_t(t[k].actualPresentTime);
+            if (traceTiming) std::printf("VK %u %lld %lld\n", t[k].presentID,
+                                         (long long)t[k].earliestPresentTime, (long long)t[k].presentMargin);
             shown(t[k].presentID, phase);
         }
     }
