@@ -1,13 +1,102 @@
-// One texel for the whole picture: 1 if this is another scene, where a frame in between would show both half transparent.
-// Then hardly any block finds its match: the mean cost is high, and not much better than standing still. Fast movement stays
-// below that. T0 final field; i[0] = samples across and down, each the mean of 2x2 blocks; f[0] = mean cost, part of the cost of no movement
+// T0 final field, T1/T2 finest luma pair. The first texel stores the global cut in x.
+// w holds a local mask for outlined captions in the lower part of the frame.
 layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
-void main() {
-    if (any(greaterThan(gl_GlobalInvocationID.xy, uvec2(0)))) return;
+
+// Keep the frame-wide test independent of the caption detector. i[0].xy
+// gives the sample counts, f[0].xy the absolute and relative cost thresholds.
+void sceneCut() {
     vec2 s = vec2(0.0), n = vec2(pc.i[0].xy), size = vec2(textureSize(T0, 0));
     for (int y = 0; y < pc.i[0].y; ++y)
         for (int x = 0; x < pc.i[0].x; ++x)
             s += textureLod(T0, (floor((vec2(x, y) + 0.5) / n * (size - 1.0)) + 1.0) / size, 0.0).zw;
     s /= n.x * n.y;
     imageStore(O0, ivec2(0), vec4(s.x > pc.f[0].x && s.x > pc.f[0].y * s.y ? 1.0 : 0.0, s, 0.0));
+}
+
+// One 8x8 group covers the middle 64 tiles of a row. row.xy flags ink in
+// each input, row.zw counts changes in either direction. ends contains
+// the first and last bright column per input, relative to its tile.
+shared vec4 row[64], ends[64];
+
+vec4 inspect(ivec2 g, int k) {
+    // Each lane checks one 8x8 tile for bright ink and dark outlines in A and B.
+    vec2 left = vec2(8), right = vec2(-1);
+    if (g.x < 0 || g.x >= pc.i[0].z) return vec4(0);
+    vec2 size = vec2(textureSize(T1, 0));
+    mediump vec2 lo = vec2(1.0), diff = vec2(0.0);
+    for (int y = 1; y < 8; y += 2) {
+        for (int x = 1; x < 8; x += 2) {
+            vec2 p = vec2(g * 8 + ivec2(x, y)) / size;
+            mediump vec4 a = textureGather(T1, p), b = textureGather(T2, p);
+            vec2 l = max(vec2(a.x, b.x), vec2(a.w, b.w));
+            vec2 r = max(vec2(a.y, b.y), vec2(a.z, b.z));
+            vec2 bright = step(0.69, max(l, r));
+            left = min(left, mix(vec2(8), vec2(x) - step(0.69, l), bright));
+            right = max(right, mix(vec2(-1), vec2(x-1) + step(0.69, r), bright));
+            mediump vec4 bot = min(vec4(a.xy, b.xy), vec4(a.zw, b.zw));
+            lo = min(lo, min(bot.xz, bot.yw));
+            diff += vec2(dot(step(0.4, a-b), vec4(1)), dot(step(0.4, b-a), vec4(1)));
+        }
+    }
+    ends[k] = vec4(left, right);
+    // Count both gains and losses of contrast only where the motion search failed.
+    vec2 costs = texelFetch(T0, g, 0).zw;
+    vec2 ink = step(0.0, right) * step(lo, vec2(0.20));
+    return vec4(ink, costs.x > max(0.035, 0.35 * costs.y) ? diff : vec2(0));
+}
+
+// Walk out from the middle, stopping at gaps wider than a space.
+// A line moving sideways shifts both ends in the same direction.
+shared ivec2 span;
+ivec2 caption() {
+    vec2 left = vec2(512), right = vec2(-1);
+    vec4 sum = vec4(0);
+    ivec2 bounds = ivec2(64, -1);
+    for (int dir = -1; dir <= 1; dir += 2) {
+        int gap = 0;
+        for (int j = dir < 0 ? 31 : 32; j >= 0 && j < 64; j += dir) {
+            vec4 t = row[j];
+            if (max(t.x, t.y) == 0.0) {
+                if (++gap >= 3) break;
+                continue;
+            }
+            gap = 0;
+            bounds = ivec2(min(bounds.x, j), max(bounds.y, j));
+            left = mix(left, min(left, vec2(j*8) + ends[j].xy), t.xy);
+            right = mix(right, max(right, vec2(j*8) + ends[j].zw), t.xy);
+            sum += t;
+        }
+    }
+    // Require overlapping lines across the centre and evidence of a change in
+    // both directions. An isolated flash or one disappearing line is not enough.
+    if (min(sum.x, sum.y) < 3.0 || min(sum.z, sum.w) < 5.0 ||
+        max(left.x, left.y) > 256.0 || min(right.x, right.y) < 256.0 ||
+        (left.x - left.y) * (right.x - right.y) > 0.0) return ivec2(64, -1);
+    return bounds;
+}
+
+void main() {
+    int k = int(gl_LocalInvocationIndex), y = int(gl_WorkGroupID.y);
+    int width = pc.i[0].z, start = width / 2 - 32;
+    // i[0].zw is the motion grid. Only the default eight-pixel pitch
+    // (i[1].x) supports this mask. Include a margin for bilinear sampling.
+    bool checkRow = pc.i[1].x == 8 && y * 8 >= 0.6 * float(textureSize(T1, 0).y);
+    if (checkRow) {
+        row[k] = inspect(ivec2(start + k, y), k);
+        barrier();
+        if (k == 0) span = caption();
+        barrier();
+    }
+    for (int x = k; x < width; x += 64) {
+        if (x == 0 && y == 0) {
+            sceneCut();
+        } else {
+            float hold = 0.0;
+            int j = x - start;
+            if (checkRow) {
+                if (j >= span.x && j <= span.y) hold = max(row[j].x, row[j].y);
+            }
+            imageStore(O0, ivec2(x, y), vec4(0, 0, 0, hold));
+        }
+    }
 }
