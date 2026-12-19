@@ -118,8 +118,18 @@ int main() {
               "no spare tick or intentional slack: keep the existing reservation");
         check(p.reserve(t, 3*R, R, true) == -1 && p.lead == 2 && p.trial,
               "the first three-tick reservation can be shortened");
-        check(p.reserve(t, R, R, true) == 1 && !p.reserve(t, 3*R/2, R, true),
+        check(!p.reserve(t, 3*R/2, R, true) && p.reserve(t, R, R, true) == 1,
               "restore only a short reservation");
+        {
+            // Skull on the Duo: budgets of 1.49-1.56 ticks from capture jitter. Each flip cost a two-tick gap.
+            Pace a = p, b = p;
+            a.padded = false;
+            int flips = 0;
+            for (int i = 0; i < 200; ++i) flips += a.reserve(t, i % 3 ? 3*R/2 + R/16 : 3*R/2 - R/100, R, true) != 0;
+            for (int i = 0; i < 200; ++i) flips += b.reserve(t, i % 3 ? 3*R/2 + R/16 : 3*R/2 - R/100, R, true) != 1;
+            check(flips == 0, "a budget jittering around 1.5 ticks keeps the last choice");
+            check(!b.reserve(t, 2*R, R, true) && a.reserve(t, R, R, true) == 1, "a clear change still switches");
+        }
         gaps[10] = 4;
         check(Pace::densePair(R, R, gaps), "a single four-tick hold and a three-tick gap preserve the cadence");
         gaps[15] = 4;

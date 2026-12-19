@@ -22,6 +22,7 @@ struct Pace {
     std::deque<Seen> seen;
     int64_t since = 0;  // last change
     bool trial = false;  // a step down still needs feedback at this lead
+    bool padded = false;  // reserve() added a tick to the last pair
     struct Level { int64_t wait = 0, pause = WAIT; } level[8];  // per lead: no try before, how long to wait after the next failure
     std::map<int64_t, int> known;  // per refresh (0.1 ms steps): the lead that held there
 
@@ -78,8 +79,12 @@ struct Pace {
     // delayed feedback. The same lead can land either two or three ticks out.
     // Return a shift for BOTH pictures. Do not consume slack from Even.
     int reserve(int64_t now, int64_t budget, int64_t r, bool regular) {
-        if (lo == hi) return 0;
-        if (budget < 3*r/2) return 1;
+        if (lo == hi) return padded = false, 0;
+        // Budgets sit near whole ticks plus the capture phase, and capture stamps jitter by about
+        // 0.06 ticks. With one edge at 1.5 ticks a budget of 1.5 flipped every few pairs (Skull on
+        // the Duo: 3-5 two-tick gaps each time). Keep the last choice within 1.25-1.75 ticks.
+        if (budget < (padded ? 7*r/4 : 5*r/4)) return padded = true, 1;
+        padded = false;
         if (!regular || budget - r < 3*r/2 || lead != 3 || level[2].wait) return 0;
         // Do not speculate during startup or on stale feedback. One four-tick
         // input gap can leave a wider pair in the last second.
