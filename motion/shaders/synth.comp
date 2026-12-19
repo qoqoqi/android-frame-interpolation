@@ -1,6 +1,7 @@
 // Single full-resolution pass. T0 A, T1 B, T2 field, T3 occlusion, or cut.comp
 // i[0] = W, H, use occlusion, use fallback
 // i[1].x = T3 is from cut.comp: show A if it is another scene
+// i[1].y = light mode (three shared edge probes instead of up to eight)
 // f[0] = field uv scale (x, y), vector scale to uv (x, y);  f[1] = occlusion uv scale (x, y), occl_k, gate start;  f[2] = gate width, floor, static gain (0 = off), static floor
 // f[3] = detail gain: constant part, part that grows with the softness of the read;  distance of the blur reads in pixels;  weight of B where the warp is not trusted (.5 = blend, 0 = A as it is, 1 = B)
 // With FRAG this is a fragment shader that draws straight into the window (../../engine/engine.hpp).
@@ -10,6 +11,14 @@ layout(location = 0) out mediump vec4 colour;
 #else
 layout(set = 0, binding = 4, rgba8) uniform writeonly mediump image2D O0;
 #endif
+
+// A persistent edge must have the same polarity at the same offset in both frames.
+// A moving stroke may touch this neighbourhood in just one frame.
+mediump float sharedEdge(vec2 uv, mediump vec2 center) {
+    mediump vec2 diff = center - vec2(dot(textureLod(T0, uv, 0.0).rgb, LUMA),
+                                      dot(textureLod(T1, uv, 0.0).rgb, LUMA));
+    return max(min(diff.x, diff.y), min(-diff.x, -diff.y));
+}
 
 mediump vec3 synthesize(vec2 pos) {
     // The cut flag is shared by the whole frame: on a cut no motion or detail read is needed.
@@ -41,26 +50,32 @@ mediump vec3 synthesize(vec2 pos) {
         c += 0.5 * q * max(t, abs(q)) * (wa - wb);
     }
     mediump float gate = clamp((m.z - pc.f[1].w * m.w) / (pc.f[2].x * m.w + pc.f[2].y), 0.0, 1.0);
-    {
-        // Still strokes (subtitles, HUD lines) over a moving background: the pixel is the same in A and B, a hard edge sits within
-        // 2 px, and the two warped reads disagree, so the warp is wrong here and the real frames are right. The warped reads are
-        // already in registers, so the cheap test goes first and the neighbour reads happen at few pixels only.
-        mediump float dwF = max(max(abs(wa.r - wb.r), abs(wa.g - wb.g)), abs(wa.b - wb.b));
-        if (dwF > 0.05) {
-            mediump vec3 ga = textureLod(T0, pos, 0.0).rgb, gb = textureLod(T1, pos, 0.0).rgb;
-            if (max(max(abs(ga.r - gb.r), abs(ga.g - gb.g)), abs(ga.b - gb.b)) < 0.03) {
-                vec2 px1 = 1.0 / vec2(pc.i[0].xy);
-                mediump float la = dot(ga, LUMA), con = 0.0;
-                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(2.0, 0.0) * px1, 0.0).rgb, LUMA)));
-                con = max(con, abs(la - dot(textureLod(T0, pos - vec2(2.0, 0.0) * px1, 0.0).rgb, LUMA)));
-                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(0.0, 2.0) * px1, 0.0).rgb, LUMA)));
-                con = max(con, abs(la - dot(textureLod(T0, pos - vec2(0.0, 2.0) * px1, 0.0).rgb, LUMA)));
-                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(1.4, 1.4) * px1, 0.0).rgb, LUMA)));
-                con = max(con, abs(la - dot(textureLod(T0, pos - vec2(1.4, 1.4) * px1, 0.0).rgb, LUMA)));
-                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(1.4, -1.4) * px1, 0.0).rgb, LUMA)));
-                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(-1.4, 1.4) * px1, 0.0).rgb, LUMA)));
-                c = mix(c, 0.5 * (ga + gb), smoothstep(0.25, 0.4, con) * smoothstep(0.05, 0.10, dwF));
+    // Never override the valid-side choice at a disoccluded screen border.
+    mediump vec3 delta = abs(wa - wb);
+    mediump float dwF = max(max(delta.r, delta.g), delta.b);
+    if (!outsideA && !outsideB && dwF > 0.05) {
+        mediump vec3 ga = textureLod(T0, pos, 0.0).rgb, gb = textureLod(T1, pos, 0.0).rgb;
+        mediump vec3 change = abs(ga - gb);
+        if (max(max(change.r, change.g), change.b) < 0.03) {
+            mediump vec2 center = vec2(dot(ga, LUMA), dot(gb, LUMA));
+            vec2 size = vec2(pc.i[0].xy);
+            // Probe a triangle first. Normal mode fills in the other directions
+            // only when the first three did not already saturate the edge weight.
+            vec2 diag = vec2(1.75, 1.5) / size;
+            vec2 vertical = vec2(0, 2) / size;
+            mediump float con = sharedEdge(pos + diag, center);
+            diag.x = -diag.x;
+            con = max(con, sharedEdge(pos + diag, center));
+            con = max(con, sharedEdge(pos - vertical, center));
+            if (pc.i[1].y == 0 && con < 0.25) {
+                con = max(con, sharedEdge(pos - diag, center));
+                diag.x = -diag.x;
+                con = max(con, sharedEdge(pos - diag, center));
+                con = max(con, sharedEdge(pos + vertical, center));
+                con = max(con, sharedEdge(pos + vec2(2, 0) / size, center));
+                con = max(con, sharedEdge(pos - vec2(2, 0) / size, center));
             }
+            c = mix(c, 0.5 * (ga + gb), smoothstep(0.125, 0.25, con) * smoothstep(0.05, 0.08, dwF));
         }
     }
     if ((pc.i[0].w != 0 && gate > 0.0) || pc.f[2].z > 0.0) {
