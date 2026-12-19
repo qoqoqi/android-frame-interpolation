@@ -21,7 +21,7 @@ final class Plan {
     static byte[] build(int w, int h, boolean light) {
         // the motion is searched at 640x360 for 1080p; larger screens get about the same, not more
         final int n = w * h > 3000000 ? 4 : 3;
-        return new Plan().encode(w, h, light ? 2. / (3 * n) : 1. / n);
+        return new Plan().encode(w, h, light ? 2. / (3 * n) : 1. / n, light);
     }
 
     private int image(int format, int w, int h) {
@@ -58,7 +58,7 @@ final class Plan {
         return (size + S[level] - 1) / S[level];
     }
 
-    private byte[] encode(int W, int H, double scale) {
+    private byte[] encode(int W, int H, double scale, boolean light) {
         final int a = image(RGBA8, W, H), b = image(RGBA8, W, H), out = image(RGBA8, W, H);
         final int[] w = new int[LEVELS], h = new int[LEVELS];
         w[0] = (int) Math.rint(W * scale);
@@ -98,7 +98,7 @@ final class Plan {
         final int cut = image(RGBA16F, 1, 1);
         run(CUT, 1, 1, new int[]{v}, cut, true, new int[]{20, 12}, .05, .5);
         mark("occlusion");
-        run(SYNTH, W, H, new int[]{a, b, v, cut}, out, true, new int[]{W, H, 0, 1, 1},
+        run(SYNTH, W, H, new int[]{a, b, v, cut}, out, true, new int[]{W, H, 0, 1, 1, light ? 1 : 0},
                 w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], 1, 1, .06, .45, .4, 1e-3, 0, .1, 0, 2, .75, 1);
         mark("synthesis");
         run(KEEP, fw, fh, new int[]{v}, history, true, new int[]{fw, fh}, 0, 0, S[0]);

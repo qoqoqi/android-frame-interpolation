@@ -13,7 +13,6 @@ PC에서 USB 디버깅으로 연결한 기기의 보간 엔진을 잠시 실행�
 python tools/frame_probe.py --scene check
 python tools/frame_probe.py --scene 30 --mode bypass
 python tools/frame_probe.py --scene 30
-python tools/frame_probe.py --scene jitter30
 python tools/frame_probe.py --scene 60
 python tools/frame_probe.py --scene 65
 python tools/frame_probe.py --scene sweep --seconds 32
@@ -57,3 +56,17 @@ python tools/frame_probe_test.py
 `jitter30`은 120Hz에서 화면 콜백 5회와 3회, 60Hz에서 3회와 1회를 번갈아 기다립니다. 그림은 30fps로 한 장씩 진행합니다. 콜백 누락 시 실제 입력 간격은 달라질 수 있으니 run.trace의 in_gaps도 확인하세요. 일반 `30`과 함께 원본과 수정본을 번갈아 비교하세요.
 
 두 장면의 보간 측정에서 60Hz와 120Hz는 각 표시 간격을 가장 가까운 주사 횟수로 반올림해 각각 1칸과 2칸에서 벗어난 비율을 표시합니다. 짧은 간격도 이탈입니다. 평균 출력 FPS가 같더라도 이탈률과 P95가 다를 수 있습니다. 주사율 변경 기록이 있으면 이 지표를 생략합니다.
+
+## 고정 획 보호 회귀 테스트
+
+ADB로 연결된 Android 기기의 Vulkan에서 실제 합성 커널을 실행합니다. 화면을 켜거나 APK를 설치할 필요가 없습니다. 기기가 여러 대라면 ANDROID_SERIAL로 선택하세요. Python 환경에 numpy와 Pillow, PATH에 adb, glslang, spirv-val이 필요합니다.
+
+~~~sh
+mkdir -p out/stroke
+# CXX는 대상 기기용 NDK 컴파일러입니다. arm64 예시는 aarch64-linux-android31-clang++입니다.
+"$CXX" -std=c++17 -O2 -static-libstdc++ motion/android/fg_img_host.cpp -lvulkan -o out/stroke/fg_img_host
+python motion/build_shaders.py glslang out/stroke/spv spirv-val
+python tools/stroke_test.py out/stroke/fg_img_host out/stroke/spv/synth.spv
+~~~
+
+같은 장면을 위쪽은 정방향, 아래쪽은 역방향으로 구성하고 이동량을 각각 +3, −3픽셀로 지정합니다. 보통과 경량 각각에서 양쪽 화면 경계, 밝기가 변하는 이동선, 밝고 어두운 고정선, 바뀐 글자 화소와 반대 극성의 윤곽을 확인합니다. RGB 8비트 회색 입력에서 허용 오차는 2입니다. 기기 임시 디렉터리의 테스트용 keep.spv만 지정 벡터를 생성합니다. 실제 모션 탐색과 화면 표시 지연은 이 검사에 포함되지 않습니다.
