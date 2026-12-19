@@ -84,10 +84,10 @@ int main() {
               "only single-refresh pairs near 120 Hz qualify");
         check(!Pace::densePair(R, R, {2, 2}) && !Pace::densePair(R, R, std::vector<int>(24, 3))
               && !Pace::densePair(R, R, std::vector<int>(24, 4)), "exclude startup, 40 and 30 fps");
-        for (int i = 1; i < Pace::ENOUGH; ++i) p.frame(i*2*R, 3, false, false, true);
-        check(p.lead == 3, "no quick trial with fewer than 60 samples");
+        for (int i = 1; i <= 120; ++i) p.frame(i*2*R, 3, false, false, true);
+        check(p.lead == 3, "a clean first second does not expose the startup stall");
         Pace missed = p, slow = p, mixed = p, tight = p;
-        const auto t = Pace::ENOUGH*2*R;
+        const auto t = 122*2*R;
         missed.frame(t, 3, true, false, true);
         slow.frame(t + S/4, 3, false, false, true);
         mixed.frame(t, 3, false, false, false);
@@ -96,9 +96,31 @@ int main() {
               "a miss, gap, wider pair or short budget prevents the quick trial");
         for (int i = 1; i <= Pace::ENOUGH; ++i) missed.frame(t+i*2*R, 3, false, false, true);
         check(missed.lead == 2 && missed.trial, "a clean second after a startup miss qualifies");
+        for (int i = 1; i < Pace::ENOUGH; ++i) mixed.frame(t+i*2*R, 3, false, false, true);
+        check(mixed.lead == 3, "59 clean samples after a stall do not qualify");
+        mixed.frame(t+Pace::ENOUGH*2*R, 3, false, false, true);
+        check(mixed.lead == 2, "60 clean samples after a stall allow recovery");
         p.frame(t, 3, false, false, true);
-        check(p.lead == 2 && p.trial, "steady 60 to 120 tries two ticks after one second");
+        check(p.lead == 2 && p.trial, "steady 60 to 120 tries two ticks after startup");
         check(p.needsTick(R, R) && !p.needsTick(3*R/2, R), "restore a tick only for phase loss at 60 to 120");
+        // Duo: a 3,1 catch-up followed by a 3 in the same 24 captures.
+        // Dropping protection at that point lost five successive interpolated frames.
+        std::vector<int> replay(24, 2);
+        replay[11] = 3;
+        replay[12] = 1;
+        replay[23] = 3;
+        bool protectedRun = true;
+        for (int i = 0; i < 5; ++i) {
+            protectedRun &= Pace::densePair(R, R, replay) && p.needsTick(R, R);
+            replay.erase(replay.begin());
+            replay.push_back(2);
+        }
+        check(protectedRun, "3,1 catch-up followed by 3 keeps the phase guard");
+        replay.assign(24, 2);
+        std::fill_n(replay.begin(), 3, 3);
+        check(!Pace::densePair(R, R, replay), "one-sided slow input stays out of quick mode");
+        for (int i = 0; i < 24; ++i) replay[i] = i%2 ? 3 : 1;
+        check(!Pace::densePair(R, R, replay), "an average of two ticks alone is insufficient");
         Pace fixed;
         fixed.set(2, 2);
         check(!fixed.needsTick(R, R), "never move a fixed lead");

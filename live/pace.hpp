@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <numeric>
 #include <vector>
 
 struct Pace {
@@ -57,7 +58,11 @@ struct Pace {
     // Require a nominal 120 Hz panel and mostly two-refresh input gaps (Even's recent history).
     static bool densePair(int64_t span, int64_t r, const std::vector<int>& gaps) {
         if (span != r || 120 * r < SEC * 98 / 100 || 120 * r > SEC * 102 / 100 || gaps.size() < 8) return false;
-        return std::count(gaps.begin(), gaps.end(), 2) * 10 >= 9 * int(gaps.size());
+        // A delayed capture and its catch-up (3, 1) still take four ticks.
+        // Keep protection when the next ordinary three-tick gap follows them.
+        const int n = int(gaps.size());
+        const int ticks = std::accumulate(gaps.begin(), gaps.end(), 0);
+        return 19*n <= 10*ticks && 10*ticks <= 21*n && std::count(gaps.begin(), gaps.end(), 2) * 4 >= 3*n;
     }
 
     // A capture phase adjustment can take nearly a whole refresh away even at lead 2.
@@ -73,9 +78,10 @@ struct Pace {
     }
 
     bool quickTrial() const {
-        // Only accelerate the first 3 -> 2 trial. Look at the last second so
-        // that startup noise does not delay a steady 60 -> 120 stream.
+        // A clean first second can precede a startup stall (Duo: 6-7 ticks
+        // around 1.7 s). Wait two seconds, then check the last 60 samples.
         if (lead != 3 || level[2].wait || int(seen.size()) < ENOUGH) return false;
+        if (seen.back().t - since < 2 * SEC) return false;
         const auto first = seen.end() - ENOUGH;
         if (seen.back().t - first->t > SEC * 11 / 10) return false;
         return std::all_of(first, seen.end(), [](const Seen& s) { return s.dense && !s.miss && !s.tight; });
@@ -110,7 +116,7 @@ struct Pace {
             const bool quick = quickTrial();
             if (!quick && t - since < PROOF) return;
             // A single longer input gap must not authorize a shorter lead for the whole stream.
-            if (std::any_of(seen.begin(), seen.end(), [](const Seen& s) { return s.tight; })) return;
+            if (!quick && std::any_of(seen.begin(), seen.end(), [](const Seen& s) { return s.tight; })) return;
             const auto bad = std::count_if(seen.begin(), seen.end(), [](const Seen& s) { return s.miss; });
             // misses that stay for long are no reason to keep the high lead: with a new frame in every refresh it can be the
             // worse one (Duo, 60 to 120: 3 to 17 % late with 3, none with 2)
