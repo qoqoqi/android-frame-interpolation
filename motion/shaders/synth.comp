@@ -41,6 +41,28 @@ mediump vec3 synthesize(vec2 pos) {
         c += 0.5 * q * max(t, abs(q)) * (wa - wb);
     }
     mediump float gate = clamp((m.z - pc.f[1].w * m.w) / (pc.f[2].x * m.w + pc.f[2].y), 0.0, 1.0);
+    {
+        // Still strokes (subtitles, HUD lines) over a moving background: the pixel is the same in A and B, a hard edge sits within
+        // 2 px, and the two warped reads disagree, so the warp is wrong here and the real frames are right. The warped reads are
+        // already in registers, so the cheap test goes first and the neighbour reads happen at few pixels only.
+        mediump float dwF = max(max(abs(wa.r - wb.r), abs(wa.g - wb.g)), abs(wa.b - wb.b));
+        if (dwF > 0.05) {
+            mediump vec3 ga = textureLod(T0, pos, 0.0).rgb, gb = textureLod(T1, pos, 0.0).rgb;
+            if (max(max(abs(ga.r - gb.r), abs(ga.g - gb.g)), abs(ga.b - gb.b)) < 0.03) {
+                vec2 px1 = 1.0 / vec2(pc.i[0].xy);
+                mediump float la = dot(ga, LUMA), con = 0.0;
+                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(2.0, 0.0) * px1, 0.0).rgb, LUMA)));
+                con = max(con, abs(la - dot(textureLod(T0, pos - vec2(2.0, 0.0) * px1, 0.0).rgb, LUMA)));
+                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(0.0, 2.0) * px1, 0.0).rgb, LUMA)));
+                con = max(con, abs(la - dot(textureLod(T0, pos - vec2(0.0, 2.0) * px1, 0.0).rgb, LUMA)));
+                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(1.4, 1.4) * px1, 0.0).rgb, LUMA)));
+                con = max(con, abs(la - dot(textureLod(T0, pos - vec2(1.4, 1.4) * px1, 0.0).rgb, LUMA)));
+                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(1.4, -1.4) * px1, 0.0).rgb, LUMA)));
+                con = max(con, abs(la - dot(textureLod(T0, pos + vec2(-1.4, 1.4) * px1, 0.0).rgb, LUMA)));
+                c = mix(c, 0.5 * (ga + gb), smoothstep(0.25, 0.4, con) * smoothstep(0.05, 0.10, dwF));
+            }
+        }
+    }
     if ((pc.i[0].w != 0 && gate > 0.0) || pc.f[2].z > 0.0) {
         mediump vec3 za = textureLod(T0, pos, 0.0).rgb, zb = textureLod(T1, pos, 0.0).rgb;
         if (pc.i[0].w == 0) gate = 0.0;
