@@ -1,0 +1,36 @@
+// T0/T1 packed luma, T2 prior block state, T3 final motion field.
+// Four diagonal reads cover all eight rows and columns via pack.comp.
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    if (pc.i[0].z != 0) {
+        float cut = texelFetch(T1, ivec2(0), 0).x;
+        imageStore(O0, g, cut > 0.5 ? vec4(cut, 0, 0, 0) : texelFetch(T0, g, 0));
+        return;
+    }
+    vec4 m = texelFetch(T3, g, 0);
+    vec4 old = texelFetch(T2, g, 0);
+    vec4 state = vec4(0);
+    // Require a displacement that improves on the zero-motion match.
+    if (dot(m.xy, m.xy) >= 0.0625 && m.z + 0.001 < m.w) {
+        int bits = 0;
+        for (int k = 0; k < 4; ++k) {
+            ivec2 p = min(g * 8 + k, textureSize(T0, 0) - 1);
+            vec4 a = texelFetch(T0, p, 0), b = texelFetch(T1, p, 0);
+            vec4 delta = abs(a - b);
+            vec4 edge = max(max(min(a - a.yxwz, b - b.yxwz), min(a.yxwz - a, b.yxwz - b)),
+                            max(min(a - a.zwxy, b - b.zwxy), min(a.zwxy - a, b.zwxy - b)));
+            for (int j = 0; j < 4; ++j)
+                if (delta[j] < 0.035 && edge[j] > 0.10 && max(delta.yxwz[j], delta.zwxy[j]) > 0.035)
+                    bits |= 1 << (4 * k + j);
+        }
+        // Store a 16-bit sample bitmap as two exactly representable half-float bytes.
+        int prior = int(old.z) | (int(old.w) << 8);
+        int overlap = prior & bits;
+        if (overlap != 0) bits = overlap;
+        if (bits != 0)
+            state = vec4(0, min(1.0, (overlap != 0 ? old.y : 0.0) + 0.2), bits & 255, bits >> 8);
+    }
+    imageStore(O0, g, state);
+}

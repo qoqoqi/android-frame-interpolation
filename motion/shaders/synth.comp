@@ -46,7 +46,11 @@ mediump vec3 synthesize(vec2 pos) {
 #else
     float staticGain = pc.f[2].z;
 #endif
-#if HUD_TEST == 3
+#if HUD_TEST == 4
+    ivec2 block = ivec2(pos * pc.f[0].xy * vec2(textureSize(T3, 0)));
+    float center = smoothstep(0.55, 0.95, texelFetch(T3, block, 0).y);
+    const float source = 0.0;
+#elif HUD_TEST == 3
     // A stable stroke can be at the destination or at either warped source.
     float center = smoothstep(0.55, 0.95, textureLod(T3, pos, 0.0).y);
     float source = smoothstep(0.55, 0.95, max(textureLod(T3, ua, 0.0).y, textureLod(T3, ub, 0.0).y));
@@ -58,7 +62,7 @@ mediump vec3 synthesize(vec2 pos) {
         if (pc.i[0].w == 0) gate = 0.0;
         if (staticGain > 0.0 && max(center, source) > 0.0) {  // pixels that did not change while the warp disagrees: HUD, static text
             mediump float dz = dot(abs(za - zb), vec3(1.0)), dw = dot(abs(wa - wb), vec3(1.0));
-#if HUD_TEST == 2 || HUD_TEST == 3
+#if HUD_TEST == 2 || HUD_TEST >= 3
             // Both warped samples can agree on background where a thin fixed stroke should be.
             // Reject this extra vote if the source pixels changed (a moving stroke).
             mediump float conflict = dot(abs(c - 0.5 * (za + zb)), vec3(1.0));

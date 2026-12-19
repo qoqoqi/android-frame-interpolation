@@ -51,7 +51,7 @@ def analysis(W, H, light=False):
 
 def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4.0, lam=0.004, lam_parent=0.006, neighbours=4, steps=2,
           refine=2, median=True, occl=False, fb_level=1, fb_S=8, fb_thr=1.0, fb_soft=1.0, occl_k=0.06,
-          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0, temporal_hud=False):
+          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0, temporal_hud=False, motion_hud=False):
     """S and stride may be lists: one entry per pyramid level, finest first."""
     scale = scale or analysis(W, H, light)
     imgs, ops = [], []
@@ -127,7 +127,15 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
     elif cut:
         OC = image(RGBA16F, 1, 1)
         ops.append(Dispatch('cut', 1, 1, [V], OC, [20, 12], [*cut]))
-    if temporal_hud:
+    if motion_hud:
+        if temporal_hud or occl or not cut or not packed or Sl[0] != 8:
+            raise ValueError('motion HUD needs packed 8x8 motion blocks and cut detection')
+        w, h = grid(0, Sl[0])
+        previous, mask = (image(RGBA16F, w, h) for _ in range(2))
+        ops.append(Dispatch('hud_mask', w, h, [L[0][0], L[1][0], previous, V], mask, [w, h, 0]))
+        ops.append(Dispatch('hud_mask', w, h, [mask, OC], previous, [w, h, 1]))
+        OC = previous
+    elif temporal_hud:
         if occl or not cut:
             raise ValueError('temporal HUD requires the scene cut input')
         w, h = sizes[0]

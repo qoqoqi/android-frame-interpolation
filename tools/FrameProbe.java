@@ -71,7 +71,7 @@ public class FrameProbe implements Choreographer.FrameCallback {
             System.exit(0);
         }
         if (type.getField("state").getInt(info) != 2) throw new IllegalStateException("Turn on the screen first");
-        if ("temporal".equals(a[4])) {
+        if ("temporal".equals(a[4]) || "motion".equals(a[4])) {
             try (java.io.RandomAccessFile plan = new java.io.RandomAccessFile(a[0] + "/plan.bin", "r")) {
                 plan.seek(8);
                 if (Integer.reverseBytes(plan.readInt()) != Live.W || Integer.reverseBytes(plan.readInt()) != Live.H)

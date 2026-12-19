@@ -33,7 +33,7 @@ def build(directory):
 def hud_shader(directory, variant):
     src = ROOT / 'motion/shaders'
     shader = directory / 'synth.frag'
-    mode = {'static': 1, 'cross': 2, 'temporal': 3}[variant]
+    mode = {'static': 1, 'cross': 2, 'temporal': 3, 'motion': 4}[variant]
     defines = f'#version 450\n#define FRAG\n#define HUD_TEST {mode}'
     shader.write_text((src / 'common.glsl').read_text().replace('#version 450', defines, 1)
                       + '\n' + (src / 'synth.comp').read_text())
@@ -79,7 +79,7 @@ def capture(args):
         if args.hud != 'off':
             with tempfile.TemporaryDirectory() as tmp:
                 run('push', str(hud_shader(Path(tmp), args.hud)), remote + '/synth_frag.spv')
-        if args.hud == 'temporal':
+        if args.hud in ('temporal', 'motion'):
             sys.path.insert(0, str(ROOT / 'motion'))
             import device
             import mplan
@@ -91,10 +91,11 @@ def capture(args):
             with tempfile.TemporaryDirectory() as tmp:
                 src = ROOT / 'motion/shaders'
                 shader = Path(tmp) / 'hud_mask.comp'
-                shader.write_text((src / 'common.glsl').read_text() + '\n' + (src / 'hud_mask.comp').read_text())
+                shader.write_text((src / 'common.glsl').read_text() + '\n' + (src / ('hud_motion.comp' if args.hud == 'motion' else 'hud_mask.comp')).read_text())
                 run('push', str(compile_shader(shader, Path(tmp) / 'hud_mask.spv')), remote + '/hud_mask.spv')
                 for light, name in enumerate(('plan.bin', 'light.bin')):
-                    plan = mplan.build(w, h, light=bool(light), temporal_hud=True)
+                    plan = mplan.build(w, h, light=bool(light), temporal_hud=args.hud == 'temporal',
+                                       motion_hud=args.hud == 'motion')
                     path = Path(tmp) / name
                     path.write_bytes(device.encode(plan))
                     run('push', str(path), remote + '/' + name)
@@ -220,7 +221,7 @@ def main():
     parser.add_argument('--adb', default='adb')
     parser.add_argument('-s', '--serial')
     parser.add_argument('--scene', choices=['check', '30', '40', '60', '65', '70', 'sweep', 'game'], default='30')
-    parser.add_argument('--hud', choices=['off', 'static', 'cross', 'temporal'], default='off')
+    parser.add_argument('--hud', choices=['off', 'static', 'cross', 'temporal', 'motion'], default='off')
     parser.add_argument('--mode', choices=['interp', 'bypass'], default='interp')
     parser.add_argument('--seconds', type=int, default=20)
     parser.add_argument('--warmup', type=int, default=2)
@@ -228,7 +229,7 @@ def main():
     parser.add_argument('--out', type=Path)
     args = parser.parse_args()
     if args.hud != 'off' and (args.scene == 'check' or args.mode == 'bypass' or args.trace):
-        parser.error('--hud static/cross/temporal needs a live interpolation run')
+        parser.error('--hud static/cross/temporal/motion needs a live interpolation run')
     if not 6 <= args.seconds <= 600 or args.warmup < 0 or (not args.trace and args.warmup >= args.seconds):
         parser.error('6 <= seconds <= 600, 0 <= warmup < seconds')
     try:
