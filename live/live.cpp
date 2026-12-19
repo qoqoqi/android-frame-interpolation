@@ -32,7 +32,7 @@ std::vector<uint8_t> file(const std::string& n) {
     return d;
 }
 
-struct Shot { int64_t due, stamp; bool real; int lead; };
+struct Shot { int64_t due, stamp; bool real; int lead; bool tight; };
 
 struct Live : Engine {
     AImageReader* reader = nullptr;
@@ -67,6 +67,7 @@ struct Live : Engine {
     bool bypass = false;  // show captured frames only (to measure the path itself)
     int64_t target = 0, stamp = 0, lastDue = 0, seenAt = 0;
     bool real = false;
+    int64_t pairSpan = 0;
     std::map<uint32_t, Shot> shots;
     std::map<int, int> inGaps, outGaps;
     std::vector<double> got, arrive, sent, check, latReal, latMid;  // got: capture in our hands, arrive: copied and compared, sent: shown unseen
@@ -368,7 +369,7 @@ struct Live : Engine {
         int64_t due = snap(target);
         if (due < lastDue + int64_t(refresh) * 3 / 4) due = lastDue + int64_t(refresh);
         lastDue = due;
-        shots[pid] = {due, stamp, real, pace.lead};
+        shots[pid] = {due, stamp, real, pace.lead, !real && Pace::tightPair(pairSpan, due - stamp, int64_t(refresh))};
         return due;
     }
 
@@ -398,7 +399,7 @@ struct Live : Engine {
         if (id >= caught) slow = behind ? slow + 1 : 0;
         if (!s.real) {
             const bool counts = behind && (id < caught || slow <= 2);  // a row of them is one miss
-            pace.frame(at, s.lead, counts);
+            pace.frame(at, s.lead, counts, s.tight);
             if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
         }
         if (trace && s.real) std::printf("R %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));
@@ -538,6 +539,7 @@ struct Live : Engine {
             level(s, r);
             target = s + tilt + (pace.lead + (interp ? slot.mid : bypass ? 0 : slot.real)) * r;
             const int64_t toReal = interp ? (slot.real - slot.mid) * r : 0;
+            pairSpan = toReal;
             const bool leave = interp && slow >= SLOW && toReal <= r && s - leftAt >= leavePause;
             const bool early = interp && !leave && pace.lead <= EARLY && !sift.likely(s, r) && !(gap < 4 && snap(target) < lastDue + r * 3 / 4);
             if (early) {

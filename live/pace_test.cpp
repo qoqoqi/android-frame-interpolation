@@ -62,5 +62,17 @@ int main() {
       check(s.p.lead == 3, "feedback separated by a long gap does not prove a step"); }
     { Sim s; s.run(12, 3); s.t += 60 * S; s.p.resume(s.t);
       check(s.p.lead == 2, "a proven lead survives a long pause"); }
+    {
+        Pace p;
+        p.set(1, 3);
+        check(Pace::tightPair(2*R, 2*R, R) && !Pace::tightPair(2*R, 3*R, R)
+              && !Pace::tightPair(R, R, R), "protect multi-refresh pairs including phase loss");
+        for (int i = 1; i <= 600; ++i) p.frame(i*S/30, p.lead, false, p.lead == 2 && i%30 != 0);
+        check(p.lead == 2 && p.downs == 1, "occasional long gap cannot trigger one-tick trial");
+        for (int i = 601; i <= 760; ++i) p.frame(i*S/30, p.lead, false);
+        check(p.lead == 1, "fast cadence can shorten again");
+        for (int i = 761; i <= 763; ++i) p.frame(i*S/30, p.lead, true, true);
+        check(p.lead == 2, "tight pairs still recover from misses");
+    }
     return failed != 0;
 }

@@ -16,7 +16,7 @@ struct Pace {
     int lo = 3, hi = 3, lead = 3;
     int ups = 0, downs = 0;
 
-    struct Seen { int64_t t; bool miss; };
+    struct Seen { int64_t t; bool miss, tight; };
     std::deque<Seen> seen;
     int64_t since = 0;  // last change
     bool trial = false;  // a step down still needs feedback at this lead
@@ -52,8 +52,14 @@ struct Pace {
         seen.clear();
     }
 
+    static bool tightPair(int64_t span, int64_t budget, int64_t refresh) {
+        // At 30 -> 60 on a 120 Hz panel, one tick after capture often misses latch.
+        // Keep at least 1.5 ticks after a proposed step down, including capture phase.
+        return span >= 2 * refresh && budget - refresh < 3 * refresh / 2;
+    }
+
     // One interpolated frame planned with `with`: shown at t, or never shown (t: when that became known).
-    void frame(int64_t t, int with, bool miss) {
+    void frame(int64_t t, int with, bool miss, bool tight = false) {
         if (lo == hi || with != lead) return;  // planned before the last change
         // A menu can hide the overlay for longer than PROOF. Only feedback can finish a trial.
         if (trial && (seen.empty() || t - seen.back().t > SEC)) {
@@ -61,7 +67,7 @@ struct Pace {
             since = t;
         }
         if (!since) since = t;
-        seen.push_back({t, miss});
+        seen.push_back({t, miss, tight});
         while (seen.front().t < t - PROOF) seen.pop_front();
         if (lead < hi) {
             const auto n = std::count_if(seen.begin(), seen.end(), [&](const Seen& s) { return s.miss && s.t > t - SEC; });
@@ -78,6 +84,8 @@ struct Pace {
         }
         if (trial && t - since >= PROOF && int(seen.size()) >= ENOUGH) trial = false;
         if (lead > lo && t >= level[lead - 1].wait && t - since >= PROOF && int(seen.size()) >= ENOUGH) {
+            // A single longer input gap must not authorize a shorter lead for the whole stream.
+            if (std::any_of(seen.begin(), seen.end(), [](const Seen& s) { return s.tight; })) return;
             const auto bad = std::count_if(seen.begin(), seen.end(), [](const Seen& s) { return s.miss; });
             // misses that stay for long are no reason to keep the high lead: with a new frame in every refresh it can be the
             // worse one (Duo, 60 to 120: 3 to 17 % late with 3, none with 2)
