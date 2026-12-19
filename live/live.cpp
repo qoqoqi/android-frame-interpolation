@@ -32,7 +32,7 @@ std::vector<uint8_t> file(const std::string& n) {
     return d;
 }
 
-struct Shot { int64_t due, stamp; bool real; int lead; bool tight; };
+struct Shot { int64_t due, stamp; bool real; int lead; bool tight, dense; };
 
 struct Live : Engine {
     AImageReader* reader = nullptr;
@@ -68,6 +68,7 @@ struct Live : Engine {
     int64_t target = 0, stamp = 0, lastDue = 0, seenAt = 0;
     bool real = false;
     int64_t pairSpan = 0;
+    bool dense = false;
     std::map<uint32_t, Shot> shots;
     std::map<int, int> inGaps, outGaps;
     std::vector<double> got, arrive, sent, check, latReal, latMid;  // got: capture in our hands, arrive: copied and compared, sent: shown unseen
@@ -369,7 +370,8 @@ struct Live : Engine {
         int64_t due = snap(target);
         if (due < lastDue + int64_t(refresh) * 3 / 4) due = lastDue + int64_t(refresh);
         lastDue = due;
-        shots[pid] = {due, stamp, real, pace.lead, !real && Pace::tightPair(pairSpan, due - stamp, int64_t(refresh))};
+        const bool tight = !real && Pace::tightPair(pairSpan, due - stamp, int64_t(refresh), dense);
+        shots[pid] = {due, stamp, real, pace.lead, tight, !real && dense};
         return due;
     }
 
@@ -399,7 +401,7 @@ struct Live : Engine {
         if (id >= caught) slow = behind ? slow + 1 : 0;
         if (!s.real) {
             const bool counts = behind && (id < caught || slow <= 2);  // a row of them is one miss
-            pace.frame(at, s.lead, counts, s.tight);
+            pace.frame(at, s.lead, counts, s.tight, s.dense);
             if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
         }
         if (trace && s.real) std::printf("R %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));
@@ -540,6 +542,12 @@ struct Live : Engine {
             target = s + tilt + (pace.lead + (interp ? slot.mid : bypass ? 0 : slot.real)) * r;
             const int64_t toReal = interp ? (slot.real - slot.mid) * r : 0;
             pairSpan = toReal;
+            dense = Pace::densePair(toReal, r, next.gaps);
+            if (dense) {
+                const int64_t due = snap(target);
+                const bool regular = gap == 2 && slot.mid == 0 && due >= lastDue + r * 3 / 4;
+                target += pace.reserve(at, due - s, r, regular) * r;
+            }
             const bool leave = interp && slow >= SLOW && toReal <= r && s - leftAt >= leavePause;
             const bool early = interp && !leave && pace.lead <= EARLY && !sift.likely(s, r) && !(gap < 4 && snap(target) < lastDue + r * 3 / 4);
             if (early) {

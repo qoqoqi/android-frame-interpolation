@@ -46,6 +46,27 @@ M 60000000 90000000 89000000
                       trace + 'refresh now 16.667 ms\n'):
             self.assertNotIn('60fps 간격 이탈 수', analyse(other, 0)[0])
 
+    def test_120hz_budget_and_holds(self):
+        trace = """PROBE Duo stall60 interp 40
+DISPLAY 1920 1080 120.00001
+R 10000000 40000000 38000000
+M 30000000 52500000 47000000
+R 30000000 60800000 55000000
+R 50000000 73300001 70000000
+"""
+        for scene in ('60', 'stall60'):
+            data, *_ = analyse(trace.replace('stall60', scene), 0)
+            self.assertEqual(data['12.5ms 초과 간격 수'], 1)
+            self.assertEqual(data['12.5ms 초과 비율 (%)'], 33.333)
+            self.assertEqual(data['원본 연속 표시'], 1)
+            self.assertEqual(data['보간 예약 여유 P50 (ms)'], 17)
+            self.assertEqual(data['보간 예약 여유 P95 (ms)'], 17)
+        for other in (trace.replace('interp', 'bypass'), trace.replace('120.00001', '90'),
+                      trace + 'refresh now 16.667 ms\n', trace.replace('stall60', '40')):
+            self.assertNotIn('12.5ms 초과 간격 수', analyse(other, 0)[0])
+        no_mid = trace.replace('M 30000000', 'R 30000000')
+        self.assertIsNone(analyse(no_mid, 0)[0]['보간 예약 여유 P95 (ms)'])
+
     def test_wrong_pair(self):
         data, *_ = analyse(TRACE.replace('M 50000000', 'M 49000000'), 0)
         self.assertEqual(data['중앙 배치 표본'], 1)

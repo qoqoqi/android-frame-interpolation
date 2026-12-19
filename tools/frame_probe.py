@@ -141,6 +141,15 @@ def analyse(trace, warmup):
             misses = sum(round(gap * hz / 1000) != ticks for gap in gaps)
             summary['60fps 간격 이탈 수'] = misses
             summary['60fps 간격 이탈률 (%)'] = round(100 * misses / len(gaps), 2)
+    if (display and abs(float(display[1]) - 120) <= 1 and 'refresh now ' not in trace
+            and re.search(r'^PROBE .* (?:60|stall60) interp \d+$', trace, re.M)):
+        long = sum(g > 12.5 for g in gaps)
+        summary['12.5ms 초과 간격 수'] = long
+        summary['12.5ms 초과 비율 (%)'] = round(100 * long / len(gaps), 3)
+        summary['원본 연속 표시'] = sum(a[0] == b[0] == 'R' for a, b in zip(frames, frames[1:]))
+        budgets = [(due - stamp) / 1e6 for k, stamp, _, due in frames if k == 'M']
+        summary['보간 예약 여유 P50 (ms)'] = percentile(budgets, 50)
+        summary['보간 예약 여유 P95 (ms)'] = percentile(budgets, 95)
     return summary, frames, windows, sorted(notes)
 
 
@@ -192,7 +201,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb', default='adb')
     parser.add_argument('-s', '--serial')
-    parser.add_argument('--scene', choices=['check', '30', 'jitter30', '40', '60', '65', '70', 'sweep', 'game'], default='30')
+    parser.add_argument('--scene', choices=['check', '30', 'jitter30', '40', '60', 'stall60', '65', '70', 'sweep', 'game'], default='30')
     parser.add_argument('--mode', choices=['interp', 'bypass'], default='interp')
     parser.add_argument('--seconds', type=int, default=20)
     parser.add_argument('--warmup', type=int, default=2)
