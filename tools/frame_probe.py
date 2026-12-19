@@ -117,9 +117,11 @@ def analyse(trace, warmup):
     if not mid and (not request or request[1] != 'bypass'):
         notes.add('보간 표시 없음')
     # A midpoint belongs to the next real frame with the same capture stamp.
-    errors = [abs((b[2] - a[2]) - (c[2] - b[2])) / 2e6
+    pairs = [(a, b, c)
               for a, b, c in zip(frames, frames[1:], frames[2:])
               if a[0] == c[0] == 'R' and b[0] == 'M' and b[1] == c[1]]
+    errors = [abs(2 * b[2] - a[2] - c[2]) / 2e6 for a, b, c in pairs]
+    planned = [abs(2 * b[3] - a[3] - c[3]) / 2e6 for a, b, c in pairs]
     summary = {
         '측정 구간 (초)': round(span, 2), '출력 FPS': round(len(gaps) / span, 2),
         '원본 표시 수': len(real), '보간 표시 수': len(mid),
@@ -127,8 +129,18 @@ def analyse(trace, warmup):
         '간격 P99 (ms)': percentile(gaps, 99), '최장 간격 (ms)': round(max(gaps), 3),
         '원본 지연 P95 (ms)': percentile(real, 95), '보간 지연 P95 (ms)': percentile(mid, 95),
         '중앙 배치 표본': len(errors), '중앙 오차 P95 (ms)': percentile(errors, 95),
+        '예약 중앙 오차 P95 (ms)': percentile(planned, 95),
         '무효 표시 기록': invalid,
     }
+    # Averages hide alternating one- and three-refresh gaps at 120 Hz.
+    display = re.search(r'^DISPLAY \d+ \d+ ([0-9]+(?:\.[0-9]+)?)$', trace, re.M)
+    if display and re.search(r'^PROBE .* (?:30|jitter30) interp \d+$', trace, re.M):
+        hz = float(display[1])
+        if min(abs(hz - 60), abs(hz - 120)) <= 1 and 'refresh now ' not in trace:
+            ticks = round(hz / 60)
+            misses = sum(round(gap * hz / 1000) != ticks for gap in gaps)
+            summary['60fps 간격 이탈 수'] = misses
+            summary['60fps 간격 이탈률 (%)'] = round(100 * misses / len(gaps), 2)
     return summary, frames, windows, sorted(notes)
 
 
@@ -180,7 +192,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb', default='adb')
     parser.add_argument('-s', '--serial')
-    parser.add_argument('--scene', choices=['check', '30', '40', '60', '65', '70', 'sweep', 'game'], default='30')
+    parser.add_argument('--scene', choices=['check', '30', 'jitter30', '40', '60', '65', '70', 'sweep', 'game'], default='30')
     parser.add_argument('--mode', choices=['interp', 'bypass'], default='interp')
     parser.add_argument('--seconds', type=int, default=20)
     parser.add_argument('--warmup', type=int, default=2)

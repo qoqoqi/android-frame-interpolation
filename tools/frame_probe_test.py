@@ -30,9 +30,35 @@ class TestProbe(unittest.TestCase):
         self.assertEqual(windows[0]['late'], '12.25')
         self.assertFalse(notes)
 
+    def test_30fps_jitter(self):
+        trace = """PROBE Duo jitter30 interp 12
+DISPLAY 1920 1080 120.00001
+R 10000000 40000000 38000000
+M 30000000 48333333 48000000
+R 30000000 73333333 73000000
+M 60000000 90000000 89000000
+"""
+        data, *_ = analyse(trace, 0)
+        self.assertEqual(data['출력 FPS'], 60)
+        self.assertEqual(data['60fps 간격 이탈 수'], 2)
+        self.assertEqual(data['60fps 간격 이탈률 (%)'], 66.67)
+        for other in (trace.replace('interp', 'bypass'), trace.replace('120.00001', '90'),
+                      trace + 'refresh now 16.667 ms\n'):
+            self.assertNotIn('60fps 간격 이탈 수', analyse(other, 0)[0])
+
     def test_wrong_pair(self):
         data, *_ = analyse(TRACE.replace('M 50000000', 'M 49000000'), 0)
         self.assertEqual(data['중앙 배치 표본'], 1)
+
+    def test_30fps_midpoint(self):
+        # Centred reservations, but the second real is shown one tick later.
+        trace = """R 10000000 40000000 35000000
+M 30000000 56600000 51600000
+R 30000000 81500000 68200000
+"""
+        data, *_ = analyse(trace, 0)
+        self.assertEqual(data['예약 중앙 오차 P95 (ms)'], 0)
+        self.assertEqual(data['중앙 오차 P95 (ms)'], 4.15)
 
     def test_stale_feedback(self):
         data, frames, _, notes = analyse(TRACE + 'R 90000000 80000000 78000000\n', 0)
