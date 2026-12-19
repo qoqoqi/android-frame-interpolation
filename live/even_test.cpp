@@ -75,6 +75,43 @@ bool steadyPairs(int beat, int period, int phase) {
     for (int k = 0; k < 3 * Even::CALM; ++k) e.step(beat);
     return e.before == beat / 2;
 }
+// A wall-clock 30 fps source on a 120.5 Hz display occasionally spans five
+// ticks. Check the absolute midpoint between adjacent reals (twice its error
+// in ticks), including the unavoidable half-tick on an odd span.
+bool regular30(int beat) {
+    Even e;
+    int now = 0, previous = 0;
+    for (int i = 1; i <= 600; ++i) {
+        const int gap = beat + (beat == 4 && i % 54 == 0);
+        now += gap;
+        const auto s = e.step(gap);
+        const int real = now + s.real, mid = now + s.mid;
+        if (i > 30 && (s.mid < 0 || real - previous != gap ||
+                       std::abs(2 * mid - previous - real) != gap % 2 ||
+                       s.real != beat / 2 || e.held)) return false;
+        previous = real;
+    }
+    return true;
+}
+
+bool resume30() {
+    Even e;
+    // Duo capture trace: stall, restart, short interval, then ordinary 30 fps.
+    for (int gap : {9, 0, 2, 4}) e.step(gap);
+    if (e.beat() != 4) return false;
+    for (int gap : {4, 4, 5}) e.step(gap);
+    int extra = 0, off = 0;
+    for (int i = 0; i < 50; ++i) {
+        const int previous = e.before - 4;
+        const auto s = e.step(4);
+        if (s.mid < 0) return false;
+        extra += s.real > 2;
+        off += 2 * s.mid != previous + s.real;
+    }
+    // Allow the two phase changes while the estimator settles, but no
+    // longer than the original BACK window at the additional delay.
+    return extra <= Even::BACK && off <= 2;
+}
 }  // namespace
 
 int main() {
@@ -113,6 +150,8 @@ int main() {
         check(ok, beat == 2 ? "30 to 60 at 60 Hz: alternating and periodic jitter"
                             : "30 to 60 at 120 Hz: alternating and periodic jitter");
     }
+    check(regular30(2) && regular30(4), "ordinary 30 fps: nearest midpoint without retaining extra delay");
+    check(resume30(), "30 fps after a stall: short restart sample must not move the beat");
     Even raw;
     raw.on = false;
     for (const double b : {2., 3., 4.}) {

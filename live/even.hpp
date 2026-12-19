@@ -37,8 +37,9 @@ struct Even {
         std::sort(s.begin(), s.end());
         // Alternating early/late captures can straddle a beat without ever
         // landing on it. The upper median alone would discard the lower half.
+        // Two samples after a reset (e.g. 2,4) cannot establish a recurring pattern.
         const int m = s[s.size() / 2];
-        if (m - s[(s.size() - 1) / 2] == 2 && s.back() - s.front() == 2)
+        if (s.size() >= 4 && m - s[(s.size() - 1) / 2] == 2 && s.back() - s.front() == 2)
             return m - 1;
         int c = 0, sum = 0;
         for (const int g : s)
@@ -88,9 +89,11 @@ struct Even {
         // Wait one refresh more instead: one longer gap, not a row of uneven ones.
         while (real - start >= 2 && real - (real - start) / 2 < 0) {
             ++real, ++e;
-            // Borrowed to centre a late capture, not a faster game. Let the
-            // calm window retire it rather than pulling it back after BACK.
-            if (before > 0 && gap > p) held = true;
+            // Only retain slack for two-sided jitter. A fixed 30 fps timer
+            // on a slightly faster 120 Hz panel occasionally needs five
+            // refreshes without a compensating three. Leave that path alone.
+            if (before > 0 && gap == p + 1 && *range.first == p - 1 && *range.second == gap)
+                held = true;
         }
         int mid = std::max(0, real - (real - start) / 2);
         if (real - start < 2 || mid <= start || mid >= real) mid = -1;

@@ -50,6 +50,16 @@ M 60000000 90000000 89000000
         data, *_ = analyse(TRACE.replace('M 50000000', 'M 49000000'), 0)
         self.assertEqual(data['중앙 배치 표본'], 1)
 
+    def test_30fps_midpoint(self):
+        # Centred reservations, but the second real is shown one tick later.
+        trace = """R 10000000 40000000 35000000
+M 30000000 56600000 51600000
+R 30000000 81500000 68200000
+"""
+        data, *_ = analyse(trace, 0)
+        self.assertEqual(data['예약 중앙 오차 P95 (ms)'], 0)
+        self.assertEqual(data['중앙 오차 P95 (ms)'], 4.15)
+
     def test_stale_feedback(self):
         data, frames, _, notes = analyse(TRACE + 'R 90000000 80000000 78000000\n', 0)
         self.assertEqual(data['무효 표시 기록'], 1)

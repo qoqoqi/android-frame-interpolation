@@ -117,9 +117,11 @@ def analyse(trace, warmup):
     if not mid and (not request or request[1] != 'bypass'):
         notes.add('보간 표시 없음')
     # A midpoint belongs to the next real frame with the same capture stamp.
-    errors = [abs((b[2] - a[2]) - (c[2] - b[2])) / 2e6
+    pairs = [(a, b, c)
               for a, b, c in zip(frames, frames[1:], frames[2:])
               if a[0] == c[0] == 'R' and b[0] == 'M' and b[1] == c[1]]
+    errors = [abs(2 * b[2] - a[2] - c[2]) / 2e6 for a, b, c in pairs]
+    planned = [abs(2 * b[3] - a[3] - c[3]) / 2e6 for a, b, c in pairs]
     summary = {
         '측정 구간 (초)': round(span, 2), '출력 FPS': round(len(gaps) / span, 2),
         '원본 표시 수': len(real), '보간 표시 수': len(mid),
@@ -127,6 +129,7 @@ def analyse(trace, warmup):
         '간격 P99 (ms)': percentile(gaps, 99), '최장 간격 (ms)': round(max(gaps), 3),
         '원본 지연 P95 (ms)': percentile(real, 95), '보간 지연 P95 (ms)': percentile(mid, 95),
         '중앙 배치 표본': len(errors), '중앙 오차 P95 (ms)': percentile(errors, 95),
+        '예약 중앙 오차 P95 (ms)': percentile(planned, 95),
         '무효 표시 기록': invalid,
     }
     # Averages hide alternating one- and three-refresh gaps at 120 Hz.
