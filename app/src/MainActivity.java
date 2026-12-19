@@ -39,8 +39,8 @@ public class MainActivity extends Activity {
     private RadioGroup mode;
     private Button games, withdraw;
     private Switch auto;
-    private TextView rights, autoAbout, freshTitle, freshHow;
-    private Button notify, update;
+    private TextView updNow, rights, rightsNow, autoAbout, freshTitle, freshHow;
+    private Button check, update;
     private boolean filling;
 
     @Override
@@ -123,32 +123,49 @@ public class MainActivity extends Activity {
 
         LinearLayout set = Ui.card(this, col);
         set.addView(Ui.title(this, "설정"));
-        toggle(set, "프레임 표시창", "보간된 초당 프레임 수를 게임 위에 보여 줍니다. 손가락으로 끌어 옮길 수 있고 자리는 기억됩니다.", "fps", Link.fps());
+        toggle(set, "프레임 표시창", "보간된 초당 프레임 수를 게임 위에 보여 줍니다. 끌어서 옮길 수 있습니다.", "fps", Link.fps());
         auto = toggle(set, "자동으로 연결", "", "auto", false);
         autoAbout = (TextView) set.getChildAt(set.getChildCount() - 1);
-        toggle(set, "120Hz 유지", "기기가 뜨겁거나 게임에 따라 시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 보간하는 동안 120Hz를 지키지만, 더 뜨거울 수 있습니다.", "hold", Link.hold());
-        toggle(set, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
-        toggle(set, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 조작이 늦게 느껴지면 꺼 보세요.", "even", Link.even());
-        toggle(set, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
-        toggle(set, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
-        toggle(set, "새 버전 확인", "하루에 한 번 GitHub에서 최신 버전 번호를 확인합니다. 기기 정보나 사용 기록은 보내지 않습니다.", "update", Update.on()).setOnCheckedChangeListener((v, c) -> {
-            Link.prefs.edit().putBoolean("update", c).apply();
-            Update.schedule(this);
-            Update.look(this);
-            refresh();
-        });
-        notify = button(set, "기기 알림으로도 받기");
-        notify.setOnClickListener(v -> askToNotify());
+        toggle(set, "120Hz 유지", "시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 120Hz를 지키지만 더 뜨거울 수 있습니다.", "hold", Link.hold());
         TextView note = Ui.text(this, "보간이 켜져 있는 동안 화면 아래의 제스처 막대가 숨겨지고, 꺼지면 돌아옵니다.", 13, Ui.DIM);
         set.addView(note);
         Ui.gap(note, 10);
 
+        LinearLayout upd = Ui.card(this, col);
+        upd.addView(Ui.title(this, "업데이트"));
+        updNow = Ui.text(this, "", 14, Ui.TEXT);
+        upd.addView(updNow);
+        Ui.gap(updNow, 4);
+        check = button(upd, "업데이트 확인");
+        Ui.gap(check, 10);
+        check.setOnClickListener(v -> {
+            Update.check(this, this::refresh);
+            refresh();
+        });
+        TextView updAbout = Ui.text(this, "누를 때만 GitHub에서 최신 버전 번호를 확인합니다. 기기 정보나 사용 기록은 보내지 않습니다.", 13, Ui.DIM);
+        upd.addView(updAbout);
+        Ui.gap(updAbout, 6);
+
+        LinearLayout moreCard = Ui.card(this, col);
+        moreCard.addView(Ui.title(this, "고급"));
+        TextView moreAbout = Ui.text(this, "처음에는 건드리지 않아도 됩니다. 화면이 걸리거나 조작이 늦게 느껴질 때 보세요.", 13, Ui.DIM);
+        moreCard.addView(moreAbout);
+        LinearLayout more = Ui.fold(this, moreCard, "화질과 지연 설정");
+        toggle(more, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
+        toggle(more, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 조작이 늦게 느껴지면 꺼 보세요.", "even", Link.even());
+        toggle(more, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
+        toggle(more, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
+
         LinearLayout own = Ui.card(this, col);
         own.addView(Ui.title(this, "권한과 등록"));
+        rightsNow = Ui.text(this, "", 14, Ui.TEXT);
+        own.addView(rightsNow);
+        Ui.gap(rightsNow, 4);
+        LinearLayout ownMore = Ui.fold(this, own, "각 권한을 어디에 쓰는지");
         rights = Ui.text(this, "", 14, Ui.TEXT);
-        own.addView(rights);
+        ownMore.addView(rights);
         Ui.gap(rights, 6);
-        withdraw = button(own, "자동 연결 등록 해제");
+        withdraw = button(ownMore, "자동 연결 등록 해제");
         Ui.gap(withdraw, 10);
         withdraw.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("자동 연결 등록을 해제할까요?")
                 .setMessage("adb 열쇠를 지우고 시스템 설정 변경 권한을 돌려줍니다. 지금 연결은 기기를 끌 때까지 유지됩니다. 그 뒤에는 PC의 설치도구로 연결해야 합니다.")
@@ -157,7 +174,7 @@ public class MainActivity extends Activity {
 
         LinearLayout tell = Ui.card(this, col);
         tell.addView(Ui.title(this, "문제 알리기"));
-        TextView what = Ui.text(this, "기기와 화면, 앱 설정, 연결 상태, 최근 연결과 오류 기록을 복사합니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 고른 게임의 이름은 들어가지 않습니다.\n'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. 확인하고 직접 등록해야 올라가며, 올린 글은 누구나 볼 수 있습니다. GitHub 로그인이 필요합니다.", 14, Ui.TEXT);
+        TextView what = Ui.text(this, "기기, 화면, 앱 설정, 연결 상태와 최근 오류 기록을 복사합니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 게임 이름은 들어가지 않습니다. 'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. 직접 등록해야 올라가며 누구나 볼 수 있고, GitHub 로그인이 필요합니다.", 14, Ui.TEXT);
         tell.addView(what);
         Ui.gap(what, 6);
         Button issue = button(tell, "GitHub에 알리기");
@@ -165,14 +182,6 @@ public class MainActivity extends Activity {
         issue.setOnClickListener(v -> tell(true));
         button(tell, "진단 정보 복사").setOnClickListener(v -> tell(false));
         enroll(getIntent());
-    }
-
-    /** The system shows its question only until it was answered; after that the user decides in the settings. */
-    private void askToNotify() {
-        if (Build.VERSION.SDK_INT >= 33 && !Link.prefs.getBoolean("asked", false)) {
-            Link.prefs.edit().putBoolean("asked", true).apply();
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
-        } else startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
     }
 
     /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
@@ -279,7 +288,6 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (!Link.alive() && !Starter.busy) Starter.schedule(this);
-        Update.look(getApplicationContext());
         poll.run();
     }
 
@@ -310,21 +318,27 @@ public class MainActivity extends Activity {
         if (v != null) {
             freshTitle.setText("새 버전이 나왔습니다: " + v);
             freshHow.setText("지금 쓰는 버전은 " + Update.installed(this) + "입니다. " + (Update.problem.isEmpty() ? "GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 자동 연결 등록은 그대로 남습니다." : Update.problem));
-            update.setText(Update.busy ? "받는 중" : "지금 업데이트");
-            update.setEnabled(!Update.busy);
+            final boolean waiting = Update.waiting();
+            update.setText(waiting ? "설치 승인 대기 중" : Update.busy ? "받는 중" : "지금 업데이트");
+            update.setEnabled(!Update.busy && !waiting);
         }
-        notify.setVisibility(Update.on() && !Update.mayNotify(this) ? View.VISIBLE : View.GONE);
+        check.setEnabled(!Update.checking && !Update.busy);
+        check.setText(Update.checking ? "확인하는 중" : "업데이트 확인");
+        updNow.setText("지금 쓰는 버전: " + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? "\n최신 버전입니다."
+                : Update.checked.equals("offline") ? "\n확인하지 못했습니다. 인터넷 연결을 확인하세요." : Update.checked.equals("newer") ? "\n새 버전이 있습니다. 맨 위에서 업데이트하세요." : ""));
         final Bundle s = Link.status();
         auto.setEnabled(known);
         autoAbout.setText(known ? "기기를 켠 뒤 와이파이에 연결되면 알아서 준비합니다. 무선 디버깅을 잠깐 켰다가 끕니다." : "PC의 설치도구에서 자동 연결을 등록하면 쓸 수 있습니다.");
         withdraw.setVisibility(known ? View.VISIBLE : View.GONE);
         withdraw.setEnabled(!Starter.busy);
+        rightsNow.setText("보간 프로그램 " + (s != null ? "\u2713" : "\u2013") + "  \u00B7  자동 연결 등록 " + (known ? "\u2713" : "\u2013")
+                + "  \u00B7  시스템 설정 변경 " + (Starter.allowed(this) ? "\u2713" : "\u2013") + "  \u00B7  다른 앱 위에 표시 " + (Settings.canDrawOverlays(this) ? "\u2713" : "\u2013"));
         rights.setText(String.join("\n\n",
                 right("보간 프로그램 (adb 권한)", s != null, "화면을 읽고 보간한 화면을 띄웁니다. 이 앱의 요청만 받고, 기기를 끄거나 앱을 지우면 끝납니다."),
                 right("자동 연결용 adb 열쇠", known, "adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 보간 프로그램을 시작하는 데만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다."),
                 right("시스템 설정 변경", Starter.allowed(this), "자동으로 연결할 때 무선 디버깅을 잠깐 켰다 끄는 데 씁니다."),
                 right("다른 앱 위에 표시", Settings.canDrawOverlays(this), "프레임 표시창을 손가락으로 옮기는 데 씁니다."),
-                right("네트워크", true, "이 기기의 adb에 접속하" + (Update.on() ? "고, GitHub에서 새 버전을 확인하고 받는" : "는") + " 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.")));
+                right("네트워크", true, "이 기기의 adb에 접속하" + "고, '업데이트 확인'이나 '지금 업데이트'를 누를 때만 GitHub에서 새 버전을 확인하고 받는" + " 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.")));
         help.setVisibility(s == null ? View.VISIBLE : View.GONE);
         if (s == null) {
             how.setText(known ? "와이파이에 연결되어 있으면 '지금 연결'을 누르세요. '자동으로 연결'이 켜져 있으면 기기를 켠 뒤 저절로 연결됩니다."

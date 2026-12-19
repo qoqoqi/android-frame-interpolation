@@ -48,6 +48,27 @@ final class Ui {
         return c;
     }
 
+    /** A heading that opens and closes a body below it (closed to begin with). Returns the body; add its views there. */
+    static LinearLayout fold(Activity a, LinearLayout into, String title) {
+        final TextView head = text(a, "\u25B8 " + title, 15, ACCENT);
+        head.setTypeface(Typeface.DEFAULT_BOLD);
+        head.setMinHeight(dp(into, 40));
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        head.setClickable(true);
+        head.setContentDescription(title);
+        final LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setVisibility(View.GONE);
+        head.setOnClickListener(v -> {
+            final boolean open = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(open ? View.VISIBLE : View.GONE);
+            head.setText((open ? "\u25BE " : "\u25B8 ") + title);
+        });
+        into.addView(head, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        into.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return body;
+    }
+
     /** Space above a view that is already in a LinearLayout. */
     static void gap(View v, float d) {
         ((LinearLayout.LayoutParams) v.getLayoutParams()).topMargin = dp(v, d);

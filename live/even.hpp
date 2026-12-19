@@ -64,7 +64,12 @@ struct Even {
         }
         e = std::min(e, double(SLACK));
         const int start = before - gap;  // the last real frame, seen from this capture
-        const int real = std::max({int(std::floor(half + e + .5)), start + 1, 0});
+        int real = std::max({int(std::floor(half + e + .5)), start + 1, 0});
+        // The interpolated frame is made from this capture and cannot be shown before it (slot 0). A real frame that is placed
+        // so early that the middle between it and the one before lies before the capture leaves the interpolated frame at 0,
+        // off the middle: 3 + 1 refreshes instead of 2 + 2, in every frame until the beat has moved by a refresh (BACK of them).
+        // Wait one refresh more instead: one longer gap, not a row of uneven ones.
+        while (real - start >= 2 && real - (real - start) / 2 < 0) ++real, ++e;
         int mid = std::max(0, real - (real - start) / 2);
         if (real - start < 2 || mid <= start || mid >= real) mid = -1;
         ++n, lo = std::min(lo, e), hi = std::max(hi, e);

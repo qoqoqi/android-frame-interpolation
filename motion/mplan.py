@@ -51,7 +51,7 @@ def analysis(W, H, light=False):
 
 def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4.0, lam=0.004, lam_parent=0.006, neighbours=4, steps=2,
           refine=2, median=True, occl=False, fb_level=1, fb_S=8, fb_thr=1.0, fb_soft=1.0, occl_k=0.06,
-          fixed=True, fallback=True, gate0=0.6, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.1, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75):
+          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0):
     """S and stride may be lists: one entry per pyramid level, finest first."""
     scale = scale or analysis(W, H, light)
     imgs, ops = [], []
@@ -129,7 +129,7 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
     ops.append(Mark('occlusion'))
     (aw, ah), (gw, gh) = sizes[0], grid(0, Sl[0])
     ops.append(Dispatch('synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut) and not occl)],
-                        [aw / (Sl[0] * gw), ah / (Sl[0] * gh), 1 / aw, 1 / ah, *ouv, occl_k, gate0, gate1, gate_floor, static, static_floor, detail, soft, around]))
+                        [aw / (Sl[0] * gw), ah / (Sl[0] * gh), 1 / aw, 1 / ah, *ouv, occl_k, gate0, gate1, gate_floor, static, static_floor, detail, soft, around, fb_b]))
     ops.append(Mark('synthesis'))
     if history:
         ops.append(Dispatch('keep', gw, gh, [V], hist, [gw, gh], [0.0, 0.0, Sl[0]]))

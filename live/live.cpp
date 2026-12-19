@@ -401,7 +401,8 @@ struct Live : Engine {
             pace.frame(at, s.lead, counts);
             if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
         }
-        if (trace && s.real) std::printf("R %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at));
+        if (trace && s.real) std::printf("R %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));
+        if (trace && !s.real) std::printf("M %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));  // interpolated: capture, shown, planned
         (s.real ? latReal : latMid).push_back(double(at - s.stamp) / 1e6);
         if (lastShown && id == lastId + 1) ++outGaps[int(double(at - lastShown) / double(refresh) + .5)];
         lastShown = at;
