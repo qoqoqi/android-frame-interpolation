@@ -359,6 +359,9 @@ public class Broker extends Binder {
         final String pkg = awake && mode != OFF ? front() : "";
         final boolean want = awake && (mode == ON || mode == GAMES && games.contains(pkg));
         if (want && !pkg.isEmpty() && !pkg.equals(foreground)) {
+            // A direct switch between selected games can keep the same screen dimensions.
+            // Reuse the normal asynchronous stop path so the new game gets fresh native history.
+            if (mode == GAMES && !foreground.isEmpty() && slot.active != null) kill();
             foreground = pkg;
             resetRate();
             crashes.clear();

@@ -46,5 +46,21 @@ int main() {
     { Sim s(1); s.run(12, -3); s.run(.3, 9); const int up = s.p.lead; s.p.resume(s.t); check(up > 1 && s.p.lead == up, "a step up is not made bigger by a pause"); }
     { Sim s; s.run(12, 3); s.p.rate(s.t, R, 2 * R); check(s.p.lead == 3, "a new refresh rate starts at the highest lead"); s.p.rate(s.t, 2 * R, R); check(s.p.lead == 2, "back at a known rate: the lead that held there"); }
     { Sim s; s.run(5.5, 3); s.p.rate(s.t, R, 2 * R); s.p.rate(s.t, 2 * R, R); check(s.p.lead == 3, "an unproven step down is not remembered"); }
+    {
+        Sim s;
+        while (!s.p.downs && s.t < 10 * S) s.run(.01, 3);
+        check(s.p.lead == 2 && s.p.seen.empty(), "trial just started");
+        s.t += 60 * S;
+        Pace cached = s.p;
+        cached.rate(s.t, R, 2 * R);
+        cached.rate(s.t, 2 * R, R);
+        check(cached.lead == 3, "idle time cannot certify a cached lead");
+        s.p.resume(s.t);
+        check(s.p.lead == 3, "a long pause without feedback rolls back the trial");
+    }
+    { Sim s; s.run(8, 3); s.t += 30 * S; s.run(3, 3); s.p.resume(s.t);
+      check(s.p.lead == 3, "feedback separated by a long gap does not prove a step"); }
+    { Sim s; s.run(12, 3); s.t += 60 * S; s.p.resume(s.t);
+      check(s.p.lead == 2, "a proven lead survives a long pause"); }
     return failed != 0;
 }

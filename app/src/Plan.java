@@ -96,10 +96,10 @@ final class Plan {
         }
         mark("motion");
         final int cut = image(RGBA16F, 1, 1);
-        run(CUT, 1, 1, new int[]{v}, cut, true, new int[]{20, 12}, .1, .5);
+        run(CUT, 1, 1, new int[]{v}, cut, true, new int[]{20, 12}, .05, .5);
         mark("occlusion");
         run(SYNTH, W, H, new int[]{a, b, v, cut}, out, true, new int[]{W, H, 0, 1, 1},
-                w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], 1, 1, .06, .6, .4, 1e-3, 0, .1, 0, 2, .75);
+                w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], 1, 1, .06, .45, .4, 1e-3, 0, .1, 0, 2, .75, 1);
         mark("synthesis");
         run(KEEP, fw, fh, new int[]{v}, history, true, new int[]{fw, fh}, 0, 0, S[0]);
         mark("history");

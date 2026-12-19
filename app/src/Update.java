@@ -30,21 +30,24 @@ public class Update extends JobService {
     private static final int ID = 2;
     private static final long DAY = 24 * 3600 * 1000L;
     static volatile boolean busy;
+    private static final String SESSION = "updateSession";
+    private static final long APPROVAL_WINDOW = 10 * 60 * 1000L;
+    private static volatile long waitingUntil;
+
+    static boolean waiting() {
+        return android.os.SystemClock.elapsedRealtime() < waitingUntil;
+    }
+
+    static boolean protectSession(boolean active, boolean sealed, long age) {
+        return active || (sealed && age >= 0 && age < APPROVAL_WINDOW);
+    }
     static volatile String problem = "";
 
-    static boolean on() {
-        return Link.prefs.getBoolean("update", true);
+    /** Versions before 0.15 looked for a new version once a day by themselves; that job and its notification are removed. */
+    static void cancelOld(Context c) {
+        c.getSystemService(JobScheduler.class).cancel(ID);
+        c.getSystemService(NotificationManager.class).cancel(ID);
     }
-
-    static void schedule(Context c) {
-        final JobScheduler s = c.getSystemService(JobScheduler.class);
-        if (!on()) s.cancel(ID);
-        else if (s.getPendingJob(ID) == null)
-            s.schedule(new JobInfo.Builder(ID, new ComponentName(c, Update.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(DAY).setPersisted(true).build());
-        if (newest(c) == null) c.getSystemService(NotificationManager.class).cancel(ID);
-    }
-
-    private Check running;  // accessed on the main thread
 
     private static final class Check {
         volatile boolean cancelled;
@@ -57,7 +60,7 @@ public class Update extends JobService {
         }
 
         String fetch() {
-            if (cancelled || !on()) return null;
+            if (cancelled) return null;
             try {
                 final HttpURLConnection h = open(PAGE);
                 connection = h;
@@ -76,46 +79,38 @@ public class Update extends JobService {
         }
     }
 
+    /** The job of earlier versions: it is cancelled and never scheduled again. */
     @Override
     public boolean onStartJob(JobParameters p) {
-        final Check check = new Check();
-        running = check;
-        new Thread(() -> {
-            final String v = check.fetch();
-            getMainExecutor().execute(() -> {
-                if (running != check) return;
-                running = null;
-                try {
-                    publish(this, v);
-                } finally {
-                    jobFinished(p, false);
-                }
-            });
-        }).start();
-        return true;
+        return false;
     }
 
     @Override
     public boolean onStopJob(JobParameters p) {
-        if (running != null) running.cancel();
-        running = null;
         return false;
     }
 
-    /** For the app's window: the daily job can be late. */
-    static void look(Context c) {
-        if (!on() || Math.abs(System.currentTimeMillis() - Link.prefs.getLong("checked", 0)) <= DAY) return;
+    /** What the last tap on "업데이트 확인" found: "" before the first, "same", "newer" or "offline". */
+    static volatile String checked = "";
+    static volatile boolean checking;
+
+    /** Only on the user's tap: asks GitHub for the number of the latest release. `done` runs on the main thread. */
+    static void check(Context c, Runnable done) {
+        if (checking) return;
+        checking = true;
         final Context app = c.getApplicationContext();
         new Thread(() -> {
             final String v = new Check().fetch();
-            app.getMainExecutor().execute(() -> publish(app, v));
+            app.getMainExecutor().execute(() -> {
+                checking = false;
+                if (v == null) checked = "offline";
+                else {
+                    Link.prefs.edit().putString("latest", v).apply();
+                    checked = newest(app) != null ? "newer" : "same";
+                }
+                done.run();
+            });
         }).start();
-    }
-
-    private static void publish(Context c, String v) {
-        if (v == null || !on()) return;
-        Link.prefs.edit().putString("latest", v).putLong("checked", System.currentTimeMillis()).apply();
-        tell(c);
     }
 
     private static HttpURLConnection open(String at) throws IOException {
@@ -130,14 +125,24 @@ public class Update extends JobService {
     static void install(Context c) {
         final String v = newest(c);
         synchronized (Update.class) {
-            if (busy || v == null) return;
+            if (busy || waiting() || v == null) return;
             busy = true;
         }
         problem = "";
         final PackageInstaller all = c.getPackageManager().getPackageInstaller();
         int id = -1;
         try {
-            for (PackageInstaller.SessionInfo x : all.getMySessions()) all.abandonSession(x.getSessionId());  // never answered
+            // The process may have restarted while the system confirmation screen was open.
+            for (PackageInstaller.SessionInfo x : all.getMySessions()) {
+                if (!Broker.PKG.equals(x.getAppPackageName())) continue;
+                long age = System.currentTimeMillis() - x.getCreatedMillis();
+                if (protectSession(x.isActive(), x.isSealed(), age)) {
+                    problem = "이전 설치 요청이 진행 중입니다. 설치 창을 확인하고 잠시 후 다시 시도하세요.";
+                    busy = false;
+                    return;
+                }
+                all.abandonSession(x.getSessionId());
+            }
             final HttpURLConnection h = open(RELEASES + "download/v" + v + "/frame-interpolation-" + v + ".apk");
             try {
                 if (h.getResponseCode() != 200) throw new IOException("응답 " + h.getResponseCode());
@@ -153,12 +158,14 @@ public class Update extends JobService {
                         s.fsync(out);
                     }
                     if (size >= 0 && n != size) throw new IOException(n + " / " + size);
-                    s.commit(PendingIntent.getBroadcast(c, 0, new Intent(c, Result.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
+                    Link.prefs.edit().putInt(SESSION, id).apply();
+                    s.commit(PendingIntent.getBroadcast(c, id, new Intent(c, Result.class).putExtra(SESSION, id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
                 }
             } finally {
                 h.disconnect();
             }
         } catch (IOException | RuntimeException e) {
+            if (id >= 0) Link.prefs.edit().remove(SESSION).apply();
             if (id >= 0) try {
                 all.abandonSession(id);
             } catch (RuntimeException ignored) {  // already gone
@@ -172,11 +179,20 @@ public class Update extends JobService {
     public static class Result extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent i) {
-            busy = false;
+            final int id = i.getIntExtra(SESSION, -1);
+            if (id < 0 || id != Link.prefs.getInt(SESSION, -1)) return;
             final int s = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             // the settings page where the user allowed this app to install can still be there: without CLEAR_TASK it would come to the front instead of the question
-            if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) c.startActivity(((Intent) i.getParcelableExtra(Intent.EXTRA_INTENT)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
-            else if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED)
+            if (s == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                waitingUntil = android.os.SystemClock.elapsedRealtime() + APPROVAL_WINDOW;
+                busy = false;
+                c.startActivity(((Intent) i.getParcelableExtra(Intent.EXTRA_INTENT)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                return;
+            }
+            Link.prefs.edit().remove(SESSION).apply();
+            waitingUntil = 0;
+            busy = false;
+            if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED)
                 problem = "설치하지 못했습니다. PC의 새 설치도구로 업데이트하세요. (" + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) + ")";
         }
     }
@@ -208,23 +224,6 @@ public class Update extends JobService {
     /** The version to tell the user about, or null. */
     static String newest(Context c) {
         final String v = Link.prefs.getString("latest", "");
-        return on() && !v.isEmpty() && newer(v, installed(c)) ? v : null;
-    }
-
-    static boolean mayNotify(Context c) {
-        return c.getSystemService(NotificationManager.class).areNotificationsEnabled()
-                && (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED);
-    }
-
-    /** Once per version, without a sound: it may come in the middle of a game. */
-    static void tell(Context c) {
-        final String v = newest(c);
-        if (v == null || !mayNotify(c) || v.equals(Link.prefs.getString("told", ""))) return;
-        final NotificationManager m = c.getSystemService(NotificationManager.class);
-        m.createNotificationChannel(new NotificationChannel("update", "새 버전 알림", NotificationManager.IMPORTANCE_LOW));
-        m.notify(ID, new Notification.Builder(c, "update").setSmallIcon(c.getResources().getIdentifier("tile", "drawable", Broker.PKG))
-                .setContentTitle("프레임 보간 새 버전: " + v).setContentText("눌러서 업데이트하세요.").setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)).build());
-        Link.prefs.edit().putString("told", v).apply();
+        return !v.isEmpty() && newer(v, installed(c)) ? v : null;
     }
 }
