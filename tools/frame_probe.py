@@ -129,6 +129,15 @@ def analyse(trace, warmup):
         '중앙 배치 표본': len(errors), '중앙 오차 P95 (ms)': percentile(errors, 95),
         '무효 표시 기록': invalid,
     }
+    # Averages hide alternating one- and three-refresh gaps at 120 Hz.
+    display = re.search(r'^DISPLAY \d+ \d+ ([0-9]+(?:\.[0-9]+)?)$', trace, re.M)
+    if display and re.search(r'^PROBE .* (?:30|jitter30) interp \d+$', trace, re.M):
+        hz = float(display[1])
+        if min(abs(hz - 60), abs(hz - 120)) <= 1 and 'refresh now ' not in trace:
+            ticks = round(hz / 60)
+            misses = sum(round(gap * hz / 1000) != ticks for gap in gaps)
+            summary['60fps 간격 이탈 수'] = misses
+            summary['60fps 간격 이탈률 (%)'] = round(100 * misses / len(gaps), 2)
     return summary, frames, windows, sorted(notes)
 
 
@@ -180,7 +189,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb', default='adb')
     parser.add_argument('-s', '--serial')
-    parser.add_argument('--scene', choices=['check', '30', '40', '60', '65', '70', 'sweep', 'game'], default='30')
+    parser.add_argument('--scene', choices=['check', '30', 'jitter30', '40', '60', '65', '70', 'sweep', 'game'], default='30')
     parser.add_argument('--mode', choices=['interp', 'bypass'], default='interp')
     parser.add_argument('--seconds', type=int, default=20)
     parser.add_argument('--warmup', type=int, default=2)

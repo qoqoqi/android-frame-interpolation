@@ -13,6 +13,7 @@ PC에서 USB 디버깅으로 연결한 기기의 보간 엔진을 잠시 실행�
 python tools/frame_probe.py --scene check
 python tools/frame_probe.py --scene 30 --mode bypass
 python tools/frame_probe.py --scene 30
+python tools/frame_probe.py --scene jitter30
 python tools/frame_probe.py --scene 60
 python tools/frame_probe.py --scene 65
 python tools/frame_probe.py --scene sweep --seconds 32
@@ -48,3 +49,9 @@ check는 기기·앱 버전과 화면 정보를 출력합니다. STATE 2는 화�
 python tools/frame_probe.py --trace 경로/run.trace --warmup 5
 python tools/frame_probe_test.py
 ~~~
+
+## 30fps 입력의 표시 간격
+
+`jitter30`은 120Hz에서 화면 콜백 5회와 3회, 60Hz에서 3회와 1회를 번갈아 기다립니다. 그림은 30fps로 한 장씩 진행합니다. 콜백 누락 시 실제 입력 간격은 달라질 수 있으니 run.trace의 in_gaps도 확인하세요. 일반 `30`과 함께 원본과 수정본을 번갈아 비교하세요.
+
+두 장면의 보간 측정에서 60Hz와 120Hz는 각 표시 간격을 가장 가까운 주사 횟수로 반올림해 각각 1칸과 2칸에서 벗어난 비율을 표시합니다. 짧은 간격도 이탈입니다. 평균 출력 FPS가 같더라도 이탈률과 P95가 다를 수 있습니다. 주사율 변경 기록이 있으면 이 지표를 생략합니다.

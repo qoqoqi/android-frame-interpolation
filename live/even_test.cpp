@@ -56,6 +56,25 @@ bool fillsPanel(int hz, int fps, int phase) {
     }
     return true;
 }
+// 30 fps captured one tick late every period, then back on its original
+// timeline. Check actual output slots, not just the number of real frames.
+bool steadyPairs(int beat, int period, int phase) {
+    Even e;
+    int t = 0, shown = 0;
+    for (int k = 0; k < 600; ++k) {
+        const int i = (k + phase) % period;
+        const int gap = beat + (i == 0) - (i == 1);
+        t += gap;
+        const auto slot = e.step(gap);
+        if (k >= 60 && (slot.mid < 0 || t + slot.mid - shown != beat / 2 ||
+                        slot.real - slot.mid != beat / 2 || slot.real > beat / 2 + Even::SLACK))
+            return false;
+        shown = t + slot.real;
+    }
+    // No permanent extra latency once the input settles.
+    for (int k = 0; k < 3 * Even::CALM; ++k) e.step(beat);
+    return e.before == beat / 2;
+}
 }  // namespace
 
 int main() {
@@ -85,6 +104,14 @@ int main() {
             }
         }
         check(ok, "variable 60-79 fps at 120 Hz: no empty or overlapping slots");
+    }
+    for (int beat : {2, 4}) {
+        bool ok = true;
+        for (int period : {2, 3, 4, 5, 6, 8, 12, 24})
+            for (int phase = 0; phase < period; ++phase)
+                ok &= steadyPairs(beat, period, phase);
+        check(ok, beat == 2 ? "30 to 60 at 60 Hz: alternating and periodic jitter"
+                            : "30 to 60 at 120 Hz: alternating and periodic jitter");
     }
     Even raw;
     raw.on = false;

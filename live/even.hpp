@@ -35,7 +35,11 @@ struct Even {
     double beat() const {
         std::vector<int> s(gaps);
         std::sort(s.begin(), s.end());
+        // Alternating early/late captures can straddle a beat without ever
+        // landing on it. The upper median alone would discard the lower half.
         const int m = s[s.size() / 2];
+        if (m - s[(s.size() - 1) / 2] == 2 && s.back() - s.front() == 2)
+            return m - 1;
         int c = 0, sum = 0;
         for (const int g : s)
             if (std::abs(g - m) <= 1) ++c, sum += g;
@@ -82,7 +86,12 @@ struct Even {
         // so early that the middle between it and the one before lies before the capture leaves the interpolated frame at 0,
         // off the middle: 3 + 1 refreshes instead of 2 + 2, in every frame until the beat has moved by a refresh (BACK of them).
         // Wait one refresh more instead: one longer gap, not a row of uneven ones.
-        while (real - start >= 2 && real - (real - start) / 2 < 0) ++real, ++e;
+        while (real - start >= 2 && real - (real - start) / 2 < 0) {
+            ++real, ++e;
+            // Borrowed to centre a late capture, not a faster game. Let the
+            // calm window retire it rather than pulling it back after BACK.
+            if (before > 0 && gap > p) held = true;
+        }
         int mid = std::max(0, real - (real - start) / 2);
         if (real - start < 2 || mid <= start || mid >= real) mid = -1;
         ++n, lo = std::min(lo, e), hi = std::max(hi, e);
