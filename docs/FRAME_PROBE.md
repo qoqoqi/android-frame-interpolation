@@ -48,3 +48,24 @@ check는 기기·앱 버전과 화면 정보를 출력합니다. STATE 2는 화�
 python tools/frame_probe.py --trace 경로/run.trace --warmup 5
 python tools/frame_probe_test.py
 ~~~
+
+## 실험용 HUD 고스팅 비교
+
+0.15.1 기준입니다. glslang과 spirv-val을 PATH에 추가하세요. off는 기기 기본 셰이더를 사용합니다. static과 cross는 저장소의 합성 셰이더를 PC에서 컴파일하고 검증한 뒤 테스트 전용 임시 폴더에만 넣습니다. 서로 다른 앱 버전과 비교할 때는 셰이더의 입력 형식이 일치하는지 먼저 확인하세요.
+
+~~~sh
+python tools/frame_probe.py --scene 60 --hud off
+python tools/frame_probe.py --scene 60 --hud static
+python tools/frame_probe.py --scene 60 --hud cross
+~~~
+
+- static은 원본의 같은 위치가 비슷한데 워핑한 두 색이 다르면 원본으로 복귀합니다. 얇은 선이 양쪽에서 모두 배경으로 바뀌면 이 판정만으로는 놓칩니다.
+- cross는 합성색과 원본 평균의 차이가 클 때 워핑 출발 좌표를 반대 프레임에서도 읽습니다. 출발 좌표 자체가 변하면 움직이는 물체일 수 있으므로 복원을 억제합니다.
+- game 모드에서도 같은 장면을 반복해 조준점, 미니맵 글자, 자막과 얇은 이동 물체를 함께 비교하세요. 실제 문자가 바뀔 때의 겹침과 반투명 HUD 뒤의 배경도 확인합니다. 합성 비용은 summary.json의 windows별 out_mid_ms로 비교합니다. 장시간 발열과 낮은 사양에서의 프레임 누락도 별도로 확인하세요.
+
+데스크톱 OpenGL 4.5에서 아래 선택 테스트로 지정된 모션 벡터를 적용한 1~3픽셀 선의 복원 오차를 비교합니다. 실제 게임의 모션 추정은 포함하지 않습니다. 출력 순서는 off, static, cross이며 각 쌍은 선 내부와 주변 영역의 평균 절대 밝기 오차(0~255)입니다.
+
+~~~sh
+python -m pip install moderngl numpy
+python tools/hud_test.py
+~~~
