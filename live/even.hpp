@@ -52,6 +52,20 @@ struct Even {
         }
         if (gaps.size() < WINDOW) gaps.push_back(gap);
         else gaps[at++ % WINDOW] = gap;
+        // Above half the panel rate a fractional beat can alternate between one and two
+        // refreshes. Keep the real frame one slot back so the next two-refresh gap can
+        // always be filled. A run of single gaps alone needs no initial delay.
+        const int start = before - gap;
+        const auto range = std::minmax_element(gaps.begin(), gaps.end());
+        if (*range.first == 1 && *range.second == 2) {
+            before = std::max(start + 1, gap - 1);
+            late = 0;
+            held = pulled = false;
+            under = over = 0;
+            wait = CALM;
+            look();
+            return {gap == 2 && start < 0 ? 0 : -1, before};
+        }
         const double p = beat();
         const int half = int(p / 2);
         const double least = std::min(0, 1 - half);
@@ -63,7 +77,6 @@ struct Even {
             look();
         }
         e = std::min(e, double(SLACK));
-        const int start = before - gap;  // the last real frame, seen from this capture
         int real = std::max({int(std::floor(half + e + .5)), start + 1, 0});
         // The interpolated frame is made from this capture and cannot be shown before it (slot 0). A real frame that is placed
         // so early that the middle between it and the one before lies before the capture leaves the interpolated frame at 0,

@@ -38,9 +38,54 @@ Result play(Even e, double beat, double late, double early, int count = 4000) {
     for (size_t k = 120; k + 2 < times.size(); ++k) swings += std::abs((times[k + 1] - times[k]) - (times[k + 2] - times[k + 1])) >= 2;
     return {double(off) / count, delay / count, double(mids) / count, double(swings) / double(times.size())};
 }
+// Quantize capture times to display refreshes. At or above half the panel rate,
+// a one-refresh gap needs only the real frame and a two-refresh gap has room for one mid.
+bool fillsPanel(int hz, int fps, int phase) {
+    Even e;
+    int prev = 0, shown = 0;
+    for (int k = 1; k <= 12 * fps; ++k) {
+        const int t = (k * hz + phase) / fps;
+        const auto s = e.step(t - prev);
+        prev = t;
+        if (s.real > 1 || s.real < 0) return false;
+        for (int slot : {s.mid, s.real}) {
+            if (slot < 0) continue;
+            if (t + slot <= shown || (k > 2 * fps && t + slot != shown + 1)) return false;
+            shown = t + slot;
+        }
+    }
+    return true;
+}
 }  // namespace
 
 int main() {
+    for (int hz : {60, 90, 120, 144, 165}) {
+        bool ok = true;
+        for (int fps = (hz + 1) / 2; fps <= hz; ++fps)
+            for (int phase : {0, fps / 2, fps - 1})
+                if (!fillsPanel(hz, fps, phase)) {
+                    if (ok) std::printf("first gap or excess delay at %d Hz, %d fps, phase %d\n", hz, fps, phase);
+                    ok = false;
+                }
+        check(ok, "one output per refresh from half to full panel rate");
+    }
+    {
+        Even e;
+        bool ok = true;
+        int tick = 0, shown = 1;
+        double capture = 0;
+        for (int fps : {60, 64, 65, 68, 70, 72, 79, 63, 60}) {
+            for (int k = 0; k < fps; ++k) {
+                capture += 120. / fps;
+                const int next = int(std::round(capture));
+                const auto s = e.step(next - tick);
+                tick = next;
+                if (s.mid >= 0) ok &= tick + s.mid == ++shown;
+                ok &= tick + s.real == ++shown;
+            }
+        }
+        check(ok, "variable 60-79 fps at 120 Hz: no empty or overlapping slots");
+    }
     Even raw;
     raw.on = false;
     for (const double b : {2., 3., 4.}) {
