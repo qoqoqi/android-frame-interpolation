@@ -128,7 +128,7 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         ops.append(Dispatch('cut', 1, 1, [V], OC, [20, 12], [*cut]))
     ops.append(Mark('occlusion'))
     (aw, ah), (gw, gh) = sizes[0], grid(0, Sl[0])
-    ops.append(Dispatch('synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut) and not occl)],
+    ops.append(Dispatch('synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut) and not occl), int(light)],
                         [aw / (Sl[0] * gw), ah / (Sl[0] * gh), 1 / aw, 1 / ah, *ouv, occl_k, gate0, gate1, gate_floor, static, static_floor, detail, soft, around, fb_b]))
     ops.append(Mark('synthesis'))
     if history:
