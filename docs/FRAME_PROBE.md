@@ -48,3 +48,47 @@ check는 기기·앱 버전과 화면 정보를 출력합니다. STATE 2는 화�
 python tools/frame_probe.py --trace 경로/run.trace --warmup 5
 python tools/frame_probe_test.py
 ~~~
+
+## 실험용 HUD 고스팅 비교
+
+0.15.1 기준입니다. glslang과 spirv-val을 PATH에 추가하세요. off는 기기 기본 셰이더를 사용합니다. static과 cross는 저장소의 합성 셰이더를 PC에서 컴파일하고 검증한 뒤 테스트 전용 임시 폴더에만 넣습니다. 서로 다른 앱 버전과 비교할 때는 셰이더의 입력 형식이 일치하는지 먼저 확인하세요.
+
+~~~sh
+python tools/frame_probe.py --scene 60 --hud off
+python tools/frame_probe.py --scene 60 --hud static
+python tools/frame_probe.py --scene 60 --hud cross
+~~~
+
+- static은 원본의 같은 위치가 비슷한데 워핑한 두 색이 다르면 원본으로 복귀합니다. 얇은 선이 양쪽에서 모두 배경으로 바뀌면 이 판정만으로는 놓칩니다.
+- cross는 합성색과 원본 평균의 차이가 클 때 워핑 출발 좌표를 반대 프레임에서도 읽습니다. 출발 좌표 자체가 변하면 움직이는 물체일 수 있으므로 복원을 억제합니다.
+- game 모드에서도 같은 장면을 반복해 조준점, 미니맵 글자, 자막과 얇은 이동 물체를 함께 비교하세요. 실제 문자가 바뀔 때의 겹침과 반투명 HUD 뒤의 배경도 확인합니다. 합성 비용은 summary.json의 windows별 out_mid_ms로 비교합니다. 장시간 발열과 낮은 사양에서의 프레임 누락도 별도로 확인하세요.
+
+데스크톱 OpenGL 4.5에서 아래 선택 테스트로 지정된 모션 벡터를 적용한 1~3픽셀 선의 복원 오차를 비교합니다. 실제 게임의 모션 추정은 포함하지 않습니다. 출력 순서는 off, static, cross이며 각 쌍은 선 내부와 주변 영역의 평균 절대 밝기 오차(0~255)입니다.
+
+~~~sh
+python -m pip install moderngl numpy
+python tools/hud_test.py
+~~~
+
+### 시간 누적형 HUD 마스크
+
+~~~sh
+python -m pip install numpy pillow moderngl
+python tools/frame_probe.py --scene 60 --seconds 12 --hud temporal
+python tools/temporal_test.py
+~~~
+
+같은 위치의 밝기와 경계 방향이 유지되고 주변 밝기가 변하면 분석 프레임 쌍마다 신뢰도를 0.2 더합니다. 주변이 멈추면 0.1씩 줄이고, 중심 밝기 변화나 경계 소실, 장면 전환 시 초기화합니다. 0.55부터 0.95까지 정적 보호와 교차 검증의 강도를 높입니다. 1080p에서 분석용 640×360 RGBA16F 이미지 두 장에 약 3.52 MiB를 사용합니다.
+
+오프라인에서는 전용 출력 폴더에 `python motion/build_shaders.py glslang build-hud spirv-val --temporal-hud`로 빌드하고 `mplan.build(..., temporal_hud=True)`와 함께 사용합니다. 클립마다 이력을 초기화하고 연속 프레임을 순서대로 넣으세요. 같은 두 장을 반복 실행하면 신뢰도가 과대평가될 수 있습니다. 위 GPU 테스트는 분석 밝기를 3×3 평균으로 근사하고 지정된 변위를 사용합니다. 실제 영상에서는 off와 동일 구간의 ghost, gone, flick 및 표시 간격 P99를 비교하세요.
+
+### 모션 탐색 결과를 사용하는 경량 마스크
+
+~~~sh
+python tools/frame_probe.py --scene 60 --seconds 12 --hud motion
+python tools/motion_hud_test.py
+~~~
+
+최종 이동 벡터가 분석 해상도에서 0.25픽셀 이상이고 이동 보정으로 매칭 비용이 0.001 넘게 줄어든 블록을 검사합니다. 8×8 블록에서 기존 packed 밝기 텍스처를 프레임당 네 번 읽고 16개 표본 중 같은 위치에 고정 경계가 연속으로 관찰될 때 신뢰도를 누적합니다. 일치하는 표본이 사라지면 누적을 다시 시작합니다. 컷이나 움직임이 없는 블록에서는 즉시 초기화합니다.
+
+1080p에서 80×45 RGBA16F 이미지 두 장을 사용합니다. 블록 전체가 보호 후보가 되므로 고정선 옆 이동 물체의 오탐과 표본 사이의 짧은 획 누락을 확인하세요. 오프라인 빌드는 전용 폴더에서 `--motion-hud`와 `mplan.build(..., motion_hud=True)`를 짝지어 사용합니다. 기존 temporal과 같은 커널 파일명을 사용하므로 빌드 폴더를 분리하세요.

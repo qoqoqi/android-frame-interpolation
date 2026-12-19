@@ -71,10 +71,18 @@ public class FrameProbe implements Choreographer.FrameCallback {
             System.exit(0);
         }
         if (type.getField("state").getInt(info) != 2) throw new IllegalStateException("Turn on the screen first");
-        Method build = Class.forName("local.fg.control.Plan").getDeclaredMethod("build", int.class, int.class, boolean.class);
-        build.setAccessible(true);
-        Files.write(Paths.get(a[0], "plan.bin"), (byte[]) build.invoke(null, Live.W, Live.H, false));
-        Files.write(Paths.get(a[0], "light.bin"), (byte[]) build.invoke(null, Live.W, Live.H, true));
+        if ("temporal".equals(a[4]) || "motion".equals(a[4])) {
+            try (java.io.RandomAccessFile plan = new java.io.RandomAccessFile(a[0] + "/plan.bin", "r")) {
+                plan.seek(8);
+                if (Integer.reverseBytes(plan.readInt()) != Live.W || Integer.reverseBytes(plan.readInt()) != Live.H)
+                    throw new IllegalStateException("Display changed while preparing temporal HUD");
+            }
+        } else {
+            Method build = Class.forName("local.fg.control.Plan").getDeclaredMethod("build", int.class, int.class, boolean.class);
+            build.setAccessible(true);
+            Files.write(Paths.get(a[0], "plan.bin"), (byte[]) build.invoke(null, Live.W, Live.H, false));
+            Files.write(Paths.get(a[0], "light.bin"), (byte[]) build.invoke(null, Live.W, Live.H, true));
+        }
         if (a[1].equals("game")) {
             Live.main(new String[]{a[0], a[2], "auto", a[3] + "-trace"});
             return;
