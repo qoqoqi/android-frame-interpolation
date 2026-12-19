@@ -74,5 +74,49 @@ int main() {
         for (int i = 761; i <= 763; ++i) p.frame(i*S/30, p.lead, true, true);
         check(p.lead == 2, "tight pairs still recover from misses");
     }
+    {
+        Pace p;
+        p.set(1, 3);
+        std::vector<int> gaps(24, 2);
+        gaps[0] = 3;
+        check(Pace::densePair(R, R, gaps) && !Pace::densePair(2*R, R, gaps)
+              && !Pace::densePair(2*R, 2*R, gaps) && !Pace::densePair(S/90, S/90, gaps),
+              "only single-refresh pairs near 120 Hz qualify");
+        check(!Pace::densePair(R, R, {2, 2}) && !Pace::densePair(R, R, std::vector<int>(24, 3))
+              && !Pace::densePair(R, R, std::vector<int>(24, 4)), "exclude startup, 40 and 30 fps");
+        for (int i = 1; i < Pace::ENOUGH; ++i) p.frame(i*2*R, 3, false, false, true);
+        check(p.lead == 3, "no quick trial with fewer than 60 samples");
+        Pace missed = p, slow = p, mixed = p, tight = p;
+        const auto t = Pace::ENOUGH*2*R;
+        missed.frame(t, 3, true, false, true);
+        slow.frame(t + S/4, 3, false, false, true);
+        mixed.frame(t, 3, false, false, false);
+        tight.frame(t, 3, false, true, true);
+        check(missed.lead == 3 && slow.lead == 3 && mixed.lead == 3 && tight.lead == 3,
+              "a miss, gap, wider pair or short budget prevents the quick trial");
+        for (int i = 1; i <= Pace::ENOUGH; ++i) missed.frame(t+i*2*R, 3, false, false, true);
+        check(missed.lead == 2 && missed.trial, "a clean second after a startup miss qualifies");
+        p.frame(t, 3, false, false, true);
+        check(p.lead == 2 && p.trial, "steady 60 to 120 tries two ticks after one second");
+        check(p.needsTick(R, R) && !p.needsTick(3*R/2, R), "restore a tick only for phase loss at 60 to 120");
+        Pace fixed;
+        fixed.set(2, 2);
+        check(!fixed.needsTick(R, R), "never move a fixed lead");
+        Pace paused = p, failedTry = p;
+        paused.resume(t);
+        check(paused.lead == 3, "early trial is still provisional on resume");
+        for (int i = 1; i <= 3; ++i) failedTry.frame(t+i*2*R, 2, true, true, true);
+        for (int i = 4; i <= 300; ++i) failedTry.frame(t+i*2*R, 3, false, false, true);
+        check(failedTry.lead == 3 && failedTry.ups == 1 && failedTry.downs == 1,
+              "quick trial respects recovery and retry delay");
+        Pace changed = p;
+        changed.rate(t, R, 2*R);
+        changed.rate(t, 2*R, R);
+        check(changed.lead == 3 && changed.seen.empty(), "rate changes discard a provisional quick trial");
+        for (int i = 1; i <= 720; ++i)
+            p.frame(t+i*2*R, p.lead, false, Pace::tightPair(R, 2*R, R, true), true);
+        check(p.lead == 2 && !p.trial && p.downs == 1,
+              "steady pairs cannot fall to one tick even after STUCK");
+    }
     return failed != 0;
 }

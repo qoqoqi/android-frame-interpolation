@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <vector>
 
 struct Pace {
     static constexpr int64_t SEC = 1000000000;
@@ -16,7 +17,7 @@ struct Pace {
     int lo = 3, hi = 3, lead = 3;
     int ups = 0, downs = 0;
 
-    struct Seen { int64_t t; bool miss, tight; };
+    struct Seen { int64_t t; bool miss, tight, dense; };
     std::deque<Seen> seen;
     int64_t since = 0;  // last change
     bool trial = false;  // a step down still needs feedback at this lead
@@ -52,14 +53,36 @@ struct Pace {
         seen.clear();
     }
 
-    static bool tightPair(int64_t span, int64_t budget, int64_t refresh) {
-        // At 30 -> 60 on a 120 Hz panel, one tick after capture often misses latch.
+    // A 40 fps source can also have just one refresh from interpolated to real.
+    // Require a nominal 120 Hz panel and mostly two-refresh input gaps (Even's recent history).
+    static bool densePair(int64_t span, int64_t r, const std::vector<int>& gaps) {
+        if (span != r || 120 * r < SEC * 98 / 100 || 120 * r > SEC * 102 / 100 || gaps.size() < 8) return false;
+        return std::count(gaps.begin(), gaps.end(), 2) * 10 >= 9 * int(gaps.size());
+    }
+
+    // A capture phase adjustment can take nearly a whole refresh away even at lead 2.
+    // Move both members of the pair together. A fixed lead is an explicit override.
+    bool needsTick(int64_t budget, int64_t r) const {
+        return lo != hi && lead == 2 && budget < 3 * r / 2;
+    }
+
+    static bool tightPair(int64_t span, int64_t budget, int64_t refresh, bool dense = false) {
+        // On a 120 Hz panel a single tick after capture can lose the interpolated frame.
         // Keep at least 1.5 ticks after a proposed step down, including capture phase.
-        return span >= 2 * refresh && budget - refresh < 3 * refresh / 2;
+        return (span >= 2 * refresh || dense) && budget - refresh < 3 * refresh / 2;
+    }
+
+    bool quickTrial() const {
+        // Only accelerate the first 3 -> 2 trial. Look at the last second so
+        // that startup noise does not delay a steady 60 -> 120 stream.
+        if (lead != 3 || level[2].wait || int(seen.size()) < ENOUGH) return false;
+        const auto first = seen.end() - ENOUGH;
+        if (seen.back().t - first->t > SEC * 11 / 10) return false;
+        return std::all_of(first, seen.end(), [](const Seen& s) { return s.dense && !s.miss && !s.tight; });
     }
 
     // One interpolated frame planned with `with`: shown at t, or never shown (t: when that became known).
-    void frame(int64_t t, int with, bool miss, bool tight = false) {
+    void frame(int64_t t, int with, bool miss, bool tight = false, bool dense = false) {
         if (lo == hi || with != lead) return;  // planned before the last change
         // A menu can hide the overlay for longer than PROOF. Only feedback can finish a trial.
         if (trial && (seen.empty() || t - seen.back().t > SEC)) {
@@ -67,7 +90,7 @@ struct Pace {
             since = t;
         }
         if (!since) since = t;
-        seen.push_back({t, miss, tight});
+        seen.push_back({t, miss, tight, dense});
         while (seen.front().t < t - PROOF) seen.pop_front();
         if (lead < hi) {
             const auto n = std::count_if(seen.begin(), seen.end(), [&](const Seen& s) { return s.miss && s.t > t - SEC; });
@@ -83,13 +106,15 @@ struct Pace {
             if (t - since > GOOD) l.pause = WAIT;
         }
         if (trial && t - since >= PROOF && int(seen.size()) >= ENOUGH) trial = false;
-        if (lead > lo && t >= level[lead - 1].wait && t - since >= PROOF && int(seen.size()) >= ENOUGH) {
+        if (lead > lo && t >= level[lead - 1].wait && int(seen.size()) >= ENOUGH) {
+            const bool quick = quickTrial();
+            if (!quick && t - since < PROOF) return;
             // A single longer input gap must not authorize a shorter lead for the whole stream.
             if (std::any_of(seen.begin(), seen.end(), [](const Seen& s) { return s.tight; })) return;
             const auto bad = std::count_if(seen.begin(), seen.end(), [](const Seen& s) { return s.miss; });
             // misses that stay for long are no reason to keep the high lead: with a new frame in every refresh it can be the
             // worse one (Duo, 60 to 120: 3 to 17 % late with 3, none with 2)
-            if (size_t(bad) * 300 <= seen.size() || t - since >= STUCK) {
+            if (quick || size_t(bad) * 300 <= seen.size() || t - since >= STUCK) {
                 change(lead - 1, t);
                 ++downs;
             }
