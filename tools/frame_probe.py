@@ -59,7 +59,11 @@ def capture(args):
             run('push', str(build(Path(tmp))), remote + '/probe.dex')
         shell(f'chmod 444 {remote}/probe.dex && cp /data/local/tmp/fg_control/*.spv '
               f'/data/local/tmp/fg_control/liblive.so {remote}/')
+        if args.lib:
+            run('push', str(args.lib.resolve()), remote + '/liblive.so')
         flags = '' if args.scene == 'game' else 'FG_NOREST=1'
+        if args.timing:
+            flags += ' FG_TIMING=1'
         cmd = (f'CLASSPATH={remote}/probe.dex:{apk[0][8:]} FG_FPS=1 FG_NOMARKS=1 {flags} '
                f'timeout {args.seconds + 10} app_process / --nice-name=fg_probe FrameProbe '
                f'{remote} {args.scene} {args.seconds} {args.mode}')
@@ -131,7 +135,7 @@ def analyse(trace, warmup):
     }
     # Averages hide alternating one- and three-refresh gaps at 120 Hz.
     display = re.search(r'^DISPLAY \d+ \d+ ([0-9]+(?:\.[0-9]+)?)$', trace, re.M)
-    if display and re.search(r'^PROBE .* (?:30|jitter30) interp \d+$', trace, re.M):
+    if display and re.search(r'^PROBE .* (?:30|sync30|jitter30) interp \d+$', trace, re.M):
         hz = float(display[1])
         if min(abs(hz - 60), abs(hz - 120)) <= 1 and 'refresh now ' not in trace:
             ticks = round(hz / 60)
@@ -141,8 +145,105 @@ def analyse(trace, warmup):
     return summary, frames, windows, sorted(notes)
 
 
+def timing_rows(trace, frames, tick_ms=None):
+    """Correlate asynchronous callbacks by presentation ID, never by log order."""
+    events, plans, captures = {}, {}, {}
+    fields = {'SUB': ('submit_start_ns', 'submit_end_ns'),
+              'PRES': ('present_start_ns', 'present_end_ns'),
+              'GPU': ('fence_observed_ns', 'gpu_motion_ms', 'gpu_output_ms'),
+              'VK': ('earliest_ns', 'margin_ns')}
+    for line in trace.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        tag, *values = parts
+        try:
+            if tag == 'C' and len(values) == 3:
+                captures[int(values[0])] = int(values[1])
+            elif tag == 'PLAN' and len(values) == 6:
+                pid, kind, stamp, due, seen, lead = values
+                plans[kind, int(stamp), int(due)] = (int(pid), int(seen), int(lead))
+            elif tag in fields and len(values) == len(fields[tag]) + 1:
+                entry = {k: float(v) if k.endswith('_ms') else int(v)
+                         for k, v in zip(fields[tag], values[1:])}
+                events.setdefault(int(values[0]), {}).update(entry)
+        except ValueError:
+            continue  # The shell can end the capture partway through a line.
+
+    rows = []
+    for kind, stamp, shown, due in frames:
+        pid, seen, lead = plans.get((kind, stamp, due), (None, None, None))
+        row = dict(present_id=pid, kind=kind, capture_ns=stamp, capture_ticks=captures.get(stamp),
+                   seen_ns=seen, lead=lead, due_ns=due, shown_ns=shown,
+                   planned_gap_ms=None, shown_gap_ms=None, offset_change_ms=None, long_gap='')
+        event = events.get(pid, {})
+        for keys in fields.values():
+            for key in keys:
+                row[key] = event.get(key)
+        if rows:
+            prev = rows[-1]
+            planned = (due - prev['due_ns']) / 1e6
+            actual = (shown - prev['shown_ns']) / 1e6
+            row.update(planned_gap_ms=planned, shown_gap_ms=actual,
+                       offset_change_ms=round(actual - planned, 6))
+            if tick_ms and round(actual / tick_ms) > round(1000 / 60 / tick_ms):
+                if pid is None or prev['present_id'] is None:
+                    row['long_gap'] = 'unknown'
+                elif pid != prev['present_id'] + 1:
+                    row['long_gap'] = 'missing_id'
+                elif round(planned / tick_ms) > round(1000 / 60 / tick_ms):
+                    row['long_gap'] = 'planned'
+                else:
+                    row['long_gap'] = 'display'
+        rows.append(row)
+    return rows
+
+
+def write_timing(trace, frames, summary, out):
+    display = re.search(r'^DISPLAY \d+ \d+ ([0-9]+(?:\.[0-9]+)?)$', trace, re.M)
+    tick = 1000 / float(display[1]) if '60fps 간격 이탈 수' in summary else None
+    rows = timing_rows(trace, frames, tick)
+    with (out / 'timing.csv').open('w', newline='', encoding='utf8') as f:
+        writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)
+    summary['추적 연결 표본'] = sum(r['present_id'] is not None for r in rows)
+    if tick:
+        expected = round(1000 / 30 / tick)
+        summary['입력 간격 초과 보간 표본'] = sum(
+            r['kind'] == 'M' and (r['capture_ticks'] or 0) > expected for r in rows)
+        for key, name in [('planned', '예약 간격부터 긴 경우'), ('display', '표시에서 길어진 경우'),
+                          ('missing_id', '표시 ID 불연속'), ('unknown', '판정 불가')]:
+            summary[name] = sum(r['long_gap'] == key for r in rows)
+    for key in ('gpu_motion_ms', 'gpu_output_ms'):
+        samples = [r[key] for r in rows if r[key] is not None and r['kind'] == 'M']
+        summary['보간 GPU ' + ('모션' if key == 'gpu_motion_ms' else '출력') + ' P95 (ms)'] = percentile(samples, 95)
+    return rows
+
+
+def timing_table(rows):
+    labels = {'planned': '예약', 'display': '표시', 'missing_id': 'ID 불연속', 'unknown': '미확인'}
+    gaps = [r for r in rows if r['long_gap']]
+    if not gaps:
+        return ''
+    body = ''
+    for r in gaps[:50]:
+        body += (f'<tr><td>{r["present_id"] or "—"}</td><td>{r["kind"]}</td><td>{r["capture_ticks"]}</td>'
+                 f'<td>{r["planned_gap_ms"]:.2f}</td><td>{r["shown_gap_ms"]:.2f}</td>'
+                 f'<td>{r["offset_change_ms"]:+.2f}</td><td>{labels[r["long_gap"]]}</td></tr>')
+    return f"""<h2>긴 표시 간격 · {len(gaps)}건 중 처음 {min(50, len(gaps))}건</h2>
+<p>M은 보간, R은 원본입니다. 예약 간격부터 길었는지, 실제 표시에서 길어졌는지 구분합니다.
+표시 시각과 예약 시각의 차이가 전 프레임보다 얼마나 늘었는지 마지막 수치로 보여 줍니다.
+각 단계의 시각은 timing.csv에 있습니다.</p>
+<table><tr><th>ID</th><th>종류</th><th>캡처(칸)</th><th>예약(ms)</th><th>표시(ms)</th>
+<th>차이 변화(ms)</th><th>구분</th></tr>{body}</table>"""
+
+
 def report(trace, warmup, out):
     summary, frames, windows, notes = analyse(trace, warmup)
+    details = ''
+    if re.search(r'^PLAN ', trace, re.M):
+        details = timing_table(write_timing(trace, frames, summary, out))
     meta = [s for s in trace.splitlines() if s.startswith(('PROBE ', 'DISPLAY ', 'GPU: ', 'START ', 'END '))]
     valid = not any('재측정' in n for n in notes)
     data = dict(device=meta, warmup=warmup, summary=summary, windows=windows, warnings=notes, valid=valid)
@@ -177,6 +278,7 @@ strong{{color:#ae4813}}svg{{background:#f6f9fa;width:100%;height:180px}}</style>
 <p>지연은 캡처부터 표시까지입니다. 중앙 오차는 보간 프레임이 양옆 원본 표시 시각의 중간점에서 벗어난 시간입니다.</p>
 <h2>출력 간격</h2><svg viewBox="0 0 {len(peaks)} 100" preserveAspectRatio="none">{bars}</svg>
 <p>가로축은 표시 순서, 막대 하나는 {stride}개 간격의 최댓값입니다. 세로축 범위는 0~50ms입니다.</p>
+{details}
 <h2>엔진 통계 · 워밍업 포함, 완료된 5초 구간</h2>
 <table><tr>{''.join('<th>'+k+'</th>' for k in keys)}</tr>{rows}</table>
 <p>gpu_p95 단위는 ms, late는 예정 시각보다 한 주기를 초과해 늦은 비율(%), lost는 표시 누락 수입니다.</p>"""
@@ -189,13 +291,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb', default='adb')
     parser.add_argument('-s', '--serial')
-    parser.add_argument('--scene', choices=['check', '30', 'jitter30', '40', '60', '65', '70', 'sweep', 'game'], default='30')
+    parser.add_argument('--scene', choices=['check', '30', 'sync30', 'jitter30', '40', '60', '65', '70', 'sweep', 'game'], default='30')
+    parser.add_argument('--lib', type=Path, help='use a local liblive.so in the temporary probe directory')
+    parser.add_argument('--timing', action='store_true', help='trace submit, GPU and presentation per frame')
     parser.add_argument('--mode', choices=['interp', 'bypass'], default='interp')
     parser.add_argument('--seconds', type=int, default=20)
     parser.add_argument('--warmup', type=int, default=2)
     parser.add_argument('--trace', type=Path, help='analyse a saved trace without ADB or the SDK')
     parser.add_argument('--out', type=Path)
     args = parser.parse_args()
+    if args.scene == 'check' and args.timing:
+        parser.error('--timing requires a presentation run')
+    if args.lib and (args.trace or not args.lib.is_file()):
+        parser.error('--lib requires a local library and a live run')
     if not 6 <= args.seconds <= 600 or args.warmup < 0 or (not args.trace and args.warmup >= args.seconds):
         parser.error('6 <= seconds <= 600, 0 <= warmup < seconds')
     try:
@@ -207,6 +315,8 @@ def main():
         out.mkdir(parents=True, exist_ok=False)
         if not args.trace:
             (out / 'run.trace').write_text(trace, encoding='utf8')
+        if args.timing and not re.search(r'^PLAN ', trace, re.M):
+            parser.exit(2, 'Missing timing records. Use a timing-enabled build with --lib.\n')
         if not report(trace, args.warmup, out):
             parser.exit(2, 'Incomplete presentation feedback. Check report.html and repeat.\n')
     except subprocess.CalledProcessError as e:

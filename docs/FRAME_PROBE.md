@@ -55,3 +55,19 @@ python tools/frame_probe_test.py
 `jitter30`은 120Hz에서 화면 콜백 5회와 3회, 60Hz에서 3회와 1회를 번갈아 기다립니다. 그림은 30fps로 한 장씩 진행합니다. 콜백 누락 시 실제 입력 간격은 달라질 수 있으니 run.trace의 in_gaps도 확인하세요. 일반 `30`과 함께 원본과 수정본을 번갈아 비교하세요.
 
 두 장면의 보간 측정에서 60Hz와 120Hz는 각 표시 간격을 가장 가까운 주사 횟수로 반올림해 각각 1칸과 2칸에서 벗어난 비율을 표시합니다. 짧은 간격도 이탈입니다. 평균 출력 FPS가 같더라도 이탈률과 P95가 다를 수 있습니다. 주사율 변경 기록이 있으면 이 지표를 생략합니다.
+
+## 디스플레이 동기화와 프레임별 추적
+
+같은 기기에서 고정 30fps와 디스플레이 동기화를 번갈아 비교합니다. 설치한 앱에 추적 기능이 없으면 이 브랜치에서 빌드한 기기용 liblive.so를 지정합니다. 지정한 파일은 이번 실행의 임시 디렉터리에서만 사용합니다. 기기에 있는 Live, Plan, 셰이더와 호환되는 빌드가 필요합니다.
+
+~~~sh
+python tools/frame_probe.py --scene 30 --timing --lib out/live/liblive.so --seconds 15 --out out/fixed
+python tools/frame_probe.py --scene sync30 --timing --lib out/live/liblive.so --seconds 15 --out out/sync
+python tools/frame_probe.py --trace out/sync/run.trace --out out/replay
+~~~
+
+- 30은 경과 시간 기준입니다. sync30은 120Hz에서 Choreographer 콜백 4회, 60Hz에서 2회마다 그림을 한 장씩 진행합니다. 실제 콜백 속도에 따라 초당 입력 수가 달라집니다. 콜백 누락이나 주사율 변경이 있으면 입력 간격을 확인하고 재측정하세요.
+- --timing은 FG_TIMING=1로 상세 로그를 켭니다. 표시된 프레임을 기준으로 timing.csv를 만듭니다. 같은 캡처의 보간(M)과 원본(R)은 서로 다른 present_id를 가지며 한 번의 제출을 공유할 수 있습니다. 나중에 들어온 GPU 기록도 ID로 연결합니다. 누락된 값은 빈칸입니다. 기존 frames.csv 형식은 그대로입니다.
+- capture_ns는 입력 타임스탬프, seen_ns는 엔진에서 이를 읽은 직후의 시각입니다. submit_start/end_ns와 present_start/end_ns는 각각 Vulkan 큐 제출과 표시 요청 호출 전후의 CPU 단조 시각입니다. due_ns와 shown_ns는 예약과 실제 표시 시각입니다. earliest_ns와 margin_ns는 VK_GOOGLE_display_timing이 반환한 가장 이른 표시 가능 시각과 여유 시간입니다.
+- gpu_motion_ms와 gpu_output_ms는 기존 GPU 쿼리의 구간 길이입니다. fence_observed_ns는 CPU가 제출 완료를 확인한 시각이므로 GPU 완료 시각의 상한입니다. 묶음 제출이면 두 프레임이 하나의 펜스를 공유합니다. 추가 GPU 대기는 없지만 상세 로그 자체의 측정 부담은 있을 수 있습니다.
+- 30, sync30, jitter30의 고정 60·120Hz 보간 측정에서 목표보다 긴 간격을 분류합니다. planned는 예약 간격도 길었던 경우, display는 예약 간격이 목표 이내였던 경우입니다. missing_id는 중간 ID가 빠졌고 unknown은 연결 정보가 부족합니다. offset_change_ms는 실제 간격에서 예약 간격을 뺀 값입니다. 이 구분만으로 GPU나 합성기의 책임을 확정할 수 없습니다.

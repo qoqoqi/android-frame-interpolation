@@ -20,7 +20,7 @@ public class FrameProbe implements Choreographer.FrameCallback {
     long start, last = -1;
     int previous;
     int tick;
-    int jitterBeat;
+    int jitterBeat, syncBeat;
 
     FrameProbe(Surface input, int fps) {
         this.input = input;
@@ -35,8 +35,10 @@ public class FrameProbe implements Choreographer.FrameCallback {
             rate = SWEEP[(int) (elapsed / 2000000000L % SWEEP.length)];
         }
         long index = elapsed * rate / 1000000000L;
-        // Alternate one refresh late and on time, keeping the content at 30 fps.
-        if (jitterBeat > 0) {
+        if (syncBeat > 0) {
+            index = tick++ / syncBeat;
+        } else if (jitterBeat > 0) {
+            // Alternate one refresh late and on time, keeping the content at 30 fps.
             int cycle = jitterBeat * 2;
             index = 2L * (tick / cycle) + (tick % cycle > jitterBeat ? 1 : 0);
             ++tick;
@@ -47,7 +49,7 @@ public class FrameProbe implements Choreographer.FrameCallback {
             Canvas c = input.lockHardwareCanvas();
             try {
                 float w = Live.W, h = Live.H, u = w / 16;
-                float time = jitterBeat > 0 ? index / 30f : elapsed / 1e9f;
+                float time = (jitterBeat > 0 || syncBeat > 0) ? index / 30f : elapsed / 1e9f;
                 // Continuous pan, a crossing foreground object, fine edges and a stationary HUD.
                 c.drawColor(0xff122039);
                 paint.setColor(0xff405a76);
@@ -80,8 +82,9 @@ public class FrameProbe implements Choreographer.FrameCallback {
         }
         if (type.getField("state").getInt(info) != 2) throw new IllegalStateException("Turn on the screen first");
         boolean jitter = a[1].equals("jitter30");
-        if (jitter && Math.abs(hz - 60) > 1 && Math.abs(hz - 120) > 1)
-            throw new IllegalArgumentException("jitter30 requires a 60 or 120 Hz display");
+        boolean sync = a[1].equals("sync30");
+        if ((jitter || sync) && Math.abs(hz - 60) > 1 && Math.abs(hz - 120) > 1)
+            throw new IllegalArgumentException("jitter30/sync30 requires a 60 or 120 Hz display");
         Method build = Class.forName("local.fg.control.Plan").getDeclaredMethod("build", int.class, int.class, boolean.class);
         build.setAccessible(true);
         Files.write(Paths.get(a[0], "plan.bin"), (byte[]) build.invoke(null, Live.W, Live.H, false));
@@ -101,7 +104,8 @@ public class FrameProbe implements Choreographer.FrameCallback {
         tr.setLayer(Live.sc, 0x7ffffff0).setVisibility(Live.sc, true).apply();
         Surface in = Live.open(a[0], new Surface(Live.sc), 1, 3, a[3].equals("bypass"), true);
         Live.refresh(hz);
-        FrameProbe probe = new FrameProbe(in, jitter ? 30 : a[1].equals("sweep") ? 0 : Integer.parseInt(a[1]));
+        FrameProbe probe = new FrameProbe(in, (jitter || sync) ? 30 : a[1].equals("sweep") ? 0 : Integer.parseInt(a[1]));
+        if (sync) probe.syncBeat = Math.round(hz / 30);
         if (jitter) probe.jitterBeat = Math.round(hz / 30);
         HandlerThread thread = new HandlerThread("pattern");
         thread.start();
