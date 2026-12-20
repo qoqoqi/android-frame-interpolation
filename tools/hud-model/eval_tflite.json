@@ -1,0 +1,85 @@
+{
+ "fp32": {
+  "ok": true,
+  "file": "hudnet_v3.tflite",
+  "size_bytes": 1968880,
+  "bench_t1": {
+   "mean_ms": 7.841,
+   "median_ms": 7.748,
+   "p90_ms": 8.182,
+   "min_ms": 7.657
+  },
+  "bench_t4": {
+   "mean_ms": 6.991,
+   "median_ms": 3.114,
+   "p90_ms": 4.066,
+   "min_ms": 2.232
+  },
+  "input_dtype": "<class 'numpy.float32'>",
+  "output_dtype": "<class 'numpy.float32'>",
+  "eval": {
+   "hard_test": {
+    "0.5": {
+     "iou": 0.9736,
+     "dice": 0.9866
+    },
+    "0.7": {
+     "iou": 0.9762,
+     "dice": 0.9879
+    }
+   },
+   "v3_test": {
+    "0.5": {
+     "iou": 0.9372,
+     "dice": 0.9676
+    },
+    "0.7": {
+     "iou": 0.9427,
+     "dice": 0.9705
+    }
+   }
+  }
+ },
+ "int8": {
+  "ok": true,
+  "file": "hudnet_v3_int8.tflite",
+  "size_bytes": 528736,
+  "method": "litert_quantizer static_wi8_ai8, calib 256",
+  "bench_t1": {
+   "mean_ms": 2.497,
+   "median_ms": 2.373,
+   "p90_ms": 3.115,
+   "min_ms": 2.333
+  },
+  "bench_t4": {
+   "mean_ms": 2.074,
+   "median_ms": 0.896,
+   "p90_ms": 1.126,
+   "min_ms": 0.862
+  },
+  "input_dtype": "<class 'numpy.int8'>",
+  "output_dtype": "<class 'numpy.int8'>",
+  "eval": {
+   "hard_test": {
+    "0.5": {
+     "iou": 0.9743,
+     "dice": 0.987
+    },
+    "0.7": {
+     "iou": 0.9762,
+     "dice": 0.988
+    }
+   },
+   "v3_test": {
+    "0.5": {
+     "iou": 0.9388,
+     "dice": 0.9684
+    },
+    "0.7": {
+     "iou": 0.9428,
+     "dice": 0.9706
+    }
+   }
+  }
+ }
+}

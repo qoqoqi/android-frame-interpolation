@@ -1,0 +1,482 @@
+{
+ "input": "3x72x128 NCHW",
+ "ort_version": "1.32.0",
+ "torch_version": "2.16.0+cpu",
+ "cpu": "AMD EPYC 9D25 (VM 4 vCPU)",
+ "onnx": {
+  "file": "hudnet_v3.onnx",
+  "size_bytes": 1955856,
+  "max_abs_diff_vs_torch": 2.288818359375e-05
+ },
+ "macs": {
+  "layers": [
+   {
+    "layer": "e1.conv1",
+    "out": "16x72x128",
+    "macs": 3981312,
+    "mmacs": 3.98,
+    "pct": 1.1
+   },
+   {
+    "layer": "e1.conv2",
+    "out": "16x72x128",
+    "macs": 21233664,
+    "mmacs": 21.23,
+    "pct": 5.7
+   },
+   {
+    "layer": "e2.conv1",
+    "out": "32x36x64",
+    "macs": 10616832,
+    "mmacs": 10.62,
+    "pct": 2.8
+   },
+   {
+    "layer": "e2.conv2",
+    "out": "32x36x64",
+    "macs": 21233664,
+    "mmacs": 21.23,
+    "pct": 5.7
+   },
+   {
+    "layer": "e3.conv1",
+    "out": "64x18x32",
+    "macs": 10616832,
+    "mmacs": 10.62,
+    "pct": 2.8
+   },
+   {
+    "layer": "e3.conv2",
+    "out": "64x18x32",
+    "macs": 21233664,
+    "mmacs": 21.23,
+    "pct": 5.7
+   },
+   {
+    "layer": "mid.conv1",
+    "out": "128x9x16",
+    "macs": 10616832,
+    "mmacs": 10.62,
+    "pct": 2.8
+   },
+   {
+    "layer": "mid.conv2",
+    "out": "128x9x16",
+    "macs": 21233664,
+    "mmacs": 21.23,
+    "pct": 5.7
+   },
+   {
+    "layer": "d3.conv1",
+    "out": "64x18x32",
+    "macs": 63700992,
+    "mmacs": 63.7,
+    "pct": 17.0
+   },
+   {
+    "layer": "d3.conv2",
+    "out": "64x18x32",
+    "macs": 21233664,
+    "mmacs": 21.23,
+    "pct": 5.7
+   },
+   {
+    "layer": "d2.conv1",
+    "out": "32x36x64",
+    "macs": 63700992,
+    "mmacs": 63.7,
+    "pct": 17.0
+   },
+   {
+    "layer": "d2.conv2",
+    "out": "32x36x64",
+    "macs": 21233664,
+    "mmacs": 21.23,
+    "pct": 5.7
+   },
+   {
+    "layer": "d1.conv1",
+    "out": "16x72x128",
+    "macs": 63700992,
+    "mmacs": 63.7,
+    "pct": 17.0
+   },
+   {
+    "layer": "d1.conv2",
+    "out": "16x72x128",
+    "macs": 21233664,
+    "mmacs": 21.23,
+    "pct": 5.7
+   },
+   {
+    "layer": "head",
+    "out": "1x72x128",
+    "macs": 147456,
+    "mmacs": 0.15,
+    "pct": 0.0
+   }
+  ],
+  "total_macs": 375717888,
+  "total_mmacs": 375.7,
+  "total_mflops": 751.4,
+  "act_traffic_fp16_mb_upper": 5.25,
+  "params": 488001
+ },
+ "fp32": {
+  "bench": [
+   {
+    "threads": 1,
+    "runs": 300,
+    "mean_ms": 7.405,
+    "median_ms": 7.351,
+    "p90_ms": 7.534,
+    "p99_ms": 8.24,
+    "min_ms": 7.275
+   },
+   {
+    "threads": 4,
+    "runs": 300,
+    "mean_ms": 7.307,
+    "median_ms": 2.309,
+    "p90_ms": 3.983,
+    "p99_ms": 67.926,
+    "min_ms": 2.124
+   }
+  ],
+  "eval": {
+   "hard_test": {
+    "0.5": {
+     "iou": 0.9736,
+     "dice": 0.9866,
+     "fp_frac_of_pred": 0.0214,
+     "fn_frac_of_gt": 0.0052
+    },
+    "0.7": {
+     "iou": 0.9762,
+     "dice": 0.9879,
+     "fp_frac_of_pred": 0.0157,
+     "fn_frac_of_gt": 0.0083
+    }
+   },
+   "hard_test2": {
+    "0.5": {
+     "iou": 0.9737,
+     "dice": 0.9867,
+     "fp_frac_of_pred": 0.021,
+     "fn_frac_of_gt": 0.0055
+    },
+    "0.7": {
+     "iou": 0.976,
+     "dice": 0.9878,
+     "fp_frac_of_pred": 0.0155,
+     "fn_frac_of_gt": 0.0088
+    }
+   },
+   "v3_test": {
+    "0.5": {
+     "iou": 0.9372,
+     "dice": 0.9676,
+     "fp_frac_of_pred": 0.0462,
+     "fn_frac_of_gt": 0.0182
+    },
+    "0.7": {
+     "iou": 0.9427,
+     "dice": 0.9705,
+     "fp_frac_of_pred": 0.0338,
+     "fn_frac_of_gt": 0.0251
+    }
+   },
+   "v3_test2": {
+    "0.5": {
+     "iou": 0.9356,
+     "dice": 0.9667,
+     "fp_frac_of_pred": 0.0481,
+     "fn_frac_of_gt": 0.0179
+    },
+    "0.7": {
+     "iou": 0.9411,
+     "dice": 0.9697,
+     "fp_frac_of_pred": 0.0357,
+     "fn_frac_of_gt": 0.0249
+    }
+   }
+  }
+ },
+ "quantize": {
+  "static_qdq": {
+   "ok": true,
+   "file": "hudnet_v3_int8_static.onnx",
+   "size_bytes": 526815,
+   "bench": [
+    {
+     "threads": 1,
+     "runs": 300,
+     "mean_ms": 3.885,
+     "median_ms": 3.817,
+     "p90_ms": 4.046,
+     "p99_ms": 5.076,
+     "min_ms": 3.707
+    },
+    {
+     "threads": 4,
+     "runs": 300,
+     "mean_ms": 7.404,
+     "median_ms": 2.678,
+     "p90_ms": 5.617,
+     "p99_ms": 67.535,
+     "min_ms": 1.747
+    }
+   ],
+   "eval": {
+    "hard_test": {
+     "0.5": {
+      "iou": 0.9744,
+      "dice": 0.987,
+      "fp_frac_of_pred": 0.0199,
+      "fn_frac_of_gt": 0.006
+     },
+     "0.7": {
+      "iou": 0.9762,
+      "dice": 0.988,
+      "fp_frac_of_pred": 0.0151,
+      "fn_frac_of_gt": 0.0089
+     }
+    },
+    "hard_test2": {
+     "0.5": {
+      "iou": 0.9742,
+      "dice": 0.9869,
+      "fp_frac_of_pred": 0.0198,
+      "fn_frac_of_gt": 0.0063
+     },
+     "0.7": {
+      "iou": 0.9758,
+      "dice": 0.9877,
+      "fp_frac_of_pred": 0.015,
+      "fn_frac_of_gt": 0.0095
+     }
+    },
+    "v3_test": {
+     "0.5": {
+      "iou": 0.9389,
+      "dice": 0.9685,
+      "fp_frac_of_pred": 0.0428,
+      "fn_frac_of_gt": 0.02
+     },
+     "0.7": {
+      "iou": 0.9427,
+      "dice": 0.9705,
+      "fp_frac_of_pred": 0.0325,
+      "fn_frac_of_gt": 0.0265
+     }
+    },
+    "v3_test2": {
+     "0.5": {
+      "iou": 0.9375,
+      "dice": 0.9677,
+      "fp_frac_of_pred": 0.0445,
+      "fn_frac_of_gt": 0.0196
+     },
+     "0.7": {
+      "iou": 0.9413,
+      "dice": 0.9698,
+      "fp_frac_of_pred": 0.0342,
+      "fn_frac_of_gt": 0.0262
+     }
+    }
+   }
+  },
+  "dynamic": {
+   "ok": true,
+   "file": "hudnet_v3_int8_dynamic.onnx",
+   "size_bytes": 515224,
+   "bench": [
+    {
+     "threads": 1,
+     "runs": 300,
+     "mean_ms": 60.812,
+     "median_ms": 59.944,
+     "p90_ms": 65.376,
+     "p99_ms": 69.724,
+     "min_ms": 55.773
+    },
+    {
+     "threads": 4,
+     "runs": 300,
+     "mean_ms": 74.695,
+     "median_ms": 87.971,
+     "p90_ms": 98.885,
+     "p99_ms": 171.18,
+     "min_ms": 16.71
+    }
+   ],
+   "eval": {
+    "hard_test": {
+     "0.5": {
+      "iou": 0.9728,
+      "dice": 0.9862,
+      "fp_frac_of_pred": 0.0223,
+      "fn_frac_of_gt": 0.0051
+     },
+     "0.7": {
+      "iou": 0.9756,
+      "dice": 0.9877,
+      "fp_frac_of_pred": 0.0165,
+      "fn_frac_of_gt": 0.0082
+     }
+    },
+    "hard_test2": {
+     "0.5": {
+      "iou": 0.9729,
+      "dice": 0.9862,
+      "fp_frac_of_pred": 0.022,
+      "fn_frac_of_gt": 0.0054
+     },
+     "0.7": {
+      "iou": 0.9755,
+      "dice": 0.9876,
+      "fp_frac_of_pred": 0.0162,
+      "fn_frac_of_gt": 0.0086
+     }
+    },
+    "v3_test": {
+     "0.5": {
+      "iou": 0.9357,
+      "dice": 0.9668,
+      "fp_frac_of_pred": 0.0481,
+      "fn_frac_of_gt": 0.0179
+     },
+     "0.7": {
+      "iou": 0.9417,
+      "dice": 0.97,
+      "fp_frac_of_pred": 0.0354,
+      "fn_frac_of_gt": 0.0246
+     }
+    },
+    "v3_test2": {
+     "0.5": {
+      "iou": 0.9341,
+      "dice": 0.9659,
+      "fp_frac_of_pred": 0.0501,
+      "fn_frac_of_gt": 0.0175
+     },
+     "0.7": {
+      "iou": 0.9402,
+      "dice": 0.9692,
+      "fp_frac_of_pred": 0.0372,
+      "fn_frac_of_gt": 0.0243
+     }
+    }
+   }
+  }
+ },
+ "tflite": {
+  "fp32": {
+   "ok": true,
+   "file": "hudnet_v3.tflite",
+   "size_bytes": 1968880,
+   "bench_t1": {
+    "mean_ms": 7.841,
+    "median_ms": 7.748,
+    "p90_ms": 8.182,
+    "min_ms": 7.657
+   },
+   "bench_t4": {
+    "mean_ms": 6.991,
+    "median_ms": 3.114,
+    "p90_ms": 4.066,
+    "min_ms": 2.232
+   },
+   "input_dtype": "<class 'numpy.float32'>",
+   "output_dtype": "<class 'numpy.float32'>",
+   "eval": {
+    "hard_test": {
+     "0.5": {
+      "iou": 0.9736,
+      "dice": 0.9866
+     },
+     "0.7": {
+      "iou": 0.9762,
+      "dice": 0.9879
+     }
+    },
+    "v3_test": {
+     "0.5": {
+      "iou": 0.9372,
+      "dice": 0.9676
+     },
+     "0.7": {
+      "iou": 0.9427,
+      "dice": 0.9705
+     }
+    }
+   }
+  },
+  "int8": {
+   "ok": true,
+   "file": "hudnet_v3_int8.tflite",
+   "size_bytes": 528736,
+   "method": "litert_quantizer static_wi8_ai8, calib 256",
+   "bench_t1": {
+    "mean_ms": 2.497,
+    "median_ms": 2.373,
+    "p90_ms": 3.115,
+    "min_ms": 2.333
+   },
+   "bench_t4": {
+    "mean_ms": 2.074,
+    "median_ms": 0.896,
+    "p90_ms": 1.126,
+    "min_ms": 0.862
+   },
+   "input_dtype": "<class 'numpy.int8'>",
+   "output_dtype": "<class 'numpy.int8'>",
+   "eval": {
+    "hard_test": {
+     "0.5": {
+      "iou": 0.9743,
+      "dice": 0.987
+     },
+     "0.7": {
+      "iou": 0.9762,
+      "dice": 0.988
+     }
+    },
+    "v3_test": {
+     "0.5": {
+      "iou": 0.9388,
+      "dice": 0.9684
+     },
+     "0.7": {
+      "iou": 0.9428,
+      "dice": 0.9706
+     }
+    }
+   }
+  }
+ },
+ "bench_note": "VM 공유 vCPU라 멀티스레드 p90/p99는 스틸 시간으로 오염됨. 중앙값/min이 대표값. 재측정(200회): fp32 ONNX t1 median 7.37ms, t4 median 3.80/min 2.14ms; int8 static ONNX t1 median 3.80ms, t4 median 2.17/min 1.76ms",
+ "frame_budget_ms": {
+  "120Hz": 8.33,
+  "60Hz": 16.67
+ },
+ "gpu_estimate": {
+  "flops_per_frame_m": 751.4,
+  "act_traffic_fp16_mb_upper": 5.25,
+  "compute_ms_by_efficiency": {
+   "Adreno830_peak_fp32_3.38TF": {
+    "eff_5pct_ms": 4.446,
+    "eff_10pct_ms": 2.223,
+    "eff_20pct_ms": 1.112,
+    "eff_40pct_ms": 0.556
+   },
+   "conservative_1.7TF": {
+    "eff_5pct_ms": 8.84,
+    "eff_10pct_ms": 4.42,
+    "eff_20pct_ms": 2.21,
+    "eff_40pct_ms": 1.105
+   }
+  },
+  "note": "디코더 첫 conv 3개(d1/d2/d3.conv1)가 MACs의 50.9%. naive 셰이더 효율 5~20% 가정 시 1.1~8.8ms(1.7TF 기준), vec4 패킹+fp16 최적화 시 0.3~1.5ms 추정. 디스패치 15회 오버헤드 별도."
+ }
+}

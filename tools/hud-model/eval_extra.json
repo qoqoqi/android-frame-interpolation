@@ -1,0 +1,211 @@
+{
+ "weights": "hudnet_v2.pt",
+ "seed4242": {
+  "model_iou": 0.9742,
+  "rule_iou": 0.1845,
+  "diff_iou": 0.129,
+  "model_per_cat": {
+   "fade": 0.9707,
+   "hud_anim": 0.9862,
+   "jitter": 0.9855,
+   "no_hud": 0.0,
+   "noise": 0.9859,
+   "similar_color": 0.9657,
+   "static_bg": 0.9823,
+   "subtitle_swap": 0.9614,
+   "translucent_static": 0.9778,
+   "world_signs": 0.9518
+  },
+  "rule_per_cat": {
+   "fade": 0.1157,
+   "hud_anim": 0.1573,
+   "jitter": 0.1989,
+   "no_hud": 0.3391,
+   "noise": 0.1938,
+   "similar_color": 0.1984,
+   "static_bg": 0.1876,
+   "subtitle_swap": 0.1768,
+   "translucent_static": 0.1951,
+   "world_signs": 0.2277
+  }
+ },
+ "seed20261220": {
+  "model_iou": 0.9731,
+  "rule_iou": 0.1799,
+  "diff_iou": 0.1254,
+  "model_per_cat": {
+   "fade": 0.9619,
+   "hud_anim": 0.9871,
+   "jitter": 0.9859,
+   "no_hud": 0.0,
+   "noise": 0.9859,
+   "similar_color": 0.9651,
+   "static_bg": 0.9836,
+   "subtitle_swap": 0.962,
+   "translucent_static": 0.9776,
+   "world_signs": 0.9454
+  },
+  "rule_per_cat": {
+   "fade": 0.1043,
+   "hud_anim": 0.1743,
+   "jitter": 0.1995,
+   "no_hud": 0.3319,
+   "noise": 0.1835,
+   "similar_color": 0.1853,
+   "static_bg": 0.1901,
+   "subtitle_swap": 0.1652,
+   "translucent_static": 0.1848,
+   "world_signs": 0.2169
+  }
+ },
+ "int8_static": {
+  "error": "Could not run 'quantized::conv2d.new' with arguments from the 'CPU' backend. This could be because the operator doesn't exist for this backend, or was omitted during the selective/custom build process (if using custom build). If you are a Facebook employee using PyTorch on mobile, please visit https"
+ },
+ "weight_int8_rounding": {
+  "iou": 0.9747
+ },
+ "channel_sensitivity": {
+  "full": 0.9742,
+  "no_diff": 0.9635,
+  "luma_b_only": 0.6406,
+  "diff_only": 0.0,
+  "half_res_input": 0.3094
+ },
+ "worst_cases": [
+  {
+   "cat": "fade",
+   "idx": 351,
+   "iou": 0.8695
+  },
+  {
+   "cat": "fade",
+   "idx": 314,
+   "iou": 0.8714
+  },
+  {
+   "cat": "fade",
+   "idx": 349,
+   "iou": 0.8787
+  },
+  {
+   "cat": "hud_anim",
+   "idx": 545,
+   "iou": 0.9435
+  },
+  {
+   "cat": "hud_anim",
+   "idx": 569,
+   "iou": 0.9445
+  },
+  {
+   "cat": "hud_anim",
+   "idx": 511,
+   "iou": 0.9467
+  },
+  {
+   "cat": "jitter",
+   "idx": 163,
+   "iou": 0.9356
+  },
+  {
+   "cat": "jitter",
+   "idx": 155,
+   "iou": 0.9394
+  },
+  {
+   "cat": "jitter",
+   "idx": 151,
+   "iou": 0.9507
+  },
+  {
+   "cat": "noise",
+   "idx": 270,
+   "iou": 0.9136
+  },
+  {
+   "cat": "noise",
+   "idx": 264,
+   "iou": 0.9373
+  },
+  {
+   "cat": "noise",
+   "idx": 240,
+   "iou": 0.9552
+  },
+  {
+   "cat": "similar_color",
+   "idx": 601,
+   "iou": 0.8814
+  },
+  {
+   "cat": "similar_color",
+   "idx": 618,
+   "iou": 0.8998
+  },
+  {
+   "cat": "similar_color",
+   "idx": 619,
+   "iou": 0.9064
+  },
+  {
+   "cat": "static_bg",
+   "idx": 87,
+   "iou": 0.8441
+  },
+  {
+   "cat": "static_bg",
+   "idx": 50,
+   "iou": 0.8547
+  },
+  {
+   "cat": "static_bg",
+   "idx": 38,
+   "iou": 0.9205
+  },
+  {
+   "cat": "subtitle_swap",
+   "idx": 497,
+   "iou": 0.8688
+  },
+  {
+   "cat": "subtitle_swap",
+   "idx": 474,
+   "iou": 0.8829
+  },
+  {
+   "cat": "subtitle_swap",
+   "idx": 401,
+   "iou": 0.8995
+  },
+  {
+   "cat": "translucent_static",
+   "idx": 728,
+   "iou": 0.8829
+  },
+  {
+   "cat": "translucent_static",
+   "idx": 707,
+   "iou": 0.9125
+  },
+  {
+   "cat": "translucent_static",
+   "idx": 762,
+   "iou": 0.9156
+  },
+  {
+   "cat": "world_signs",
+   "idx": 814,
+   "iou": 0.5611
+  },
+  {
+   "cat": "world_signs",
+   "idx": 840,
+   "iou": 0.6461
+  },
+  {
+   "cat": "world_signs",
+   "idx": 883,
+   "iou": 0.6847
+  }
+ ]
+}
