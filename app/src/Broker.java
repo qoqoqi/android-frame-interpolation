@@ -50,7 +50,7 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     String lead = "auto";
-    boolean marks, fps, hold, light, even;
+    boolean marks, fps, hold, light, even, bar = true;
     final Rate screen = new Rate();
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
@@ -222,7 +222,7 @@ public class Broker extends Binder {
 
     void set(Bundle b) {
         final String l = "3".equals(b.getString("lead")) ? "3" : "auto";
-        final boolean restart = !lead.equals(l) || marks != b.getBoolean("marks") || light != b.getBoolean("light") || even != b.getBoolean("even");
+        final boolean restart = !lead.equals(l) || marks != b.getBoolean("marks") || light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
         mode = b.getInt("mode");
         lead = l;
         marks = b.getBoolean("marks");
@@ -231,6 +231,7 @@ public class Broker extends Binder {
         hold = b.getBoolean("hold");
         light = b.getBoolean("light");
         even = b.getBoolean("even");
+        bar = b.getBoolean("bar", true);
         final IBinder h = b.getBinder("handle");
         if (h != handle) {
             handle = h;
@@ -441,6 +442,7 @@ public class Broker extends Binder {
         p.environment().put("FG_FPS", "1");
         if (!marks) p.environment().put("FG_NOMARKS", "1");
         if (!even) p.environment().put("FG_UNEVEN", "1");
+        if (!bar) p.environment().put("FG_KEEPBAR", "1");
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
         // ("1,FG_SPLIT": also this setting of Live)
         final String[] debug = ((String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log")).split(",");
@@ -508,10 +510,24 @@ public class Broker extends Binder {
     void kill() {
         final java.lang.Process c = slot.stop();
         if (c == null) return;
-        c.destroy();
+        // Closing its input asks it to put the screen back and leave when the window manager is done switching
+        // (Live.finish). A signal would end it at once, in the middle of the switch to the next app, and on an Odin3
+        // that has left the home wallpaper detached (#30). The close gets its own thread: the tell thread may hold
+        // the stream while a write is stuck, and the main thread must not wait for it.
+        final Thread close = new Thread(() -> {
+            try {
+                c.getOutputStream().close();
+            } catch (java.io.IOException ignored) {  // already gone
+            }
+        }, "fg-stop");
+        close.setDaemon(true);
+        close.start();
+        main.postDelayed(() -> {
+            if (c.isAlive()) c.destroy();
+        }, 4000);
         main.postDelayed(() -> {
             if (c.isAlive()) c.destroyForcibly();
-        }, 2000);
+        }, 6000);
         resetRate();
     }
 
