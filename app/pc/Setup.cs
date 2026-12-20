@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -117,7 +118,7 @@ class Device
 
 class SetupWindow : Form
 {
-    const string Package = "local.fg.control", Log = "/data/local/tmp/fg_control.log", Done = "/data/local/tmp/fg_enrolled", Refused = "/data/local/tmp/fg_refused";
+    const string Package = "local.fg.control", Log = "/data/local/tmp/fg_control.log", Done = "/data/local/tmp/fg_enrolled", Refused = "/data/local/tmp/fg_refused", Token = "/sdcard/Android/data/" + Package + "/files/enroll-token";
     static readonly string Here = AppDomain.CurrentDomain.BaseDirectory;
     readonly string adb = FindAdb();
     readonly int version = int.Parse(Encoding.ASCII.GetString(Resource("version")));
@@ -422,6 +423,13 @@ class SetupWindow : Form
         {
             Adb(serial, "tcpip 5555", 15);
             if (!Back(serial)) return "기기와 연결이 끊겼습니다. 케이블을 다시 꽂고 시도하세요.";
+            // The intent that wakes the app can be sent by any app on the device, so it authorizes nothing. What
+            // authorizes registration is this one-time token, written over adb shell into the app's own folder,
+            // where other apps cannot write. The app checks it, deletes it, and only then registers.
+            var token = new byte[32];
+            using (var rng = new RNGCryptoServiceProvider()) rng.GetBytes(token);
+            Shell(serial, "mkdir -p /sdcard/Android/data/" + Package + "/files; printf '5555 " + BitConverter.ToString(token).Replace("-", "").ToLowerInvariant() + "' > " + Token, 10);
+            if (!Shell(serial, "ls " + Token + " 2>/dev/null", 10).Contains(Token)) return "기기에 등록 토큰을 쓰지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.";
             Shell(serial, "am start --display 0 -n " + Package + "/.MainActivity --ei enroll 5555", 15);
             for (var end = DateTime.Now.AddSeconds(125); !ok && !refused && DateTime.Now < end; System.Threading.Thread.Sleep(1000))
             {
@@ -434,7 +442,7 @@ class SetupWindow : Form
         {
             Adb(serial, "usb", 15);
             Back(serial);
-            Shell(serial, "rm -f " + Done + " " + Refused, 10);
+            Shell(serial, "rm -f " + Done + " " + Refused + " " + Token, 10);
         }
         if (Shell(serial, "echo P=$(getprop service.adb.tcp.port)", 10).Contains("P=5555")) return "디버깅 포트를 닫지 못했습니다. 기기를 다시 시작해 주세요.";
         if (refused) return "기기가 앱에 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요. 등록하지 않아도 '지금 USB로 연결'로 쓸 수 있습니다.";

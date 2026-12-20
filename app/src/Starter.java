@@ -27,6 +27,9 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -143,6 +146,49 @@ public class Starter extends JobService {
         }
     }
 
+    /**
+     * The PC tool woke the app to register. The intent that woke it proves nothing (this activity is exported, so any
+     * app can send it), so registration starts only with a token file the tool wrote over adb shell into this app's
+     * own external folder, where no other app can write. The token is good for two minutes and one use; whoever
+     * removes the file is the one who may use it. A valid token also allows registering again, for a device that
+     * forgot our key.
+     */
+    static void wakeEnroll(Context c) {
+        if (enrolling) return;
+        new Thread(() -> {
+            final int port = takeToken(c);
+            if (port > 0) enroll(c, port);
+        }).start();
+    }
+
+    /** The port from a fresh token file, or 0. The file is removed either way, so a token cannot be used twice. */
+    private static int takeToken(Context c) {
+        try {
+            final File dir = c.getExternalFilesDir(null);
+            if (dir == null) return 0;
+            final File f = new File(dir, "enroll-token");
+            if (!f.isFile()) return 0;
+            if (f.length() > 128) {  // a token is 70 bytes; anything else is not ours to read
+                f.delete();
+                return 0;
+            }
+            final long age = System.currentTimeMillis() - f.lastModified();
+            final String[] parts = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim().split(" ");
+            if (!f.delete()) return 0;
+            if (age < 0 || age > 120000) {
+                note("오래된 등록 토큰 버림");
+                return 0;
+            }
+            if (parts.length != 2 || parts[1].length() != 64) return 0;
+            for (int i = 0; i < parts[1].length(); ++i) if ("0123456789abcdef".indexOf(parts[1].charAt(i)) < 0) return 0;
+            final int port = Integer.parseInt(parts[0]);
+            return port > 0 && port < 65536 ? port : 0;
+        } catch (Exception e) {
+            note("등록 토큰 확인 실패: " + chain(e));
+            return 0;
+        }
+    }
+
     /** Once, with the help of a PC (start.py --auto): the daemon listens on `port` and asks the user about our key. */
     static void enroll(Context c, int port) {
         // The PC has just restarted the daemon. A broker that ran ended with it, and then we are already connecting again: that gives way.
@@ -153,6 +199,7 @@ public class Starter extends JobService {
         }
         synchronized (Starter.class) {
             busy = true;
+            step = "화면에 뜬 창에서 '항상 허용'을 선택하세요.";
             begin("등록 시작");
             try (Adb a = new Adb(c, port, true)) {
                 note("기기가 열쇠를 허용함");
@@ -173,6 +220,7 @@ public class Starter extends JobService {
                 problem = "등록하지 못했습니다: " + e.getMessage();
             } finally {
                 busy = enrolling = false;
+                step = "";
                 if (!Link.alive()) schedule(c);
             }
         }
@@ -211,6 +259,21 @@ public class Starter extends JobService {
                 problem = "등록을 해제하지 못했습니다: " + e.getMessage();
             }
         }
+    }
+
+    /**
+     * Checked when the app opens: permissions left over from a withdrawn registration go back as soon as a broker is
+     * there to take them. A registration that is in place wins over a leftover mark, so this can never take the
+     * permissions away from the automatic reconnection that needs them. Without a broker the mark simply stays
+     * until the next one connects (Link.tidy); the app cannot start a broker by itself once the key is gone.
+     */
+    static void checkRevoke(Context c) {
+        if (enrolled()) {
+            if (Link.prefs.getBoolean("revokePending", false)) Link.prefs.edit().remove("revokePending").apply();
+            return;
+        }
+        if (!Link.prefs.getBoolean("revokePending", false)) return;
+        new Thread(() -> Link.tidy(c)).start();  // asking the broker blocks
     }
 
     /** For a path inside a shell command: the system picks the path, but a space in it must not break the command. */

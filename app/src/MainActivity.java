@@ -41,8 +41,6 @@ public class MainActivity extends Activity {
     private TextView updNow, rights, rightsNow, autoAbout, freshTitle, freshHow;
     private Button check, update;
     private boolean filling;
-    private boolean enrollAsking;
-    private long enrollAskedAt;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -182,7 +180,7 @@ public class MainActivity extends Activity {
         Ui.gap(issue, 10);
         issue.setOnClickListener(v -> tell(true));
         button(tell, "진단 정보 복사").setOnClickListener(v -> tell(false));
-        enroll(getIntent());
+        wake(getIntent());
     }
 
     /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
@@ -254,29 +252,18 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        enroll(i);
+        wake(i);
     }
 
     /**
-     * Sent by start.py --auto, but this activity is exported, so any app can send it. Registration hands this app a
-     * key that can do anything adb can, so it starts only after the user says so here, and not again once registered.
-     * Asking is also rate-limited, so repeated intents cannot keep putting the question (and then the system's own
-     * "allow USB debugging" dialog) in front of the user.
+     * The PC tool starts this activity to register, but it is exported, so any app can send the same intent. The extra
+     * is only a wake-up: whether registration may start is decided by the token file the tool wrote over adb shell
+     * (Starter.wakeEnroll), never by the intent itself.
      */
-    private void enroll(Intent i) {
-        final int port = i.getIntExtra("enroll", 0);
+    private void wake(Intent i) {
+        if (!i.hasExtra("enroll")) return;
         i.removeExtra("enroll");
-        if (port != 5555 || Starter.enrolled() || Starter.enrolling || enrollAsking) return;
-        final long now = android.os.SystemClock.elapsedRealtime();
-        if (now - enrollAskedAt < 30000) return;
-        enrollAskedAt = now;
-        enrollAsking = true;
-        new AlertDialog.Builder(this).setTitle("자동 연결을 등록할까요?")
-                .setMessage("PC의 설치도구가 자동 연결 등록을 요청했습니다. 등록하면 이 앱이 adb 열쇠를 받아 보간 프로그램을 스스로 시작할 수 있게 됩니다. 그 열쇠는 adb로 할 수 있는 일을 모두 할 수 있는 강한 권한입니다.\n\n본인이 지금 PC에서 설치 중일 때만 등록하세요. 다음에 뜨는 시스템 창에서도 '항상 허용'을 선택해야 합니다.")
-                .setPositiveButton("등록", (d, w) -> new Thread(() -> Starter.enroll(getApplicationContext(), port)).start())
-                .setNegativeButton("취소", null)
-                .setOnDismissListener(d -> enrollAsking = false)
-                .show();
+        Starter.wakeEnroll(getApplicationContext());
     }
 
     private void radio(String s, int m) {
@@ -310,6 +297,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Starter.tidyWireless(this);
+        Starter.checkRevoke(this);
         if (!Link.alive() && !Starter.busy) Starter.schedule(this);
         poll.run();
     }
