@@ -1,0 +1,103 @@
+// HUD mask U-Net inference, DRAFT. Not wired into the plan system yet:
+// this kernel is deliberately absent from KERNELS in motion/mplan.py and
+// app/src/Plan.java, so build_shaders.py does not compile it and the app
+// never dispatches it. See docs/hud-mask-model.md for the integration plan
+// and the validation record. Weights are not in the repository; produce the
+// binary with tools/export_hudnet_weights.py and upload it as one SSBO.
+//
+// One dispatch per layer, 15 conv dispatches plus 3 pool dispatches:
+//   layer   dst      cin->cout   notes
+//   e1      128x72     3->16     input [luma_a, luma_b, |a-b|], then 16->16
+//   pool     64x36    16         max 2x2
+//   e2       64x36    16->32     then 32->32
+//   pool     32x18    32
+//   e3       32x18    32->64     then 64->64
+//   pool     16x9     64
+//   mid      16x9     64->128    then 128->128
+//   d3       32x18   192->64     concat [upsampled mid 128, skip e3 64], then 64->64
+//   d2       64x36    96->32     concat [upsampled d3 64, skip e2 32], then 32->32
+//   d1      128x72    48->16     concat [upsampled d2 32, skip e1 16], then 16->16
+//   head    128x72    16->1      1x1, sigmoid; threshold 0.7 is applied by the consumer
+// Sizes above assume the trained 128x72 input. Every conv except head is
+// Conv3x3(padding 1) + BatchNorm + ReLU, with BatchNorm folded into the
+// exported weight scale and bias, so the shader only does conv + bias + ReLU.
+//
+// Tensor layout everywhere: CHW contiguous float, index ((c*H)+y)*W+x.
+// Weight layout per layer: [cout][cin][ky][kx] (PyTorch order), followed in
+// the same buffer by the cout folded biases. Activations ping-pong between
+// two SSBOs; skip features (e1/e2/e3 outputs) stay alive in their own
+// regions and are read through the Skip buffer at concat layers. Concat
+// channel order matches training: upsampled decoder channels first, then
+// skip channels. Nearest upsampling of the decoder input is folded into the
+// read (FLAG_UP), so there is no separate upsample dispatch.
+//
+// Push constants (common.glsl PC):
+//   i[0] = dst w, dst h, cin (total, incl. skip), cout
+//   i[1] = src w, src h, kernel (1 or 3), flags
+//   i[2] = weight offset, bias offset, skip cin, skip w (= dst w)
+//   i[3] = src offset, dst offset, skip offset, mode (0 conv, 1 pool)
+//   flags: 1 = ReLU, 2 = sigmoid, 4 = concat skip, 8 = src is half
+//          resolution and read nearest-upsampled
+// Dispatch: (ceil(dst w/8), ceil(dst h/8), cout). One thread computes one
+// output element; this naive form is a correctness draft. The measured
+// budget (docs/hud-mask-model.md) assumes vec4 channel packing + fp16 for
+// the 0.3-1.5 ms target; decoder concat convs are 51% of the 751 MFLOPs.
+//
+// Integration TODOs, intentionally not done here:
+//   - pack the 3-channel input from the luma pair (host or a small pass)
+//   - write the mask into the free channel of the cut image (T3) so synth
+//     reads it where the rule-based mask (PR #27) would go
+//   - descriptor layout: common.glsl declares T0..T3 samplers this kernel
+//     does not use; they optimise out, but the plan system must still
+//     provide a layout the pipeline can be created with
+layout(set = 0, binding = 4) readonly buffer Weights { float wts[]; };
+layout(set = 0, binding = 5) readonly buffer Src { float srcBuf[]; };
+layout(set = 0, binding = 6) writeonly buffer Dst { float dstBuf[]; };
+layout(set = 0, binding = 7) readonly buffer Skip { float skp[]; };
+
+// p is in dst coordinates; zero padding outside the dst extent matches
+// PyTorch padding=1. With FLAG_UP the src texel is p/2 (nearest upsample).
+float readSrc(int c, ivec2 p) {
+    if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, pc.i[0].xy))) return 0.0;
+    ivec2 s = (pc.i[1].w & 8) != 0 ? p / 2 : p;
+    return srcBuf[pc.i[3].x + (c * pc.i[1].y + s.y) * pc.i[1].x + s.x];
+}
+
+float readSkip(int c, ivec2 p) {
+    if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, pc.i[0].xy))) return 0.0;
+    return skp[pc.i[3].z + (c * pc.i[0].y + p.y) * pc.i[2].w + p.x];
+}
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    int co = int(gl_GlobalInvocationID.z);
+    if (any(greaterThanEqual(g, pc.i[0].xy)) || co >= pc.i[0].w) return;
+    int dstIdx = pc.i[3].y + (co * pc.i[0].y + g.y) * pc.i[0].x + g.x;
+
+    if (pc.i[3].w == 1) {  // max pool 2x2, cin == cout, src is 2x dst
+        float m = -1e30;
+        for (int dy = 0; dy < 2; ++dy)
+            for (int dx = 0; dx < 2; ++dx) {
+                ivec2 s = g * 2 + ivec2(dx, dy);
+                m = max(m, srcBuf[pc.i[3].x + (co * pc.i[1].y + s.y) * pc.i[1].x + s.x]);
+            }
+        dstBuf[dstIdx] = m;
+        return;
+    }
+
+    int cin = pc.i[0].z, kernel = pc.i[1].z;
+    int mainCin = cin - pc.i[2].z;  // skip channels come after main channels
+    float acc = wts[pc.i[2].y + co];
+    for (int c = 0; c < cin; ++c) {
+        for (int ky = 0; ky < kernel; ++ky) {
+            for (int kx = 0; kx < kernel; ++kx) {
+                ivec2 p = g + (kernel == 3 ? ivec2(kx - 1, ky - 1) : ivec2(0));
+                float v = c < mainCin ? readSrc(c, p) : readSkip(c - mainCin, p);
+                acc += v * wts[pc.i[2].x + ((co * cin + c) * kernel + ky) * kernel + kx];
+            }
+        }
+    }
+    if ((pc.i[1].w & 1) != 0) acc = max(acc, 0.0);
+    if ((pc.i[1].w & 2) != 0) acc = 1.0 / (1.0 + exp(-acc));
+    dstBuf[dstIdx] = acc;
+}
