@@ -101,7 +101,13 @@ public class Live {
 
     static void hud(String[] s) throws Throwable {
         if (hudOff || !s[0].equals("HUD")) return;
-        SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+        // closed right away: once a second, each left for the garbage collector held native memory until it ran
+        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+            hud(s, t);
+        }
+    }
+
+    static void hud(String[] s, SurfaceControl.Transaction t) throws Throwable {
         if (s.length < 8) {
             if (hud != null) t.setVisibility(hud, false).apply();
             hudText = "";
@@ -159,9 +165,10 @@ public class Live {
 
     // Called by run(): with nothing to interpolate the overlay goes away, and the mirror most of the time.
     static void layers(boolean overlay, boolean mirror) {
-        SurfaceControl.Transaction t = new SurfaceControl.Transaction().setVisibility(sc, overlay);
-        if (root != null) t.setVisibility(root, mirror);
-        t.apply();
+        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction().setVisibility(sc, overlay)) {
+            if (root != null) t.setVisibility(root, mirror);
+            t.apply();
+        }
     }
 
     static IBinder newDisplay() throws Throwable {
