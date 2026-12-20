@@ -49,7 +49,7 @@ struct Even {
     }
 
     // A new picture, `gap` refreshes after the one before.
-    Slot step(int gap) {
+    Slot step(int gap, bool isolatedHold = false) {
         if (!on) return gap >= 2 && gap <= STILL ? Slot{0, gap / 2} : Slot{-1, 0};
         if (gap < 1 || gap > STILL) {
             restart();
@@ -83,6 +83,11 @@ struct Even {
         }
         e = std::min(e, double(SLACK));
         int real = std::max({int(std::floor(half + e + .5)), start + 1, 0});
+        // A held 60 fps picture costs four refreshes at 120 Hz. If we already
+        // have the spare tick, split them 2+2. Spending it here gives 2+1 now
+        // and 3+2 at the next hold. The usual calm window still retires it.
+        if (isolatedHold && gap == 4 && p == 2 && before == 2 && late == 1)
+            real = 2, e = 1;
         // The interpolated frame is made from this capture and cannot be shown before it (slot 0). A real frame that is placed
         // so early that the middle between it and the one before lies before the capture leaves the interpolated frame at 0,
         // off the middle: 3 + 1 refreshes instead of 2 + 2, in every frame until the beat has moved by a refresh (BACK of them).

@@ -409,9 +409,13 @@ struct Live : Engine {
         const auto it = shots.find(id);
         if (it == shots.end()) return;
         const Shot s = it->second;
+        // Keep reporting the loss. Only exclude a single displaced real frame
+        // from lead feedback when the next dense mid is back on time.
+        const bool catchUp = !s.immediate && !absLate && s.dense && id == lastId + 2 && lastShown &&
+            Pace::caughtUp(int64_t(refresh), at - lastShown, lastOff, at - s.due);
         for (auto o = shots.begin(); o != it; ++o) {  // a later frame took their place
             ++lost;
-            if (!o->second.immediate) pace.frame(at, o->second.lead, true);
+            if (!o->second.immediate && !(catchUp && o->second.real)) pace.frame(at, o->second.lead, true);
             if (!o->second.real && pace.lead == pace.hi) ease.frame(true);
         }
         shots.erase(shots.begin(), std::next(it));
@@ -585,12 +589,14 @@ struct Live : Engine {
             const int gap = int(double(s - stamp) / double(r) + .5);
             // below 15 fps the screen is mostly still: do not hold the new frame back
             Even next = even;  // kept if this turns out to be a new picture
-            const Even::Slot slot = next.step(gap);
+
             const bool useImmediate = lowLatency && !bypass && latency.active && gap <= 12;
             if (useImmediate != immediate) {
                 presentationMode(useImmediate);
                 if (trace) std::printf("LOW_LATENCY %d %lld\n", int(immediate), static_cast<long long>(s));
             }
+            const bool isolated = !immediate && !bypass && pace.isolatedHold(gap, r, even.gaps);
+            const Even::Slot slot = next.step(gap, isolated);
             const bool interp = have && !bypass && (immediate ? gap >= 1 : slot.mid >= 0) && rest.state == Rest::WORK;
             if (flip) ease.light = s / 1000000000 & 1;
             if (ease.on && ease.light != bool(id) && rest.state == Rest::WORK) swap();  // not earlier: take() has to fill its images first
@@ -604,8 +610,17 @@ struct Live : Engine {
             dense = Pace::densePair(toReal, r, next.gaps);
             if (dense && !immediate) {
                 const int64_t due = snap(target);
-                const bool regular = gap == 2 && slot.mid == 0 && due >= lastDue + r * 3 / 4;
+                const bool regular = Pace::canProbe(gap, slot.mid, next.held, due - s, r) &&
+                    due >= lastDue + r * 3 / 4;
                 target += pace.reserve(at, due - s, r, regular) * r;
+            }
+            if (!immediate && interp && slot.real == 2 && (next.held || even.held) &&
+                (isolated || (dense && gap == 2 && slot.mid == 1))) {
+                const int64_t due = snap(target);
+                if (pace.trimHeld(gap, r, due + toReal - s, due - lastDue, toReal)) {
+                    target -= r;  // shift both pictures, keeping the held pair's 2+2 split
+                    if (trace) std::printf("TRIM %lld %lld\n", static_cast<long long>(s), static_cast<long long>(due + toReal - s));
+                }
             }
             const bool leave = interp && (immediate ? latency.skip(s, gap) :
                 slow >= SLOW && toReal <= r && s - leftAt >= leavePause);

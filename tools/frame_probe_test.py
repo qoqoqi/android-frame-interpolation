@@ -58,6 +58,8 @@ R 50000000 73300001 70000000
             data, *_ = analyse(trace.replace('stall60', scene), 0)
             self.assertEqual(data['12.5ms 초과 간격 수'], 1)
             self.assertEqual(data['12.5ms 초과 비율 (%)'], 33.333)
+            self.assertEqual(data['초과 주사 수'], 1)
+            self.assertEqual(data['3주사 이상 간격 수'], 0)
             self.assertEqual(data['원본 연속 표시'], 1)
             self.assertEqual(data['보간 예약 여유 P50 (ms)'], 17)
             self.assertEqual(data['보간 예약 여유 P95 (ms)'], 17)
@@ -67,9 +69,30 @@ R 50000000 73300001 70000000
         no_mid = trace.replace('M 30000000', 'R 30000000')
         self.assertIsNone(analyse(no_mid, 0)[0]['보간 예약 여유 P95 (ms)'])
 
+    def test_120hz_hold_distribution(self):
+        # Cover the same four refreshes as 3+1 and 2+2.
+        trace = """PROBE Duo stall60 interp 20
+DISPLAY 1920 1080 120
+R 10000000 40000000 38000000
+M 30000000 65000000 63000000
+M 50000000 73333333 71000000
+"""
+        for middle, long, severe in (('65000000', 1, 1), ('56666667', 2, 0)):
+            data, *_ = analyse(trace.replace('65000000', middle), 0)
+            self.assertEqual(data['12.5ms 초과 간격 수'], long)
+            self.assertEqual(data['3주사 이상 간격 수'], severe)
+            self.assertEqual(data['초과 주사 수'], 2)
+            self.assertEqual(data['보간 연속 표시'], 1)
+
     def test_wrong_pair(self):
         data, *_ = analyse(TRACE.replace('M 50000000', 'M 49000000'), 0)
         self.assertEqual(data['중앙 배치 표본'], 1)
+
+    def test_truncated_due(self):
+        data, frames, _, notes = analyse(TRACE + 'M 138537776531837 138537806427669 1385\n', 0)
+        self.assertEqual(len(frames), 5)
+        self.assertEqual(data['출력 FPS'], 100)
+        self.assertIn('잘린 예약 시각 제외', notes)
 
     def test_30fps_midpoint(self):
         # Centred reservations, but the second real is shown one tick later.
