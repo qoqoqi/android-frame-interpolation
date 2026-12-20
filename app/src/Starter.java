@@ -27,6 +27,9 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -38,13 +41,15 @@ import java.util.concurrent.TimeUnit;
 public class Starter extends JobService {
     private static final String WIRELESS = "adb_wifi_enabled", TAG = "fgcontrol";
     static volatile String problem = "", step = "";  // step: what the user can do while it is busy
-    private static final Object LOCK = new Object();
+    private static final Object LOCK = new Object(), WIRELESS_LOCK = new Object();  // the latter only around the short setting writes
     private static long began, off;  // off: when we last switched wireless debugging off
     static volatile boolean busy, enrolling;
+    private static final java.util.concurrent.atomic.AtomicBoolean revoking = new java.util.concurrent.atomic.AtomicBoolean();
     private static volatile boolean died;  // the log of the last broker may say why
 
     /** After a boot, and whenever the broker is gone. Waits for Wi-Fi by itself. */
     static void schedule(Context c) {
+        tidyWireless(c);
         if (!enrolled() || !Link.auto()) return;
         c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(1, new ComponentName(c, Starter.class))
                 .setRequiredNetwork(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build())
@@ -53,6 +58,22 @@ public class Starter extends JobService {
 
     static boolean enrolled() {
         return Link.prefs.getBoolean("enrolled", false);
+    }
+
+    /**
+     * Wireless debugging we switched on and never switched off because the app ended in the middle. An attempt takes
+     * a minute or so; anything older than that is not an attempt any more, so it goes off again. What the user
+     * switched on themselves has no mark of ours and is left alone.
+     */
+    static void tidyWireless(Context c) {
+        synchronized (WIRELESS_LOCK) {
+            if (busy || enrolling || !Link.prefs.getBoolean("wireless", false)) return;
+            final long at = Link.prefs.getLong("wirelessAt", 0);
+            if (at != 0 && System.currentTimeMillis() - at < 300000) return;  // a recent attempt may still be cleaning up
+            if (allowed(c) && setting(c, WIRELESS) == 1) Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
+            Link.prefs.edit().remove("wireless").remove("wirelessAt").commit();
+            note("남아 있던 무선 디버깅을 끔");
+        }
     }
 
     public static class Boot extends BroadcastReceiver {
@@ -78,6 +99,7 @@ public class Starter extends JobService {
         synchronized (Starter.class) {
             if (Link.alive()) return true;
             if (enrolling) return false;
+            tidyWireless(c);  // left on by an attempt that died long ago: that one is not ours to keep
             busy = true;
             begin("연결 시작");
             boolean mine = Link.prefs.getBoolean("wireless", false);  // left on when the app was ended in the middle
@@ -88,8 +110,10 @@ public class Starter extends JobService {
                 if (!wifi(c)) throw new IllegalStateException("와이파이에 연결되어 있지 않습니다.");
                 if (setting(c, WIRELESS) != 1) {
                     mine = true;
-                    Link.prefs.edit().putBoolean("wireless", true).commit();
-                    Settings.Global.putInt(c.getContentResolver(), WIRELESS, 1);
+                    synchronized (WIRELESS_LOCK) {
+                        Link.prefs.edit().putBoolean("wireless", true).putLong("wirelessAt", System.currentTimeMillis()).commit();
+                        Settings.Global.putInt(c.getContentResolver(), WIRELESS, 1);
+                    }
                 }
                 final int port = port(c);
                 try (Adb a = new Adb(c, port, false)) {
@@ -112,8 +136,10 @@ public class Starter extends JobService {
                 return false;
             } finally {
                 if (mine && allowed(c)) {
-                    Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
-                    Link.prefs.edit().remove("wireless").apply();
+                    synchronized (WIRELESS_LOCK) {
+                        Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
+                        Link.prefs.edit().remove("wireless").remove("wirelessAt").apply();
+                    }
                     off = now();
                 }
                 busy = false;
@@ -121,13 +147,107 @@ public class Starter extends JobService {
         }
     }
 
+    /**
+     * The PC tool woke the app to register. The intent that woke it proves nothing (this activity is exported, so any
+     * app can send it), so registration starts only with a token file the tool wrote over adb shell into this app's
+     * own external folder, where no other app can write (minSdk 31: scoped storage). What authorizes is being able
+     * to write there, which only adb shell and this app can; the random value only makes a stray file unlikely to
+     * pass. The token is good for two minutes and one use; whoever removes the file is the one who may use it. A valid token also allows registering again, for a device that
+     * forgot our key.
+     */
+    static void wakeEnroll(Context c) {
+        if (enrolling) return;
+        new Thread(() -> {
+            final int port = takeToken(c);
+            if (port > 0) enroll(c, port);
+        }).start();
+    }
+
+    /**
+     * The port from a fresh token file, or 0. The file is removed either way, so a token cannot be used twice. Why it
+     * was refused goes into enroll-result next to it, which the PC tool reads over adb shell: without that, the tool
+     * would wait two minutes and then blame the system dialog.
+     */
+    private static int takeToken(Context c) {
+        final File dir = c.getExternalFilesDir(null);
+        if (dir == null) return 0;
+        final File f = new File(dir, "enroll-token");
+        String why;
+        try {
+            if (!f.isFile()) {
+                why = "no-token";
+            } else if (f.length() > 128) {  // a token is 69 bytes; anything else is not ours to read
+                f.delete();
+                why = "bad";
+            } else {
+                final long age = System.currentTimeMillis() - f.lastModified();
+                final String[] parts = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim().split(" ");
+                if (!f.delete()) why = "undeletable";
+                else if (age < 0 || age > 120000) why = "stale";
+                else if (parts.length != 2 || !parts[1].matches("[0-9a-f]{64}") || !parts[0].matches("[0-9]{1,5}")) why = "bad";
+                else {
+                    final int port = Integer.parseInt(parts[0]);
+                    if (port > 0 && port < 65536) {
+                        result(dir, "started");
+                        return port;
+                    }
+                    why = "bad";
+                }
+            }
+        } catch (Exception e) {
+            why = "error " + chain(e);
+        }
+        note("등록 토큰 거절: " + why);
+        result(dir, why);
+        return 0;
+    }
+
+    private static void result(File dir, String s) {
+        try {
+            Files.write(new File(dir, "enroll-result").toPath(), s.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            Log.w(TAG, "enroll-result", e);
+        }
+    }
+
+    /**
+     * Makes the app's external folder, so that the PC tool writes its token into a folder the app owns. A folder made
+     * first by the shell (mkdir -p) may end up as the shell's, and then the app could not delete the token.
+     */
+    static void prepareFolder(Context c) {
+        new Thread(() -> c.getExternalFilesDir(null)).start();
+    }
+
+    /**
+     * On a device that is already registered, the daemon restart of the PC tool ends the broker, and the automatic
+     * connection that follows switches wireless debugging on and off again just before the registration asks. The
+     * system then reconnects to the daemon and forgets a question put in that moment: the user's "allow" arrives
+     * for an unknown prompt and is dropped (seen on a Nova). So the question waits until that has settled.
+     */
+    private static void settle() {
+        final long since = now() - off;
+        if (off == 0 || since >= 3000) return;
+        note("무선 디버깅을 막 껐으므로 " + (3000 - since) + "ms 기다림");
+        try {
+            Thread.sleep(3000 - since);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** Once, with the help of a PC (start.py --auto): the daemon listens on `port` and asks the user about our key. */
     static void enroll(Context c, int port) {
         // The PC has just restarted the daemon. A broker that ran ended with it, and then we are already connecting again: that gives way.
-        enrolling = true;
+        // Claimed before the long lock below, so a second request cannot slip in while the first waits for it.
+        synchronized (LOCK) {
+            if (enrolling) return;
+            enrolling = true;
+        }
         synchronized (Starter.class) {
             busy = true;
+            step = "화면에 뜬 창에서 '항상 허용'을 선택하세요.";
             begin("등록 시작");
+            settle();
             try (Adb a = new Adb(c, port, true)) {
                 note("기기가 열쇠를 허용함");
                 final String said = a.shell("pm grant " + Broker.PKG + " " + Manifest.permission.WRITE_SECURE_SETTINGS + " 2>&1").trim();
@@ -136,7 +256,7 @@ public class Starter extends JobService {
                     a.shell("touch /data/local/tmp/fg_refused");
                     throw new IllegalStateException("기기가 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요.");
                 }
-                Link.prefs.edit().putBoolean("enrolled", true).commit();
+                Link.prefs.edit().putBoolean("enrolled", true).remove("revokePending").commit();
                 a.shell("touch /data/local/tmp/fg_enrolled");
                 problem = "";
                 note("등록됨");
@@ -147,6 +267,7 @@ public class Starter extends JobService {
                 problem = "등록하지 못했습니다: " + e.getMessage();
             } finally {
                 busy = enrolling = false;
+                step = "";
                 if (!Link.alive()) schedule(c);
             }
         }
@@ -174,8 +295,11 @@ public class Starter extends JobService {
             try {
                 Adb.forget(c);
                 if (Link.prefs.getBoolean("wireless", false) && allowed(c)) Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
-                Link.prefs.edit().remove("wireless").remove("enrolled").commit();
+                Link.prefs.edit().remove("wireless").remove("wirelessAt").remove("enrolled").commit();
                 problem = "";
+                // Only the broker can take the permissions back. If it is not running now, the mark stays and the
+                // next broker to connect is asked (Link.tidy), instead of the permissions staying for good.
+                Link.markRevoke();
                 Link.tidy(c);
             } catch (Exception e) {
                 Log.w(TAG, "withdraw", e);
@@ -184,8 +308,34 @@ public class Starter extends JobService {
         }
     }
 
+    /**
+     * Checked when the app opens: permissions left over from a withdrawn registration go back as soon as a broker is
+     * there to take them. A registration that is in place wins over a leftover mark, so this can never take the
+     * permissions away from the automatic reconnection that needs them. Without a broker the mark simply stays
+     * until the next one connects (Link.tidy); the app cannot start a broker by itself once the key is gone.
+     */
+    static void checkRevoke(Context c) {
+        if (enrolled()) {
+            if (Link.prefs.getBoolean("revokePending", false)) Link.prefs.edit().remove("revokePending").apply();
+            return;
+        }
+        if (!Link.prefs.getBoolean("revokePending", false) || !revoking.compareAndSet(false, true)) return;
+        new Thread(() -> {  // asking the broker blocks; one at a time, however often the app comes to the front
+            try {
+                Link.tidy(c);
+            } finally {
+                revoking.set(false);
+            }
+        }).start();
+    }
+
+    /** For a path inside a shell command: the system picks the path, but a space in it must not break the command. */
+    static String quoted(String path) {
+        return "'" + path.replace("'", "'\\''") + "'";
+    }
+
     private static String command(Context c) {
-        final String apk = c.getApplicationInfo().sourceDir;
+        final String apk = quoted(c.getApplicationInfo().sourceDir);
         return "CLASSPATH=" + apk + " setsid app_process / --nice-name=fg_broker " + Broker.PKG + ".Broker " + apk + " </dev/null >" + Broker.DIR + ".log 2>&1 & sleep 1";
     }
 

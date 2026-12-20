@@ -1,21 +1,15 @@
 package local.fg.control;
 
-import android.Manifest;
-import android.app.Notification;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
 import android.app.job.JobService;
 import android.content.BroadcastReceiver;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
-import android.os.Build;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,12 +17,12 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-/** Asks GitHub once a day which release is the latest, tells the user about a newer one and, when the user presses the button, hands it to the system to install. */
+/** Only when the user presses the button: asks GitHub which release is the latest and, on the other button, hands it to the system to install. */
 public class Update extends JobService {
     private static final String RELEASES = "https://github.com/qoqoqi/android-frame-interpolation/releases/";
     static final String PAGE = RELEASES + "latest";
     private static final int ID = 2;
-    private static final long DAY = 24 * 3600 * 1000L;
+    private static final long MAX_APK = 200L * 1024 * 1024;  // far above any real release; a lying or endless body must not fill the storage
     static volatile boolean busy;
     private static final String SESSION = "updateSession";
     private static final long APPROVAL_WINDOW = 10 * 60 * 1000L;
@@ -96,8 +90,10 @@ public class Update extends JobService {
 
     /** Only on the user's tap: asks GitHub for the number of the latest release. `done` runs on the main thread. */
     static void check(Context c, Runnable done) {
-        if (checking) return;
-        checking = true;
+        synchronized (Update.class) {
+            if (checking) return;
+            checking = true;
+        }
         final Context app = c.getApplicationContext();
         new Thread(() -> {
             final String v = new Check().fetch();
@@ -147,6 +143,7 @@ public class Update extends JobService {
             try {
                 if (h.getResponseCode() != 200) throw new IOException("응답 " + h.getResponseCode());
                 final long size = h.getContentLengthLong();
+                if (size > MAX_APK) throw new IOException("파일이 너무 큽니다: " + size);
                 final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 p.setAppPackageName(Broker.PKG);
                 id = all.createSession(p);
@@ -154,7 +151,10 @@ public class Update extends JobService {
                     long n = 0;
                     try (InputStream in = h.getInputStream(); OutputStream out = s.openWrite("app", 0, size)) {
                         final byte[] b = new byte[65536];
-                        for (int k; (k = in.read(b)) > 0; n += k) out.write(b, 0, k);
+                        for (int k; (k = in.read(b)) > 0; n += k) {
+                            if (n + k > MAX_APK) throw new IOException("파일이 너무 큽니다");
+                            out.write(b, 0, k);
+                        }
                         s.fsync(out);
                     }
                     if (size >= 0 && n != size) throw new IOException(n + " / " + size);

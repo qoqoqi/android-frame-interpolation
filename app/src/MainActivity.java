@@ -2,7 +2,6 @@ package local.fg.control;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -46,6 +45,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Starter.prepareFolder(this);
         Ui.window(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -168,7 +168,7 @@ public class MainActivity extends Activity {
         withdraw = button(ownMore, "자동 연결 등록 해제");
         Ui.gap(withdraw, 10);
         withdraw.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("자동 연결 등록을 해제할까요?")
-                .setMessage("adb 열쇠를 지우고 시스템 설정 변경 권한을 돌려줍니다. 지금 연결은 기기를 끌 때까지 유지됩니다. 그 뒤에는 PC의 설치도구로 연결해야 합니다.")
+                .setMessage("adb 열쇠를 지우고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 기기를 끌 때까지 유지됩니다. 그 뒤에는 PC의 설치도구로 연결해야 합니다.")
                 .setPositiveButton("해제", (d, w) -> new Thread(() -> Starter.withdraw(getApplicationContext())).start())
                 .setNegativeButton("취소", null).show());
 
@@ -181,7 +181,7 @@ public class MainActivity extends Activity {
         Ui.gap(issue, 10);
         issue.setOnClickListener(v -> tell(true));
         button(tell, "진단 정보 복사").setOnClickListener(v -> tell(false));
-        enroll(getIntent());
+        wake(getIntent());
     }
 
     /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
@@ -191,6 +191,12 @@ public class MainActivity extends Activity {
             final Uri to = issue ? form(r) : null;
             main.post(() -> {
                 getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("진단 정보", r));
+                // It is for pasting once, not for keeping: clear it later if it is still ours.
+                main.postDelayed(() -> {
+                    final ClipboardManager cm = getSystemService(ClipboardManager.class);
+                    final ClipData clip = cm.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() > 0 && r.equals(String.valueOf(clip.getItemAt(0).getText()))) cm.clearPrimaryClip();
+                }, 10 * 60 * 1000);
                 String said = issue ? "전체 기록을 복사해 두었습니다. 진단 정보 칸이 비었거나 앞부분이 빠졌으면 붙여 넣으세요." : "복사했습니다.";
                 try {
                     if (issue) startActivity(new Intent(Intent.ACTION_VIEW, to));
@@ -247,14 +253,18 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        enroll(i);
+        wake(i);
     }
 
-    // sent by start.py --auto
-    private void enroll(Intent i) {
-        final int port = i.getIntExtra("enroll", 0);
+    /**
+     * The PC tool starts this activity to register, but it is exported, so any app can send the same intent. The extra
+     * is only a wake-up: whether registration may start is decided by the token file the tool wrote over adb shell
+     * (Starter.wakeEnroll), never by the intent itself.
+     */
+    private void wake(Intent i) {
+        if (!i.hasExtra("enroll")) return;
         i.removeExtra("enroll");
-        if (port == 5555 && !Starter.enrolling) new Thread(() -> Starter.enroll(getApplicationContext(), port)).start();
+        Starter.wakeEnroll(getApplicationContext());
     }
 
     private void radio(String s, int m) {
@@ -287,6 +297,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        Starter.tidyWireless(this);
+        Starter.checkRevoke(this);
         if (!Link.alive() && !Starter.busy) Starter.schedule(this);
         poll.run();
     }
@@ -326,7 +338,7 @@ public class MainActivity extends Activity {
         check.setText(Update.checking ? "확인하는 중" : "업데이트 확인");
         updNow.setText("지금 쓰는 버전: " + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? "\n최신 버전입니다."
                 : Update.checked.equals("offline") ? "\n확인하지 못했습니다. 인터넷 연결을 확인하세요." : Update.checked.equals("newer") ? "\n새 버전이 있습니다. 맨 위에서 업데이트하세요." : ""));
-        final Bundle s = Link.status();
+        final Bundle s = Link.statusCached(this::refresh);  // fetched off the main thread; refresh again when it lands
         auto.setEnabled(known);
         autoAbout.setText(known ? "기기를 켠 뒤 와이파이에 연결되면 알아서 준비합니다. 무선 디버깅을 잠깐 켰다가 끕니다." : "PC의 설치도구에서 자동 연결을 등록하면 쓸 수 있습니다.");
         withdraw.setVisibility(known ? View.VISIBLE : View.GONE);

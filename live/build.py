@@ -9,10 +9,11 @@ jar = sdk / 'platforms/android-35/android.jar'
 host, exe = {'Windows': ('windows-x86_64', '.exe'), 'Darwin': ('darwin-x86_64', ''), 'Linux': ('linux-x86_64', '')}[platform.system()]
 run = lambda *c: subprocess.run([str(x) for x in c], check=True)
 out.mkdir(parents=True, exist_ok=True)
+for f in out.iterdir():  # nothing from an older build may ride along into the APK
+    if f.is_file() and f.suffix in ('.spv', '.so', '.dex', '.bin'):
+        f.unlink()
 plan = mplan.build(*(map(int, sys.argv[6:8]) if len(sys.argv) > 6 else (1920, 1080)))
 (out / 'plan.bin').write_bytes(device.encode(plan))
-for f in out.glob('*.spv'):  # from an older build
-    f.unlink()
 for k in {o.kernel for o in plan.ops if isinstance(o, mplan.Dispatch)} - {'luma', 'synth'} | {'synth_frag'}:
     shutil.copy(spv / f'{k}.spv', out)
 for f, t, *d in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('live/take.comp', 'take'), ('live/take.comp', 'take_plain', '-DPLAIN'):
@@ -21,7 +22,8 @@ run(ndk / 'toolchains/llvm/prebuilt' / host / 'bin' / f'clang++{exe}', '--target
     '-Wno-missing-field-initializers', '-Werror', '-shared', '-static-libstdc++', '-Wl,--no-undefined', here / 'live.cpp',
     '-lnativewindow', '-lvulkan', '-landroid', '-llog', '-lmediandk', '-o', out / 'liblive.so')
 cls = out.parent / (out.name + '-classes')
-cls.mkdir(exist_ok=True)
+shutil.rmtree(cls, ignore_errors=True)
+cls.mkdir()
 run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', jar, '-d', cls, here / 'Live.java')
 run('java', '-cp', sdk / 'build-tools/35.0.0/lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '30', '--lib', jar, '--output', cls, cls / 'Live.class')
 shutil.copy(cls / 'classes.dex', out / 'live.dex')

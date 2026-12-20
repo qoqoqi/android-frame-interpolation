@@ -15,7 +15,7 @@ void main() {
     uint n = 0u;
     if (all(lessThan(g, pc.size.xy))) {
         vec2 ds = vec2(pc.size.xy), ss = vec2(pc.size.zw), ratio = ss / ds;
-        vec2 c = (vec2(g) + 0.5) / ds, o = 0.5 * max(ratio - 1.0, 0.0) / ss * (ratio.x > 2.5 ? 2.0 / 3.0 : 1.0);
+        vec2 c = (vec2(g) + 0.5) / ds, o = 0.5 * max(ratio - 1.0, 0.0) / ss * vec2(ratio.x > 2.5 ? 2.0 / 3.0 : 1.0, ratio.y > 2.5 ? 2.0 / 3.0 : 1.0);
         mediump vec3 s = textureLod(T0, c + vec2(-o.x, -o.y), 0.0).rgb + textureLod(T0, c + vec2(o.x, -o.y), 0.0).rgb +
                          textureLod(T0, c + vec2(-o.x, o.y), 0.0).rgb + textureLod(T0, c + o, 0.0).rgb;
         float l = dot(s, vec3(0.299, 0.587, 0.114)) * 0.25;

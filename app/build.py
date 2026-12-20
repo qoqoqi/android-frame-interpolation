@@ -2,7 +2,7 @@
 
 Builds <work_dir>/fgcontrol.apk without Gradle: the app, the broker and the runtime (../live) in one file.
 Keep the key and the password file out of git. The key is created if it is missing; later updates need the same one."""
-import os, sys, subprocess, shutil, zipfile, secrets
+import os, sys, subprocess, shutil, zipfile, secrets, time
 from pathlib import Path
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
@@ -11,6 +11,10 @@ sdk, ndk, glslang, spv, work, key, secret = (Path(a).resolve() for a in sys.argv
 bt, jar = sdk / 'build-tools/35.0.0', sdk / 'platforms/android-35/android.jar'
 exe = '.exe' if os.name == 'nt' else ''
 run = lambda *c, **k: subprocess.run([str(x) for x in c], check=True, **k)
+if key.exists() != secret.exists():  # never silently overwrite the password of an existing key, or orphan a password
+    sys.exit(f'서명 열쇠와 비밀번호 파일은 둘 다 있거나 둘 다 없어야 합니다: 열쇠 {key} ({"있음" if key.exists() else "없음"}), '
+             f'비밀번호 {secret} ({"있음" if secret.exists() else "없음"}). 잃어버린 쪽을 백업에서 되돌리세요. '
+             '새로 만들려면 둘 다 지우세요. 다만 새 열쇠로는 이미 설치된 앱을 업데이트할 수 없습니다.')
 work.mkdir(parents=True, exist_ok=True)
 
 run(sys.executable, '-I', here.parent / 'live/build.py', sdk, ndk, glslang, spv, work / 'live')
@@ -19,6 +23,8 @@ shutil.rmtree(cls, ignore_errors=True)
 cls.mkdir()
 run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', jar, '-d', cls, here.parent / 'live/Live.java', *sorted((here / 'src').glob('*.java')))
 test = work / 'test'
+shutil.rmtree(test, ignore_errors=True)
+test.mkdir()
 run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', f'{cls}{os.pathsep}{jar}', '-d', test, *sorted((here / 'test').glob('*.java')))
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.UpdateTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.LifecycleTest')
@@ -27,18 +33,32 @@ run('java', '-cp', bt / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '-
 
 # aapt2 cannot open non-ASCII paths on Windows: run it inside work_dir with relative names
 shutil.copy(here / 'AndroidManifest.xml', work)
-shutil.copytree(here / 'res', work / 'res', dirs_exist_ok=True)
+shutil.rmtree(work / 'res', ignore_errors=True)  # a deleted resource must not survive into the next build
+shutil.copytree(here / 'res', work / 'res')
 run(bt / f'aapt2{exe}', 'compile', '--dir', 'res', '-o', 'res.zip', cwd=work)
 run(bt / f'aapt2{exe}', 'link', '-o', 'u.apk', '-I', jar, '--manifest', 'AndroidManifest.xml', 'res.zip', cwd=work)
-with zipfile.ZipFile(work / 'u.apk', 'a', zipfile.ZIP_DEFLATED) as z:
-    z.write(work / 'classes.dex', 'classes.dex')
-    for f in sorted((work / 'live').iterdir()):
-        if f.suffix in ('.spv', '.so'):
-            z.write(f, f'assets/live/{f.name}')
+# Fixed zip timestamps (SOURCE_DATE_EPOCH, else the zip epoch) so the same inputs give the same APK bytes.
+# aapt2's own entries are rewritten too, keeping each entry's compression (resources.arsc stays stored).
+epoch = max(315532800, int(os.environ.get('SOURCE_DATE_EPOCH', '315532800')))  # 1980-01-01, the earliest zip date
+stamp = time.gmtime(epoch)[:6]
+with zipfile.ZipFile(work / 'u.apk') as src, zipfile.ZipFile(work / 'p.apk', 'w') as z:
+    for info in src.infolist():
+        info.date_time = stamp
+        z.writestr(info, src.read(info.filename))
+    for f, name in [(work / 'classes.dex', 'classes.dex')] + [(f, f'assets/live/{f.name}') for f in sorted((work / 'live').iterdir()) if f.suffix in ('.spv', '.so')]:
+        info = zipfile.ZipInfo(name, stamp)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.external_attr = 0o644 << 16
+        z.writestr(info, f.read_bytes())
+shutil.move(work / 'p.apk', work / 'u.apk')
 run(bt / f'zipalign{exe}', '-f', '4', work / 'u.apk', work / 'a.apk')
 if not key.exists():
     key.parent.mkdir(parents=True, exist_ok=True)
-    secret.write_text(secrets.token_urlsafe(24))
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # the password file is readable by its owner only
+    with os.fdopen(fd, 'w') as f:
+        f.write(secrets.token_urlsafe(24))
+    print(f'새 서명 열쇠를 만들었습니다: {key} / {secret}. 둘 다 백업하세요. 잃어버리면 설치된 앱을 업데이트할 수 없습니다.')
     run('keytool', '-genkeypair', '-keystore', key, '-storepass:file', secret, '-alias', 'fg', '-dname', 'CN=fg control', '-keyalg', 'RSA', '-keysize', '3072', '-validity', '10000')
 run('java', '-jar', bt / 'lib/apksigner.jar', 'sign', '--ks', key, '--ks-pass', f'file:{secret}', '--out', work / 'fgcontrol.apk', work / 'a.apk')
 print((work / 'fgcontrol.apk').stat().st_size // 1024, 'KiB')

@@ -2,13 +2,24 @@
 // w holds a local mask for outlined captions in the lower part of the frame.
 layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
 
+shared vec4 row[64], ends[64];
+
 // Keep the frame-wide test independent of the caption detector. i[0].xy
 // gives the sample counts, f[0].xy the absolute and relative cost thresholds.
-void sceneCut() {
+// Called by every lane of workgroup row 0; the samples are split over the 64 lanes and
+// summed through row[] (unused on this row: checkRow is false there). Same sample
+// positions as a serial loop, only the summation order differs.
+void sceneCut(int k) {
     vec2 s = vec2(0.0), n = vec2(pc.i[0].xy), size = vec2(textureSize(T0, 0));
-    for (int y = 0; y < pc.i[0].y; ++y)
-        for (int x = 0; x < pc.i[0].x; ++x)
-            s += textureLod(T0, (floor((vec2(x, y) + 0.5) / n * (size - 1.0)) + 1.0) / size, 0.0).zw;
+    for (int i = k; i < pc.i[0].x * pc.i[0].y; i += 64) {
+        vec2 xy = vec2(i % pc.i[0].x, i / pc.i[0].x);
+        s += textureLod(T0, (floor((xy + 0.5) / n * (size - 1.0)) + 1.0) / size, 0.0).zw;
+    }
+    row[k] = vec4(s, 0.0, 0.0);
+    barrier();
+    if (k != 0) return;
+    s = vec2(0.0);
+    for (int i = 0; i < 64; ++i) s += row[i].xy;
     s /= n.x * n.y;
     imageStore(O0, ivec2(0), vec4(s.x > pc.f[0].x && s.x > pc.f[0].y * s.y ? 1.0 : 0.0, s, 0.0));
 }
@@ -16,12 +27,11 @@ void sceneCut() {
 // One 8x8 group covers the middle 64 tiles of a row. row.xy flags ink in
 // each input, row.zw counts changes in either direction. ends contains
 // the first and last bright column per input, relative to its tile.
-shared vec4 row[64], ends[64];
 
 vec4 inspect(ivec2 g, int k) {
     // Each lane checks one 8x8 tile for bright ink and dark outlines in A and B.
     vec2 left = vec2(8), right = vec2(-1);
-    if (g.x < 0 || g.x >= pc.i[0].z) return vec4(0);
+    if (g.x < 0 || g.x >= pc.i[0].z) { ends[k] = vec4(8, 8, -1, -1); return vec4(0); }  // caption() reads ends even for masked lanes; uninitialised shared memory could be NaN
     vec2 size = vec2(textureSize(T1, 0));
     mediump vec2 lo = vec2(1.0), diff = vec2(0.0);
     for (int y = 1; y < 8; y += 2) {
@@ -81,6 +91,7 @@ void main() {
     // i[0].zw is the motion grid. Only the default eight-pixel pitch
     // (i[1].x) supports this mask. Include a margin for bilinear sampling.
     bool checkRow = pc.i[1].x == 8 && y * 8 >= 0.6 * float(textureSize(T1, 0).y);
+    if (y == 0) sceneCut(k);
     if (checkRow) {
         row[k] = inspect(ivec2(start + k, y), k);
         barrier();
@@ -89,7 +100,7 @@ void main() {
     }
     for (int x = k; x < width; x += 64) {
         if (x == 0 && y == 0) {
-            sceneCut();
+            // written by sceneCut() above
         } else {
             float hold = 0.0;
             int j = x - start;

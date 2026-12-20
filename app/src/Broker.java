@@ -68,6 +68,10 @@ public class Broker extends Binder {
     int childW, childH, away;
     final ArrayDeque<Long> crashes = new ArrayDeque<>();
     boolean gaveUp;
+    boolean connecting;      // one connect() at a time, however many deaths and retries ask for it
+    int connectFails;        // in a row; the retry waits longer each time
+    final ArrayDeque<Object[]> tellQueue = new ArrayDeque<>();  // (child, line) for the writer thread
+    boolean tellWriter;
     volatile String stat = "", message = "", rate = "", gpu = "";
 
     Broker(String apk) {
@@ -140,6 +144,8 @@ public class Broker extends Binder {
 
     // Asking for its provider starts the app process if needed and keeps it alive. When it dies we ask again.
     void connect() {
+        if (connecting) return;
+        connecting = true;
         try {
             Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
             Object holder = Class.forName("android.app.IActivityManager").getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class)
@@ -153,9 +159,13 @@ public class Broker extends Binder {
             x.putBinder("broker", this);
             c.getMethod("call", AttributionSource.class, String.class, String.class, String.class, Bundle.class)
                     .invoke(provider, new AttributionSource.Builder(Process.myUid()).setPackageName("com.android.shell").build(), PKG + ".link", "broker", null, x);
+            connectFails = 0;
         } catch (Throwable e) {
             System.out.println("app: " + cause(e));
-            main.postDelayed(this::connect, 5000);
+            // The app may be force-stopped, in which case asking every few seconds only drains the battery.
+            main.postDelayed(this::connect, Math.min(60000, 5000L << Math.min(connectFails++, 4)));
+        } finally {
+            connecting = false;
         }
     }
 
@@ -176,6 +186,8 @@ public class Broker extends Binder {
             main.post(() -> {
                 try {
                     new ProcessBuilder("/system/bin/pm", "revoke", PKG, "android.permission.WRITE_SECURE_SETTINGS").start().waitFor();
+                    // and the overlay permission run() allowed at the start, back to whatever the system defaults to
+                    new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "default").start().waitFor();
                 } catch (Exception e) {
                     System.out.println("revoke: " + e);
                 }
@@ -226,8 +238,7 @@ public class Broker extends Binder {
         }
         games = b.getStringArrayList("games");
         if (games == null) games = new ArrayList<>();
-        gaveUp = false;
-        crashes.clear();
+        gaveUp = false;  // the crash count keeps its minute: changing a setting is a retry, not a clean slate
         message = "";
         if (restart) kill();
         away = 2;  // no grace when the user changes something
@@ -238,16 +249,23 @@ public class Broker extends Binder {
     // ---- the interpolation ----
 
     void tick() {
-        if (!new File(apk).exists()) {
-            moving = true;
-            kill();
-            if (slot.available()) moved();
-            return;
+        boolean again = true;
+        try {
+            if (!new File(apk).exists()) {
+                moving = true;
+                kill();
+                if (slot.available()) moved();
+                again = false;  // moved() ends this process; ended() calls it when the child is gone
+                return;
+            }
+            update();
+            rate();
+            hud();
+        } catch (Throwable e) {  // one bad second must not end the loop, or the broker with it
+            System.out.println("tick: " + cause(e));
+        } finally {
+            if (again) main.postDelayed(this::tick, 1000);
         }
-        update();
-        rate();
-        hud();
-        main.postDelayed(this::tick, 1000);
     }
 
     // A hot device is limited to 60 Hz. Either we lift that while the interpolation runs, or it has to know. Some systems also
@@ -334,13 +352,45 @@ public class Broker extends Binder {
         if (want && !place.isEmpty()) tell("HUD " + place + " " + (rate.isEmpty() ? "– –" : rate.substring(4)));
     }
 
+    /**
+     * One line to the interpolation. Written by its own thread: if the child stops reading, the pipe fills and a
+     * write here would block the main thread for good, tick and all. Lines are a second apart and supersede each
+     * other, so a full queue drops the oldest.
+     */
     void tell(String line) {
         final java.lang.Process c = slot.active;
         if (c == null) return;
-        try {
-            c.getOutputStream().write((line + "\n").getBytes(StandardCharsets.UTF_8));
-            c.getOutputStream().flush();
-        } catch (java.io.IOException ignored) {  // it has just ended
+        synchronized (tellQueue) {
+            while (tellQueue.size() >= 64) tellQueue.pollFirst();
+            tellQueue.addLast(new Object[]{c, line});
+            if (!tellWriter) {
+                tellWriter = true;
+                final Thread t = new Thread(this::tellLoop, "fg-tell");
+                t.setDaemon(true);
+                t.start();
+            }
+            tellQueue.notifyAll();
+        }
+    }
+
+    private void tellLoop() {
+        for (; ; ) {
+            final Object[] item;
+            synchronized (tellQueue) {
+                while (tellQueue.isEmpty()) {
+                    try {
+                        tellQueue.wait();
+                    } catch (InterruptedException ignored) {  // nobody interrupts it; keep waiting
+                    }
+                }
+                item = tellQueue.pollFirst();
+            }
+            try {
+                final java.lang.Process c = (java.lang.Process) item[0];
+                c.getOutputStream().write(((String) item[1] + "\n").getBytes(StandardCharsets.UTF_8));
+                c.getOutputStream().flush();
+            } catch (java.io.IOException ignored) {  // it has just ended
+            }
         }
     }
 
@@ -364,8 +414,7 @@ public class Broker extends Binder {
             if (mode == GAMES && !foreground.isEmpty() && slot.active != null) kill();
             foreground = pkg;
             resetRate();
-            crashes.clear();
-            gaveUp = false;
+            gaveUp = false;  // as in set(): the crash window is not reset by switching games
             stat = "";
         }
         away = want ? 0 : away + 1;  // a game may lose the front for a moment
@@ -397,7 +446,7 @@ public class Broker extends Binder {
         final String[] debug = ((String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log")).split(",");
         final boolean log = "1".equals(debug[0]);
         if (log) p.environment().put("FG_TRACE", "1");
-        for (int k = 1; log && k < debug.length; ++k) p.environment().put(debug[k], "1");
+        for (int k = 1; log && k < debug.length; ++k) if (debug[k].matches("FG_[A-Z0-9_]+")) p.environment().put(debug[k], "1");  // Live's own switches only, never LD_PRELOAD and the like
         final java.lang.Process c = p.start();
         stat = message = rate = "";
         hz = 0;
@@ -491,7 +540,7 @@ public class Broker extends Binder {
             if (l != null && l.startsWith("package:")) {
                 final String n = l.substring(8);
                 System.out.println("updated, restarting");
-                new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + n + " setsid app_process / --nice-name=fg_broker " + PKG + ".Broker " + n
+                new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=fg_broker " + PKG + ".Broker " + Starter.quoted(n)
                         + " </dev/null >>" + DIR + ".log 2>&1 &").start().waitFor();
             } else {
                 File[] all = new File(DIR).listFiles();

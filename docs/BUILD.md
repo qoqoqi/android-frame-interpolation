@@ -8,7 +8,7 @@ bash tools/build_linux.sh
 ```
 필요한 도구를 `~/.cache/fg-tools`에 한 번 내려받고, 기기가 필요 없는 시험을 실행한 뒤 `out/app/fgcontrol.apk`를 만듭니다.
 
-- `curl`, `unzip`, `g++`, JDK 17, Python 3(`numpy`, `Pillow`)이 있어야 합니다.
+- `curl`, `unzip`, `g++`, JDK 17, Python 3(`numpy`, `Pillow`)이 있어야 합니다. (아래 시험만 돌릴 때는 JDK 11 이상이면 됩니다. 앱 빌드에는 17을 씁니다.)
 - 다른 버전의 JDK가 기본이면 17을 PATH 앞에 두세요. 클라우드 환경에서는 `dl.google.com` 접속을 허용해야 합니다.
 - Android SDK와 NDK를 내려받으므로 [이용약관](https://developer.android.com/studio/terms)에 동의하는 것이 됩니다.
 - 앱은 임시 열쇠로 서명됩니다. **고친 코드가 빌드되는지 확인하는 용도**이고, 설치된 배포본 위에 업데이트할 수 없습니다.
@@ -24,7 +24,7 @@ bash tools/build_linux.sh
 | Android SDK: `platforms/android-35`, `build-tools/35.0.0` | 35 |
 | Android NDK | r27c |
 | [glslang](https://github.com/KhronosGroup/glslang/releases) | 16.7 |
-| Android SDK Platform-Tools (설치 도구에 담을 adb) | |
+| Android SDK Platform-Tools (설치 도구에 담을 adb) | 배포에 쓴 버전을 릴리스 노트에 적어 두세요 |
 
 설치 도구는 Windows에 들어 있는 .NET Framework 컴파일러로 빌드하므로 따로 받을 것이 없습니다.
 
@@ -42,7 +42,17 @@ python app/build.py <sdk> <ndk> <glslang.exe> out/motion/spv out/app <열쇠.jks
 python app/build_pc.py out/app/fgcontrol.apk <platform-tools> out/release
 ```
 
-2번은 서명 열쇠와 비밀번호 파일이 없으면 새로 만듭니다. **열쇠와 비밀번호는 저장소 밖에 두고 잃어버리지 마세요.** 다른 열쇠로 서명한 앱은 이미 설치된 앱 위에 업데이트할 수 없습니다. 배포본이 설치되어 있다면 먼저 지워야 합니다.
+2번은 서명 열쇠와 비밀번호 파일이 둘 다 없을 때만 새로 만듭니다. 한쪽만 있으면 덮어쓰지 않고 멈춥니다. **열쇠와 비밀번호는 저장소 밖에 두고 잃어버리지 마세요.** 다른 열쇠로 서명한 앱은 이미 설치된 앱 위에 업데이트할 수 없습니다. 배포본이 설치되어 있다면 먼저 지워야 합니다.
+
+### 서명 열쇠 백업
+열쇠(`.jks`)와 비밀번호 파일을 한 쌍으로 백업하세요. 둘 중 하나만 잃어버려도 기존 사용자는 업데이트할 수 없습니다.
+
+- 저장소 밖에, 서로 다른 두 곳(예: 암호화된 외장 드라이브와 비밀번호 관리자 첨부)에 복사해 두세요.
+- 비밀번호 파일은 소유자만 읽을 수 있게 만들어집니다. Windows에서는 파일 속성 → 보안에서 본인 계정만 남기세요.
+- 백업이 실제로 열리는지 가끔 확인하세요. `keytool -list -keystore <열쇠.jks> -storepass:file <비밀번호.txt>`가 목록을 보여 주면 됩니다.
+- 열쇠가 유출되면 같은 열쇠로 서명한 가짜 업데이트를 막을 방법이 없습니다. 그때는 새 열쇠로 다시 배포하고 사용자에게 재설치를 안내해야 합니다.
+
+빌드 산출물의 zip 시각은 고정됩니다. `SOURCE_DATE_EPOCH` 환경 변수(초 단위)를 주면 그 시각을 씁니다. 도구 버전이 같으면 같은 소스에서 같은 APK가 나오는 것을 목표로 합니다.
 
 앱 빌드는 `motion/mplan.py`와 `app/src/Plan.java`가 여러 화면 크기에서 같은 계획을 만드는지도 확인합니다.
 
@@ -52,7 +62,7 @@ python app/build_pc.py out/app/fgcontrol.apk <platform-tools> out/release
 ```bash
 bash tools/test.sh
 ```
-`g++`, JDK 11 이상, Python 3(`numpy`, `Pillow`)이 있어야 합니다. GitHub도 푸시와 PR마다 같은 시험을 돌립니다(`.github/workflows/test.yml`).
+`g++`, JDK 11 이상, Python 3(`numpy`, `Pillow`)이 있어야 합니다. GitHub도 푸시와 PR마다 같은 시험과 리눅스 APK 빌드(셰이더 컴파일·검증 포함)를 돌립니다(`.github/workflows/test.yml`).
 
 기기에서 돌리려면:
 

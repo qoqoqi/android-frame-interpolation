@@ -24,7 +24,7 @@ import java.util.TreeMap;
 public class GamesActivity extends Activity {
     private static final class App {
         String pkg, name;
-        Drawable icon;
+        Drawable icon;  // loaded when the row is first shown, not for every launcher app up front
     }
 
     private final List<App> apps = new ArrayList<>();
@@ -42,7 +42,6 @@ public class GamesActivity extends Activity {
             a.pkg = r.activityInfo.packageName;
             if (a.pkg.equals(getPackageName()) || all.containsKey(a.pkg)) continue;
             a.name = r.activityInfo.applicationInfo.loadLabel(pm).toString();
-            a.icon = r.activityInfo.applicationInfo.loadIcon(pm);
             all.put(a.pkg, a);
         }
         apps.addAll(all.values());
@@ -79,6 +78,13 @@ public class GamesActivity extends Activity {
         public View getView(int i, View old, ViewGroup into) {
             CheckedTextView v = old != null ? (CheckedTextView) old : (CheckedTextView) getLayoutInflater().inflate(android.R.layout.simple_list_item_multiple_choice, into, false);
             final App a = apps.get(i);
+            if (a.icon == null) {
+                try {
+                    a.icon = getPackageManager().getApplicationIcon(a.pkg);
+                } catch (PackageManager.NameNotFoundException e) {  // uninstalled while the list is open
+                    a.icon = getPackageManager().getDefaultActivityIcon();
+                }
+            }
             final int s = Ui.dp(v, 36), p = Ui.dp(v, 20);
             a.icon.setBounds(0, 0, s, s);
             v.setCompoundDrawablesRelative(a.icon, null, null, null);

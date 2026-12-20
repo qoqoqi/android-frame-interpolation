@@ -11,6 +11,8 @@ import android.os.SystemClock;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** The app's settings and its connection to the broker. */
 final class Link {
@@ -19,6 +21,17 @@ final class Link {
     private static volatile IBinder broker;
     private static volatile int shortLives;
     private static Handle handle;
+    // Settings go to the broker in order, but never on the caller's thread: a hung broker must not freeze the UI.
+    private static final ExecutorService SEND = Executors.newSingleThreadExecutor(r -> {
+        final Thread t = new Thread(r, "fg-send");
+        t.setDaemon(true);
+        return t;
+    });
+    private static volatile Bundle lastStatus;
+    private static volatile long lastStatusAt;
+    private static boolean statusBusy;  // guarded by Link.class
+    private static volatile boolean revokeSent;
+    private static volatile long lastRevokeAt;
 
     static void init(Context c) {
         app = c.getApplicationContext();
@@ -35,8 +48,12 @@ final class Link {
                 handle.gone();
                 // it ends right after every start: stop trying until the user asks for it or the app starts anew
                 Starter.ended(SystemClock.elapsedRealtime() - since);
-                shortLives = SystemClock.elapsedRealtime() - since < 60000 ? shortLives + 1 : 0;
-                if (shortLives >= 3) {
+                final boolean giveUp;
+                synchronized (Link.class) {
+                    shortLives = SystemClock.elapsedRealtime() - since < 60000 ? shortLives + 1 : 0;
+                    giveUp = shortLives >= 3;
+                }
+                if (giveUp) {
                     Starter.problem = "연결 프로그램이 계속 멈춰 자동 연결을 중단했습니다.";
                     Starter.note(Starter.problem);
                     return;
@@ -54,7 +71,9 @@ final class Link {
 
     /** The user asked for it: earlier ends of the broker no longer count. */
     static void again() {
-        shortLives = 0;
+        synchronized (Link.class) {
+            shortLives = 0;
+        }
     }
 
     static boolean alive() {
@@ -133,12 +152,34 @@ final class Link {
         b.putBoolean("even", even());
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
-        call(Broker.SET, b);
+        SEND.execute(() -> call(Broker.SET, b));
     }
 
-    /** Without a registration the app has no use for the permission that came with it. Only the broker can take it away. */
+    /** The registration was taken back: remember that the permissions still have to go, even if no broker is running. */
+    static void markRevoke() {
+        revokeSent = false;
+        lastRevokeAt = 0;
+        prefs.edit().putBoolean("revokePending", true).commit();
+    }
+
+    /**
+     * Without a registration the app has no use for the permissions that came with it. Only the broker can take them
+     * away, so this asks whenever one is there until the secure-settings permission is actually gone (the overlay
+     * permission goes in the same breath). Asking is throttled: a permission the user granted by hand in Settings
+     * would otherwise be chased every second.
+     */
     static void tidy(Context c) {
-        if (!Starter.busy && !Starter.enrolled() && Starter.allowed(c)) call(Broker.REVOKE, null);
+        if (Starter.busy || Starter.enrolled()) return;
+        final boolean pending = prefs.getBoolean("revokePending", false);
+        if (!pending && !Starter.allowed(c)) return;
+        if (pending && revokeSent && !Starter.allowed(c)) {
+            prefs.edit().remove("revokePending").apply();
+            revokeSent = false;
+            return;
+        }
+        if (broker == null || SystemClock.elapsedRealtime() - lastRevokeAt < 30000) return;
+        lastRevokeAt = SystemClock.elapsedRealtime();
+        if (call(Broker.REVOKE, null) != null) revokeSent = true;
     }
 
     /** Where the frame rate window is now. */
@@ -155,9 +196,31 @@ final class Link {
         }
     }
 
-    /** Null without a broker. */
+    /** Null without a broker. Blocks; for background threads. */
     static Bundle status() {
         return call(Broker.STATUS, null);
+    }
+
+    /**
+     * The last status fetched, for the UI: fetching happens on a background thread (a hung broker would otherwise
+     * freeze the screen, as a binder call has no timeout), and `done` runs on the main thread when a fresh one lands.
+     */
+    static Bundle statusCached(Runnable done) {
+        final long now = SystemClock.elapsedRealtime();
+        synchronized (Link.class) {
+            if (statusBusy || now - lastStatusAt < 700) return lastStatus;
+            statusBusy = true;
+            lastStatusAt = now;
+        }
+        new Thread(() -> {
+            tidy(app);
+            lastStatus = status();
+            synchronized (Link.class) {
+                statusBusy = false;
+            }
+            if (done != null && app != null) app.getMainExecutor().execute(done);
+        }, "fg-status").start();
+        return lastStatus;
     }
 
     /** What the broker wrote down last, or "". */
@@ -182,8 +245,8 @@ final class Link {
         Parcel d = Parcel.obtain(), r = Parcel.obtain();
         try {
             if (in != null) d.writeBundle(in);
-            b.transact(code, d, r, 0);
-            return code == Broker.STATUS ? r.readBundle(Link.class.getClassLoader()) : null;
+            if (!b.transact(code, d, r, 0)) return null;
+            return code == Broker.STATUS ? r.readBundle(Link.class.getClassLoader()) : new Bundle();  // non-null: it got there
         } catch (RemoteException e) {
             broker = null;
             return null;
