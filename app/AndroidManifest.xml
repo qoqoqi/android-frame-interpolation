@@ -4,8 +4,6 @@
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-  <!-- asked for only when the user wants to be told about new versions outside the app -->
-  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <!-- to hand a new version of this app to the system, which asks the user -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <!-- allowed by the broker; for the touch side of the frame rate window -->

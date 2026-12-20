@@ -78,12 +78,20 @@ final class Adb implements Closeable {
             s.setSoTimeout(10000);
             streams();
             send(CNXN, VERSION, MAX, "host::\0".getBytes(StandardCharsets.UTF_8));
+            boolean tls = false;
+            final boolean registration = ask;  // ask itself is cleared once the key has been offered
             for (; ; ) {
                 read();
-                if (cmd == CNXN) return;
+                // Only the registration (USB, plain) may connect without TLS. The automatic path must not hand shell
+                // commands to whatever local process happens to sit on the port we just checked.
+                if (cmd == CNXN) {
+                    if (!registration && !tls) throw new Refused("the listener did not ask for TLS");
+                    return;
+                }
                 if (cmd == STLS) {
                     send(STLS, TLS_VERSION, 0, new byte[0]);
                     tls(key.getPrivateKey(), (X509Certificate) key.getCertificate());
+                    tls = true;
                 } else if (cmd == AUTH && arg0 == 1 && ask) {
                     send(AUTH, 3, 0, (text((RSAPublicKey) key.getCertificate().getPublicKey()) + " fg-control\0").getBytes(StandardCharsets.UTF_8));
                     s.setSoTimeout(120000);
@@ -118,14 +126,18 @@ final class Adb implements Closeable {
      */
     static int scan() throws InterruptedException {
         final AtomicInteger next = new AtomicInteger(32768), hit = new AtomicInteger();
+        // A local process that accepts and then stays silent costs a second per port; without a deadline the whole
+        // range could take minutes, with wireless debugging left on meanwhile.
+        final long deadline = System.nanoTime() + 5_000_000_000L;
         final Thread[] all = new Thread[4];
         for (int i = 0; i < all.length; ++i) {
             all[i] = new Thread(() -> {
-                for (int p; hit.get() == 0 && (p = next.getAndIncrement()) < 61000; ) if (listens(p)) hit.set(p);
+                for (int p; hit.get() == 0 && System.nanoTime() < deadline && (p = next.getAndIncrement()) < 61000; ) if (listens(p)) hit.set(p);
             });
+            all[i].setDaemon(true);  // a stuck probe must not keep the process (or this call) waiting
             all[i].start();
         }
-        for (Thread t : all) t.join();
+        for (Thread t : all) t.join(Math.max(1, (deadline - System.nanoTime()) / 1_000_000));
         return hit.get();
     }
 
@@ -154,11 +166,13 @@ final class Adb implements Closeable {
         final int id = ++stream;  // the end of the command before may still arrive
         send(OPEN, id, 0, ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8));
         ByteArrayOutputStream all = new ByteArrayOutputStream();
+        final long deadline = System.nanoTime() + 60_000_000_000L;  // the read timeout alone lets a slow sender drip forever
         for (; ; ) {
+            if (System.nanoTime() > deadline) throw new IOException("shell command took too long");
             read();
             if (arg1 != id) continue;
             if (cmd == WRTE) {
-                all.write(data);
+                if (all.size() < 1_000_000) all.write(data, 0, Math.min(data.length, 1_000_000 - all.size()));  // keep draining, keep only the head
                 send(OKAY, id, arg0, new byte[0]);
             } else if (cmd == CLSE) {
                 if (arg0 != 0) send(CLSE, id, arg0, new byte[0]);

@@ -221,7 +221,7 @@ struct Engine : Work {
         return p;
     }
 
-    VkFramebuffer framebuffer(VkImage im) {
+    VkFramebuffer framebuffer(VkImage im, uint32_t w, uint32_t h) {
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = im;
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -233,8 +233,8 @@ struct Engine : Work {
         ci.renderPass = pass;
         ci.attachmentCount = ci.layers = 1;
         ci.pAttachments = &fbViews.back();
-        ci.width = ex.width;
-        ci.height = ex.height;
+        ci.width = w;
+        ci.height = h;
         VkFramebuffer f;
         VK(vkCreateFramebuffer(dev, &ci, nullptr, &f));
         return f;
@@ -398,11 +398,13 @@ struct Engine : Work {
         sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         VK(vkCreateSampler(dev, &sci, nullptr, &smp));
         layouts(nullptr, NT, 128, dsl, pl);
-        // an external image can need up to three descriptors
-        const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256}};
+        // Sets come from: two plans x two parities x ops, the ring, and two per imported
+        // YUV buffer (EXT_MAX of them). Sized well past that sum so adding plan ops
+        // cannot exhaust the pool and abort in set(); the memory cost is trivial.
+        const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4096}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1024}};
         VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;  // those of a forgotten buffer, see forget()
-        dpi.maxSets = 256;
+        dpi.maxSets = 1024;
         dpi.poolSizeCount = 2;
         dpi.pPoolSizes = ps;
         VK(vkCreateDescriptorPool(dev, &dpi, nullptr, &dp));
@@ -507,8 +509,14 @@ struct Engine : Work {
     // (a report from an Odin 3). So the ones not seen for longest are let go, all at once and seldom.
     static constexpr size_t EXT_KEEP = RING + 4, EXT_MAX = 2 * EXT_KEEP;
 
+    Fence lastTake;  // set by ../live: the compare submission, which reads imported buffers too
     void forget() {
-        vkDeviceWaitIdle(dev);  // nothing of the GPU may still read them
+        // Wait only for submissions that can still read the buffers being let go:
+        // the ring frames and the compare. vkDeviceWaitIdle also drained work that
+        // cannot reference them (and stalled the frame path for its whole length).
+        for (auto& f : ring)
+            if (f.busy) reap(f);
+        if (lastTake) wait(lastTake), lastTake.reset();
         std::vector<std::pair<uint64_t, AHardwareBuffer*>> age;
         for (const auto& [b, e] : ext) age.push_back({e.used, b});
         std::sort(age.begin(), age.end());
@@ -603,6 +611,8 @@ struct Engine : Work {
     }
 
     void openWindow(ANativeWindow* win) {
+        // Ask for the fastest common rate; on a slower panel the system clamps this.
+        // (ANativeWindow cannot report the panel's modes, so there is nothing exact to ask for.)
         ANativeWindow_setFrameRate(win, 120, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
         VkAndroidSurfaceCreateInfoKHR asi{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
         asi.window = win;
@@ -636,7 +646,7 @@ struct Engine : Work {
         // WSI guarantees progress when at most n - minImageCount images are held before acquire.
         acquireLimit = n - c.minImageCount + 1;
         done.resize(n);
-        for (auto im : si) fb.push_back(framebuffer(im));
+        for (auto im : si) fb.push_back(framebuffer(im, ex.width, ex.height));
         const VkSemaphoreCreateInfo sm{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         for (auto& s : done) VK(vkCreateSemaphore(dev, &sm, nullptr, &s));
         VkRefreshCycleDurationGOOGLE rc{};
@@ -776,9 +786,13 @@ struct Engine : Work {
     uint32_t window(Frame& f) {
         reap(f);
         uint32_t idx;
-        const VkResult ar = vkAcquireNextImageKHR(dev, sc, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &idx);
-        if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR) DIE("acquire %d", int(ar));
-        return idx;
+        const int64_t deadline = now() + 2000000000ll;  // a stuck compositor should end the process, not hang it
+        for (;;) {
+            const VkResult ar = vkAcquireNextImageKHR(dev, sc, 50000000, f.acquired, VK_NULL_HANDLE, &idx);
+            if (ar == VK_SUCCESS || ar == VK_SUBOPTIMAL_KHR) return idx;
+            if (ar != VK_TIMEOUT && ar != VK_NOT_READY) DIE("acquire %d", int(ar));
+            if (now() > deadline) DIE("acquire timeout");
+        }
     }
 
     // First half of a frame: everything that does not need the full pictures.
@@ -828,12 +842,13 @@ struct Engine : Work {
         const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
         VK(vkBeginCommandBuffer(f.render, &bi));
         sync(f.render, true);
-        const double s = std::min(double(ex.width) / W, double(ex.height) / H);
-        const int32_t vw = int32_t(W * s + .5), vh = int32_t(H * s + .5), x = (int32_t(ex.width) - vw) / 2, y = (int32_t(ex.height) - vh) / 2;
+        const VkExtent2D ext = off ? VkExtent2D{uint32_t(W), uint32_t(H)} : ex;  // off is plan-sized, not window-sized
+        const double s = std::min(double(ext.width) / W, double(ext.height) / H);
+        const int32_t vw = int32_t(W * s + .5), vh = int32_t(H * s + .5), x = (int32_t(ext.width) - vw) / 2, y = (int32_t(ext.height) - vh) / 2;
         VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         ri.renderPass = off ? passOff : pass;
         ri.framebuffer = off ? off : fb[idx];
-        ri.renderArea.extent = ex;
+        ri.renderArea.extent = ext;
         vkCmdBeginRenderPass(f.render, &ri, VK_SUBPASS_CONTENTS_INLINE);
         std::vector<VkClearRect> rect;
         const auto clear = [&](float c) {
@@ -841,7 +856,7 @@ struct Engine : Work {
             if (!rect.empty()) vkCmdClearAttachments(f.render, 1, &a, uint32_t(rect.size()), rect.data());
             rect.clear();
         };
-        if (x || y) rect.push_back({{{0, 0}, ex}, 0, 1});
+        if (x || y) rect.push_back({{{0, 0}, ext}, 0, 1});
         clear(0);
         const VkViewport vp{float(x), float(y), float(vw), float(vh), 0, 1};
         const VkRect2D sc2{{x, y}, {uint32_t(vw), uint32_t(vh)}};

@@ -56,10 +56,18 @@ public class Live {
     // The system puts it back when this process ends, however it ends.
     static void hideBar() {
         try {
-            java.util.Scanner mode = new java.util.Scanner(Runtime.getRuntime().exec(new String[]{"settings", "get", "secure", "navigation_mode"}).getInputStream());
-            if (!mode.hasNext() || !mode.next().equals("2")) return;
+            final Process settings = Runtime.getRuntime().exec(new String[]{"settings", "get", "secure", "navigation_mode"});
+            final String mode;
+            try (java.util.Scanner read = new java.util.Scanner(settings.getInputStream())) {
+                mode = read.hasNext() ? read.next() : "";
+            } finally {
+                settings.destroy();
+            }
+            if (!mode.equals("2")) return;
             bar = area("FEATURE_WINDOW_TOKENS", "Leaf:24:");
-            new SurfaceControl.Transaction().setVisibility(bar, false).apply();
+            try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                t.setVisibility(bar, false).apply();
+            }
             System.out.println("gesture bar hidden until the end");
         } catch (Throwable e) {
             System.out.println("gesture bar stays (" + (e.getCause() != null ? e.getCause() : e) + ")");
@@ -221,19 +229,28 @@ public class Live {
             SurfaceControl.Builder.class.getMethod("setContainerLayer").invoke(b);
             SurfaceControl.Builder.class.getMethod("setCallsite", String.class).invoke(b, "Live");
             root = b.build();
-            SurfaceControl.Transaction t = new SurfaceControl.Transaction();
-            Class<?> tc = SurfaceControl.Transaction.class;
-            tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, root, STACK);
-            t.reparent(copy, root).setVisibility(copy, true).setVisibility(root, true);  // the copy starts without a parent, off screen
-            Rect r = new Rect(0, 0, W, H);
-            tc.getMethod("setDisplaySurface", IBinder.class, Surface.class).invoke(t, d, in);
-            tc.getMethod("setDisplayProjection", IBinder.class, int.class, Rect.class, Rect.class).invoke(t, d, 0, r, r);
-            tc.getMethod("setDisplayLayerStack", IBinder.class, int.class).invoke(t, d, STACK);
-            t.apply();
+            try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                Class<?> tc = SurfaceControl.Transaction.class;
+                tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, root, STACK);
+                t.reparent(copy, root).setVisibility(copy, true).setVisibility(root, true);  // the copy starts without a parent, off screen
+                Rect r = new Rect(0, 0, W, H);
+                tc.getMethod("setDisplaySurface", IBinder.class, Surface.class).invoke(t, d, in);
+                tc.getMethod("setDisplayProjection", IBinder.class, int.class, Rect.class, Rect.class).invoke(t, d, 0, r, r);
+                tc.getMethod("setDisplayLayerStack", IBinder.class, int.class).invoke(t, d, STACK);
+                t.apply();
+            }
             token = d;
             System.out.println("mirror: SurfaceFlinger, " + (apps != null ? "apps only" : "whole screen"));
         } catch (Throwable e) {
             Throwable c = e.getCause() != null ? e.getCause() : e;
+            // Take the half-built copy away before the fallback makes its own, so the two cannot both be live.
+            try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                if (copy != null) t.reparent(copy, null);
+                if (root != null) t.reparent(root, null);
+                t.apply();
+            } catch (Throwable ignored) {  // it was never shown
+            }
+            copy = root = null;
             System.out.println("mirror: DisplayManager (" + c + ")");
             vd = (VirtualDisplay) DisplayManager.class
                     .getMethod("createVirtualDisplay", String.class, int.class, int.class, int.class, Surface.class)
@@ -242,6 +259,10 @@ public class Live {
     }
 
     public static void main(String[] a) throws Throwable {
+        if (a.length < 4) {
+            System.out.println("usage: Live <dir> <seconds> <lead> <mode> [dump file]");
+            System.exit(2);
+        }
         Looper.prepareMainLooper();
         try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(a[0] + "/plan.bin", "r")) {
             f.seek(8);
@@ -260,21 +281,22 @@ public class Live {
         SurfaceControl.Builder b = new SurfaceControl.Builder().setName("fg_live").setBufferSize(W, H).setFormat(PixelFormat.RGBA_8888).setOpaque(true);
         SurfaceControl.Builder.class.getMethod("setCallsite", String.class).invoke(b, "Live");
         sc = b.build();
-        SurfaceControl.Transaction t = new SurfaceControl.Transaction();
-        Class<?> tc = SurfaceControl.Transaction.class;
-        tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, sc, DISPLAY);
-        // without this Android drops touches that pass through a layer of another app ("untrusted touch")
-        tc.getMethod("setTrustedOverlay", SurfaceControl.class, boolean.class).invoke(t, sc, true);
-        findApps();
-        // right above the apps: system bars, volume and notifications are not in the copy, so they have to stay visible
-        if (apps != null) tc.getMethod("setRelativeLayer", SurfaceControl.class, SurfaceControl.class, int.class).invoke(t, sc, apps, 1);
-        else {
-            // Keeps it out of a mirror of the whole screen. Not used otherwise: the display driver of the Retroid Pocket Nova
-            // takes a full-screen layer with this flag for its rounded-corner mask and shows black instead.
-            tc.getMethod("setSkipScreenshot", SurfaceControl.class, boolean.class).invoke(t, sc, true);
-            t.setLayer(sc, 0x7ffffff0);
+        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+            Class<?> tc = SurfaceControl.Transaction.class;
+            tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, sc, DISPLAY);
+            // without this Android drops touches that pass through a layer of another app ("untrusted touch")
+            tc.getMethod("setTrustedOverlay", SurfaceControl.class, boolean.class).invoke(t, sc, true);
+            findApps();
+            // right above the apps: system bars, volume and notifications are not in the copy, so they have to stay visible
+            if (apps != null) tc.getMethod("setRelativeLayer", SurfaceControl.class, SurfaceControl.class, int.class).invoke(t, sc, apps, 1);
+            else {
+                // Keeps it out of a mirror of the whole screen. Not used otherwise: the display driver of the Retroid Pocket Nova
+                // takes a full-screen layer with this flag for its rounded-corner mask and shows black instead.
+                tc.getMethod("setSkipScreenshot", SurfaceControl.class, boolean.class).invoke(t, sc, true);
+                t.setLayer(sc, 0x7ffffff0);
+            }
+            t.setVisibility(sc, true).apply();
         }
-        t.setVisibility(sc, true).apply();
 
         Surface in = open(a[0], new Surface(sc), a[2].equals("auto") ? 1 : Integer.parseInt(a[2]), a[2].equals("auto") ? 3 : Integer.parseInt(a[2]), a[3].startsWith("bypass"), a[3].endsWith("-trace") || System.getenv("FG_TRACE") != null);
         mirror(in);
@@ -282,14 +304,18 @@ public class Live {
         if (a[3].endsWith("-watch")) {
             Thread watch = new Thread(() -> {
                 java.util.Scanner lines = new java.util.Scanner(System.in, "UTF-8");
+                int hudFails = 0;
                 while (lines.hasNextLine()) {
+                    final String[] s = lines.nextLine().split(" ");
                     try {
-                        String[] s = lines.nextLine().split(" ");
                         if (s[0].equals("HZ")) refresh(Double.parseDouble(s[1]));
-                        else hud(s);
-                    } catch (Throwable e) {  // the picture matters more
+                        else {
+                            hud(s);
+                            hudFails = 0;
+                        }
+                    } catch (Throwable e) {  // the picture matters more; one bad line must not end the window for good
                         System.out.println("frame rate window: " + (e.getCause() != null ? e.getCause() : e));
-                        hudOff = true;
+                        if (!s[0].equals("HZ") && ++hudFails >= 5) hudOff = true;
                     }
                 }
                 System.exit(0);
@@ -299,11 +325,14 @@ public class Live {
         }
         run(Double.parseDouble(a[1]), a.length > 4 ? a[4] : null);
         if (vd != null) vd.release();
-        if (root != null) new SurfaceControl.Transaction().reparent(copy, null).reparent(root, null).apply();
+        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+            if (root != null) t.reparent(copy, null).reparent(root, null);
+            t.reparent(sc, null);
+            if (hud != null) t.reparent(hud, null);
+            if (bar != null) t.setVisibility(bar, true);
+            t.apply();
+        }
         if (token != null) control.getMethod(control == SurfaceControl.class ? "destroyDisplay" : "destroyVirtualDisplay", IBinder.class).invoke(null, token);
-        new SurfaceControl.Transaction().reparent(sc, null).apply();
-        if (hud != null) new SurfaceControl.Transaction().reparent(hud, null).apply();
-        if (bar != null) new SurfaceControl.Transaction().setVisibility(bar, true).apply();
         for (Object organizer : organizers) organizer.getClass().getMethod("unregisterOrganizer").invoke(organizer);
         System.exit(0);
     }

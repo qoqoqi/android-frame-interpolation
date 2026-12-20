@@ -6,3 +6,6 @@ __pycache__/
 *.jks
 *.keystore
 password*.txt
+*.key
+*password*
+*secret*

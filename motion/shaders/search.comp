@@ -16,6 +16,15 @@ const int N = FIXED_N;
 #endif
 
 mediump float raw(vec2 v) {
+    // Samples outside the picture read the clamped edge, which can make a vector
+    // pointing out of the frame look artificially cheap at the border. Charge for
+    // how far the two sample centres sit outside, about lam per pixel, capped so
+    // the stored cost stays comparable for the cut/synth thresholds.
+    vec2 size = vec2(pc.i[0].zw);
+    vec2 ca = centre + pc.f[1].x * v, cb = centre + pc.f[1].y * v;
+    vec2 outside = max(-ca, vec2(0.0)) + max(ca - (size - 1.0), vec2(0.0)) +
+               max(-cb, vec2(0.0)) + max(cb - (size - 1.0), vec2(0.0));
+    mediump float pen = mediump(min(0.002 * (outside.x + outside.y), 0.05));
     float st = pc.f[0].w, o = -0.5 * float(N - 1) * st;
     vec2 pa = (centre + pc.f[1].x * v + o) * inv, pb = (centre + pc.f[1].y * v + o) * inv, d = st * inv;
 #ifdef PACKED  // N = 4, stride 4; T0, T1 from pack.comp
@@ -25,7 +34,7 @@ mediump float raw(vec2 v) {
         mediump vec4 a = textureLod(T0, pa + o, 0.0), b = textureLod(T1, pb + o, 0.0);
         t += abs(a - b);
     }
-    return dot(t, vec4(1.0 / 16.0));
+    return dot(t, vec4(1.0 / 16.0)) + pen;
 #else
     mediump float s = 0.0;
     for (int y = 0; y < N; ++y)
@@ -34,7 +43,7 @@ mediump float raw(vec2 v) {
             mediump float a = textureLod(T0, pa + k, 0.0).r, b = textureLod(T1, pb + k, 0.0).r;
             s += abs(a - b);
         }
-    return s / float(N * N);
+    return s / float(N * N) + pen;
 #endif
 }
 
@@ -46,7 +55,7 @@ void main() {
     float lam = pc.f[1].z, lamP = pc.f[1].w, cap = pc.f[3].x;
     vec2 base = vec2(0.0), buv = centre * pc.f[0].y / (pc.f[0].x * vec2(pc.i[1].xy));
     if (pc.i[1].z != 0) base = textureLod(T2, buv, 0.0).xy * pc.f[0].z;
-    mediump float r0 = raw(vec2(0.0)), rb = raw(base);
+    mediump float r0 = raw(vec2(0.0)), rb = base == vec2(0.0) ? r0 : raw(base);
     if (pc.f[3].z > 0.0) {
         float part = mix(1.0, pc.f[3].w, clamp(r0 * pc.f[3].z - 0.5, 0.0, 1.0));
         lam *= part;
@@ -73,7 +82,11 @@ void main() {
         }
     }
     float step = pc.f[2].x;
-    for (int it = 0; it < pc.i[2].z; ++it, step *= 0.5) {
+    // Exact early exit: every refine candidate costs at least lamP * (smallest step),
+    // so if the zero vector already beats that, no candidate can ever win.
+    const bool settled = v == vec2(0.0) && pc.i[2].z > 0 &&
+                         best <= lamP * step / float(1 << max(pc.i[2].z - 1, 0));
+    for (int it = 0; it < pc.i[2].z && !settled; ++it, step *= 0.5) {
         vec2 c0 = v;
         for (int k = 0; k < 9; ++k) {
             if (k == 4) continue;

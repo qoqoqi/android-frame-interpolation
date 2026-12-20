@@ -104,7 +104,7 @@ struct Live : Engine {
         if (!offFb) {
             offImg.w = W, offImg.h = H;
             image(offImg, true);
-            offFb = framebuffer(offImg.im);
+            offFb = framebuffer(offImg.im, uint32_t(W), uint32_t(H));
         }
         Frame& f = ring[head];
         reap(f);
@@ -198,10 +198,11 @@ struct Live : Engine {
         vkGetPhysicalDeviceProperties2(pd, &p2);
         const bool add = sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT && sg.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT && !std::getenv("FG_PLAIN");
         cpipe = pipeline(load(add ? "take.spv" : "take_plain.spv"), cpl);
-        const VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 128}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128}};
+        // Two sets per imported buffer per plan (EXT_MAX buffers): sized past that sum.
+        const VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256}};
         VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         di.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;  // see Engine::forget()
-        di.maxSets = 128;
+        di.maxSets = 256;
         di.poolSizeCount = 3;
         di.pPoolSizes = ps;
         VK(vkCreateDescriptorPool(dev, &di, nullptr, &cdp));
@@ -317,6 +318,7 @@ struct Live : Engine {
             batch.at.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
         }
         cfence = joined();
+        lastTake = cfence;  // forget() waits for this before freeing imported buffers
         submit();  // not with the frames after it: the answer would wait for them
     }
 
@@ -328,6 +330,25 @@ struct Live : Engine {
         times(RING + 1, ms);
         check.push_back(ms[1]);
         return *changed;
+    }
+
+    // Zero the history image (the keep op's output) after a wasted early frame:
+    // zero vectors are harmless history candidates, a duplicate pair's are not.
+    void clearHistory() {
+        for (const auto& o : ops) {
+            if (o.type || kernels.at(size_t(o.kernel)) != "keep") continue;
+            const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+            VK(vkBeginCommandBuffer(ccb, &bi));
+            const VkClearColorValue zero{};
+            vkCmdClearColorImage(ccb, img[size_t(o.out)].im, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &RNG);
+            sync(ccb);
+            VK(vkEndCommandBuffer(ccb));
+            batch.cb.push_back(ccb);
+            const Fence done = joined();
+            submit();  // same queue: lands before the next motion search reads it
+            wait(done);  // ccb is recorded again by the next take(); duplicates are rare, so waiting is cheap
+            return;
+        }
     }
 
     void swap() {
@@ -575,6 +596,7 @@ struct Live : Engine {
             if (sift.hold(s, r, diff, uint32_t(cells()))) {
                 ++same;
                 wasted += early;
+                if (early) clearHistory();  // its motion pass overwrote the history with a duplicate pair
                 report();
                 continue;
             }

@@ -38,13 +38,14 @@ import java.util.concurrent.TimeUnit;
 public class Starter extends JobService {
     private static final String WIRELESS = "adb_wifi_enabled", TAG = "fgcontrol";
     static volatile String problem = "", step = "";  // step: what the user can do while it is busy
-    private static final Object LOCK = new Object();
+    private static final Object LOCK = new Object(), WIRELESS_LOCK = new Object();  // the latter only around the short setting writes
     private static long began, off;  // off: when we last switched wireless debugging off
     static volatile boolean busy, enrolling;
     private static volatile boolean died;  // the log of the last broker may say why
 
     /** After a boot, and whenever the broker is gone. Waits for Wi-Fi by itself. */
     static void schedule(Context c) {
+        tidyWireless(c);
         if (!enrolled() || !Link.auto()) return;
         c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(1, new ComponentName(c, Starter.class))
                 .setRequiredNetwork(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build())
@@ -53,6 +54,22 @@ public class Starter extends JobService {
 
     static boolean enrolled() {
         return Link.prefs.getBoolean("enrolled", false);
+    }
+
+    /**
+     * Wireless debugging we switched on and never switched off because the app ended in the middle. An attempt takes
+     * a minute or so; anything older than that is not an attempt any more, so it goes off again. What the user
+     * switched on themselves has no mark of ours and is left alone.
+     */
+    static void tidyWireless(Context c) {
+        synchronized (WIRELESS_LOCK) {
+            if (busy || enrolling || !Link.prefs.getBoolean("wireless", false)) return;
+            final long at = Link.prefs.getLong("wirelessAt", 0);
+            if (at != 0 && System.currentTimeMillis() - at < 300000) return;  // a recent attempt may still be cleaning up
+            if (allowed(c) && setting(c, WIRELESS) == 1) Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
+            Link.prefs.edit().remove("wireless").remove("wirelessAt").commit();
+            note("남아 있던 무선 디버깅을 끔");
+        }
     }
 
     public static class Boot extends BroadcastReceiver {
@@ -78,6 +95,7 @@ public class Starter extends JobService {
         synchronized (Starter.class) {
             if (Link.alive()) return true;
             if (enrolling) return false;
+            tidyWireless(c);  // left on by an attempt that died long ago: that one is not ours to keep
             busy = true;
             begin("연결 시작");
             boolean mine = Link.prefs.getBoolean("wireless", false);  // left on when the app was ended in the middle
@@ -88,8 +106,10 @@ public class Starter extends JobService {
                 if (!wifi(c)) throw new IllegalStateException("와이파이에 연결되어 있지 않습니다.");
                 if (setting(c, WIRELESS) != 1) {
                     mine = true;
-                    Link.prefs.edit().putBoolean("wireless", true).commit();
-                    Settings.Global.putInt(c.getContentResolver(), WIRELESS, 1);
+                    synchronized (WIRELESS_LOCK) {
+                        Link.prefs.edit().putBoolean("wireless", true).putLong("wirelessAt", System.currentTimeMillis()).commit();
+                        Settings.Global.putInt(c.getContentResolver(), WIRELESS, 1);
+                    }
                 }
                 final int port = port(c);
                 try (Adb a = new Adb(c, port, false)) {
@@ -112,8 +132,10 @@ public class Starter extends JobService {
                 return false;
             } finally {
                 if (mine && allowed(c)) {
-                    Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
-                    Link.prefs.edit().remove("wireless").apply();
+                    synchronized (WIRELESS_LOCK) {
+                        Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
+                        Link.prefs.edit().remove("wireless").remove("wirelessAt").apply();
+                    }
                     off = now();
                 }
                 busy = false;
@@ -124,7 +146,11 @@ public class Starter extends JobService {
     /** Once, with the help of a PC (start.py --auto): the daemon listens on `port` and asks the user about our key. */
     static void enroll(Context c, int port) {
         // The PC has just restarted the daemon. A broker that ran ended with it, and then we are already connecting again: that gives way.
-        enrolling = true;
+        // Claimed before the long lock below, so a second request cannot slip in while the first waits for it.
+        synchronized (LOCK) {
+            if (enrolling) return;
+            enrolling = true;
+        }
         synchronized (Starter.class) {
             busy = true;
             begin("등록 시작");
@@ -136,7 +162,7 @@ public class Starter extends JobService {
                     a.shell("touch /data/local/tmp/fg_refused");
                     throw new IllegalStateException("기기가 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요.");
                 }
-                Link.prefs.edit().putBoolean("enrolled", true).commit();
+                Link.prefs.edit().putBoolean("enrolled", true).remove("revokePending").commit();
                 a.shell("touch /data/local/tmp/fg_enrolled");
                 problem = "";
                 note("등록됨");
@@ -174,8 +200,11 @@ public class Starter extends JobService {
             try {
                 Adb.forget(c);
                 if (Link.prefs.getBoolean("wireless", false) && allowed(c)) Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
-                Link.prefs.edit().remove("wireless").remove("enrolled").commit();
+                Link.prefs.edit().remove("wireless").remove("wirelessAt").remove("enrolled").commit();
                 problem = "";
+                // Only the broker can take the permissions back. If it is not running now, the mark stays and the
+                // next broker to connect is asked (Link.tidy), instead of the permissions staying for good.
+                Link.markRevoke();
                 Link.tidy(c);
             } catch (Exception e) {
                 Log.w(TAG, "withdraw", e);
@@ -184,8 +213,13 @@ public class Starter extends JobService {
         }
     }
 
+    /** For a path inside a shell command: the system picks the path, but a space in it must not break the command. */
+    static String quoted(String path) {
+        return "'" + path.replace("'", "'\\''") + "'";
+    }
+
     private static String command(Context c) {
-        final String apk = c.getApplicationInfo().sourceDir;
+        final String apk = quoted(c.getApplicationInfo().sourceDir);
         return "CLASSPATH=" + apk + " setsid app_process / --nice-name=fg_broker " + Broker.PKG + ".Broker " + apk + " </dev/null >" + Broker.DIR + ".log 2>&1 & sleep 1";
     }
 
