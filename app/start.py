@@ -7,7 +7,8 @@ app's own external folder; the intent that wakes the app authorizes nothing, sin
 import sys, subprocess, time, secrets
 adb = [sys.argv[1], '-s', sys.argv[2]]
 P, LOG, DONE = 'local.fg.control', '/data/local/tmp/fg_control.log', '/data/local/tmp/fg_enrolled'
-TOKEN = f'/sdcard/Android/data/{P}/files/enroll-token'
+FILES = f'/sdcard/Android/data/{P}/files'
+TOKEN, RESULT = f'{FILES}/enroll-token', f'{FILES}/enroll-result'
 shell = lambda c: subprocess.run([*adb, 'shell', c], capture_output=True, text=True, encoding='utf-8').stdout.strip()
 
 def restart(*mode):
@@ -22,14 +23,21 @@ if '--auto' in sys.argv[3:]:
     shell(f'rm -f {DONE}')
     restart('tcpip', '5555')
     try:
-        shell(f"mkdir -p /sdcard/Android/data/{P}/files; printf '5555 {secrets.token_hex(32)}' > {TOKEN}")
+        # the app makes its own folder when it opens; one the shell made first might not be the app's to delete in
+        shell(f'rm -f {RESULT}; am start -n {P}/.MainActivity; for i in 1 2 3 4 5 6 7 8 9 10; do [ -d {FILES} ] && break; sleep 0.5; done; mkdir -p {FILES}')
+        shell(f"printf '5555 {secrets.token_hex(32)}' > {TOKEN}")
         shell(f'am start -n {P}/.MainActivity --ei enroll 5555')
         print('look at the device: "always allow from this computer" (fg-control), then allow', flush=True)
         end = time.time() + 125
+        why = ''
         while not shell(f'ls {DONE}') and time.time() < end:
+            why = shell(f'cat {RESULT} 2>/dev/null')
+            if why and why != 'started':
+                print(f'the app turned the registration token down: {why}')
+                break
             time.sleep(1)
         ok = bool(shell(f'ls {DONE}'))
-        shell(f'rm -f {DONE} {TOKEN}')
+        shell(f'rm -f {DONE} {TOKEN} {RESULT}')
     finally:
         restart('usb')
     print('registered' if ok else 'not registered')

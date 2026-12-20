@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Starter.prepareFolder(this);
         Ui.window(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);

@@ -44,6 +44,7 @@ public class Starter extends JobService {
     private static final Object LOCK = new Object(), WIRELESS_LOCK = new Object();  // the latter only around the short setting writes
     private static long began, off;  // off: when we last switched wireless debugging off
     static volatile boolean busy, enrolling;
+    private static final java.util.concurrent.atomic.AtomicBoolean revoking = new java.util.concurrent.atomic.AtomicBoolean();
     private static volatile boolean died;  // the log of the last broker may say why
 
     /** After a boot, and whenever the broker is gone. Waits for Wi-Fi by itself. */
@@ -149,8 +150,9 @@ public class Starter extends JobService {
     /**
      * The PC tool woke the app to register. The intent that woke it proves nothing (this activity is exported, so any
      * app can send it), so registration starts only with a token file the tool wrote over adb shell into this app's
-     * own external folder, where no other app can write. The token is good for two minutes and one use; whoever
-     * removes the file is the one who may use it. A valid token also allows registering again, for a device that
+     * own external folder, where no other app can write (minSdk 31: scoped storage). What authorizes is being able
+     * to write there, which only adb shell and this app can; the random value only makes a stray file unlikely to
+     * pass. The token is good for two minutes and one use; whoever removes the file is the one who may use it. A valid token also allows registering again, for a device that
      * forgot our key.
      */
     static void wakeEnroll(Context c) {
@@ -161,32 +163,59 @@ public class Starter extends JobService {
         }).start();
     }
 
-    /** The port from a fresh token file, or 0. The file is removed either way, so a token cannot be used twice. */
+    /**
+     * The port from a fresh token file, or 0. The file is removed either way, so a token cannot be used twice. Why it
+     * was refused goes into enroll-result next to it, which the PC tool reads over adb shell: without that, the tool
+     * would wait two minutes and then blame the system dialog.
+     */
     private static int takeToken(Context c) {
+        final File dir = c.getExternalFilesDir(null);
+        if (dir == null) return 0;
+        final File f = new File(dir, "enroll-token");
+        String why;
         try {
-            final File dir = c.getExternalFilesDir(null);
-            if (dir == null) return 0;
-            final File f = new File(dir, "enroll-token");
-            if (!f.isFile()) return 0;
-            if (f.length() > 128) {  // a token is 70 bytes; anything else is not ours to read
+            if (!f.isFile()) {
+                why = "no-token";
+            } else if (f.length() > 128) {  // a token is 69 bytes; anything else is not ours to read
                 f.delete();
-                return 0;
+                why = "bad";
+            } else {
+                final long age = System.currentTimeMillis() - f.lastModified();
+                final String[] parts = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim().split(" ");
+                if (!f.delete()) why = "undeletable";
+                else if (age < 0 || age > 120000) why = "stale";
+                else if (parts.length != 2 || !parts[1].matches("[0-9a-f]{64}") || !parts[0].matches("[0-9]{1,5}")) why = "bad";
+                else {
+                    final int port = Integer.parseInt(parts[0]);
+                    if (port > 0 && port < 65536) {
+                        result(dir, "started");
+                        return port;
+                    }
+                    why = "bad";
+                }
             }
-            final long age = System.currentTimeMillis() - f.lastModified();
-            final String[] parts = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim().split(" ");
-            if (!f.delete()) return 0;
-            if (age < 0 || age > 120000) {
-                note("오래된 등록 토큰 버림");
-                return 0;
-            }
-            if (parts.length != 2 || parts[1].length() != 64) return 0;
-            for (int i = 0; i < parts[1].length(); ++i) if ("0123456789abcdef".indexOf(parts[1].charAt(i)) < 0) return 0;
-            final int port = Integer.parseInt(parts[0]);
-            return port > 0 && port < 65536 ? port : 0;
         } catch (Exception e) {
-            note("등록 토큰 확인 실패: " + chain(e));
-            return 0;
+            why = "error " + chain(e);
         }
+        note("등록 토큰 거절: " + why);
+        result(dir, why);
+        return 0;
+    }
+
+    private static void result(File dir, String s) {
+        try {
+            Files.write(new File(dir, "enroll-result").toPath(), s.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            Log.w(TAG, "enroll-result", e);
+        }
+    }
+
+    /**
+     * Makes the app's external folder, so that the PC tool writes its token into a folder the app owns. A folder made
+     * first by the shell (mkdir -p) may end up as the shell's, and then the app could not delete the token.
+     */
+    static void prepareFolder(Context c) {
+        new Thread(() -> c.getExternalFilesDir(null)).start();
     }
 
     /** Once, with the help of a PC (start.py --auto): the daemon listens on `port` and asks the user about our key. */
@@ -272,8 +301,14 @@ public class Starter extends JobService {
             if (Link.prefs.getBoolean("revokePending", false)) Link.prefs.edit().remove("revokePending").apply();
             return;
         }
-        if (!Link.prefs.getBoolean("revokePending", false)) return;
-        new Thread(() -> Link.tidy(c)).start();  // asking the broker blocks
+        if (!Link.prefs.getBoolean("revokePending", false) || !revoking.compareAndSet(false, true)) return;
+        new Thread(() -> {  // asking the broker blocks; one at a time, however often the app comes to the front
+            try {
+                Link.tidy(c);
+            } finally {
+                revoking.set(false);
+            }
+        }).start();
     }
 
     /** For a path inside a shell command: the system picks the path, but a space in it must not break the command. */

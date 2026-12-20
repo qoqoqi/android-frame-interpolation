@@ -118,7 +118,7 @@ class Device
 
 class SetupWindow : Form
 {
-    const string Package = "local.fg.control", Log = "/data/local/tmp/fg_control.log", Done = "/data/local/tmp/fg_enrolled", Refused = "/data/local/tmp/fg_refused", Token = "/sdcard/Android/data/" + Package + "/files/enroll-token";
+    const string Package = "local.fg.control", Log = "/data/local/tmp/fg_control.log", Done = "/data/local/tmp/fg_enrolled", Refused = "/data/local/tmp/fg_refused", Files = "/sdcard/Android/data/" + Package + "/files", Token = Files + "/enroll-token", Result = Files + "/enroll-result";
     static readonly string Here = AppDomain.CurrentDomain.BaseDirectory;
     readonly string adb = FindAdb();
     readonly int version = int.Parse(Encoding.ASCII.GetString(Resource("version")));
@@ -414,6 +414,15 @@ class SetupWindow : Form
         }
     }
 
+    /** Why the app turned the registration token down (Starter.takeToken writes the reason). */
+    static string TokenProblem(string why)
+    {
+        if (why == "no-token") return "앱이 등록 토큰을 찾지 못했습니다. 앱과 설치 도구가 같은 묶음의 것인지 확인하고 다시 시도하세요.";
+        if (why == "undeletable") return "앱이 등록 토큰을 지우지 못했습니다. 앱을 한 번 열었다 닫은 뒤 다시 시도하세요. 계속되면 진단 정보를 보내 주세요.";
+        if (why == "stale") return "등록 토큰이 너무 오래됐습니다. 기기 시계가 맞는지 확인하고 다시 시도하세요.";
+        return "앱이 등록 토큰을 받아들이지 않았습니다(" + why + "). 다시 시도하세요.";
+    }
+
     // The daemon has to listen on the network for a moment so that the app on the device can reach it.
     string Register(string serial)
     {
@@ -428,21 +437,25 @@ class SetupWindow : Form
             // where other apps cannot write. The app checks it, deletes it, and only then registers.
             var token = new byte[32];
             using (var rng = new RNGCryptoServiceProvider()) rng.GetBytes(token);
-            Shell(serial, "mkdir -p /sdcard/Android/data/" + Package + "/files; printf '5555 " + BitConverter.ToString(token).Replace("-", "").ToLowerInvariant() + "' > " + Token, 10);
+            // The app makes its own folder when it opens; a folder the shell made first might not be the app's to delete in.
+            Shell(serial, "rm -f " + Result + "; am start --display 0 -n " + Package + "/.MainActivity; for i in 1 2 3 4 5 6 7 8 9 10; do [ -d " + Files + " ] && break; sleep 0.5; done; mkdir -p " + Files, 15);
+            Shell(serial, "printf '5555 " + BitConverter.ToString(token).Replace("-", "").ToLowerInvariant() + "' > " + Token, 10);
             if (!Shell(serial, "ls " + Token + " 2>/dev/null", 10).Contains(Token)) return "기기에 등록 토큰을 쓰지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.";
             Shell(serial, "am start --display 0 -n " + Package + "/.MainActivity --ei enroll 5555", 15);
             for (var end = DateTime.Now.AddSeconds(125); !ok && !refused && DateTime.Now < end; System.Threading.Thread.Sleep(1000))
             {
-                var there = Shell(serial, "ls " + Done + " " + Refused + " 2>/dev/null", 10);
+                var there = Shell(serial, "ls " + Done + " " + Refused + " 2>/dev/null; echo R=$(cat " + Result + " 2>/dev/null)", 10);
                 ok = there.Contains(Done);
                 refused = there.Contains(Refused);
+                var r = Regex.Match(there, "R=(.*)").Groups[1].Value.Trim();
+                if (!ok && !refused && r.Length > 0 && r != "started") return TokenProblem(r);
             }
         }
         finally
         {
             Adb(serial, "usb", 15);
             Back(serial);
-            Shell(serial, "rm -f " + Done + " " + Refused + " " + Token, 10);
+            Shell(serial, "rm -f " + Done + " " + Refused + " " + Token + " " + Result, 10);
         }
         if (Shell(serial, "echo P=$(getprop service.adb.tcp.port)", 10).Contains("P=5555")) return "디버깅 포트를 닫지 못했습니다. 기기를 다시 시작해 주세요.";
         if (refused) return "기기가 앱에 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요. 등록하지 않아도 '지금 USB로 연결'로 쓸 수 있습니다.";
