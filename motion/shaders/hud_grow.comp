@@ -15,7 +15,9 @@ void main() {
             if (x >= -2) density = max(density, (column[0]+column[1]+column[2])/3.);
         }
     }
-    vec4 orig = textureLod(T1, p, 0.);
+    // The cut grid rounds up independently. Keep its global flag discrete.
+    vec4 orig = textureLod(T1, p * pc.f[0].xy, 0.);
+    if (all(equal(g, ivec2(0)))) orig.x = texelFetch(T1, ivec2(0), 0).x;
     orig.y = clamp((density-.08)/.14, 0., 1.)*clamp((activity/45.-.08)/.14, 0., 1.);
     imageStore(O0, g, orig);
 }

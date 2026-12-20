@@ -140,7 +140,10 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         mask = image(RGBA16F, dw, dh)
         ops.append(Dispatch('hud_stroke', aw, ah, [*luma, OC], stroke, [aw, ah]))
         ops.append(Dispatch('hud_reduce', dw, dh, [stroke], reduced, [dw, dh]))
-        ops.append(Dispatch('hud_grow', dw, dh, [reduced, OC], mask, [dw, dh]))
+        ops.append(Dispatch('hud_grow', dw, dh, [reduced, OC], mask, [dw, dh],
+                            [4 * dw / (Sl[0] * gw), 4 * dh / (Sl[0] * gh)]))
+        # The HUD path uses the otherwise unused occlusion scale for its 4x4 grid.
+        ouv = aw / (4 * dw), ah / (4 * dh)
         OC = mask
     ops.append(Dispatch('hud_synth' if hud else 'synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut) and not occl), int(light)],
                         [aw / (Sl[0] * gw), ah / (Sl[0] * gh), 1 / aw, 1 / ah, *ouv, occl_k, gate0, gate1, gate_floor, static, static_floor, detail, soft, around, fb_b]))

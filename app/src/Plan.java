@@ -104,16 +104,20 @@ final class Plan {
         run(CUT, 8, 8 * fh, new int[]{v, luma[0][0], luma[1][0]}, cut, true, new int[]{20, 12, fw, fh, S[0]}, .05, .5);
         mark("occlusion");
         int mask = cut;
+        double maskX = 1, maskY = 1;
         if (hud) {
             final int dw = (w[0] + 3) / 4, dh = (h[0] + 3) / 4;
             final int stroke = image(RGBA8, w[0], h[0]), reduced = image(RGBA8, dw, dh);
             mask = image(RGBA16F, dw, dh);
             run(STROKE, w[0], h[0], new int[]{luma[0][0], luma[1][0], cut}, stroke, true, new int[]{w[0], h[0]});
             run(REDUCE, dw, dh, new int[]{stroke}, reduced, true, new int[]{dw, dh});
-            run(GROW, dw, dh, new int[]{reduced, cut}, mask, true, new int[]{dw, dh});
+            run(GROW, dw, dh, new int[]{reduced, cut}, mask, true, new int[]{dw, dh},
+                    4. * dw / (S[0] * fw), 4. * dh / (S[0] * fh));
+            maskX = w[0] / (4. * dw);
+            maskY = h[0] / (4. * dh);
         }
         run(hud ? HUD_SYNTH : SYNTH, W, H, new int[]{a, b, v, mask}, out, true, new int[]{W, H, 0, 1, 1, light ? 1 : 0},
-                w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], 1, 1, .06, .45, .4, 1e-3, 0, .1, 0, 2, .75, 1);
+                w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], maskX, maskY, .06, .45, .4, 1e-3, 0, .1, 0, 2, .75, 1);
         mark("synthesis");
         run(KEEP, fw, fh, new int[]{v}, history, true, new int[]{fw, fh}, 0, 0, S[0]);
         mark("history");

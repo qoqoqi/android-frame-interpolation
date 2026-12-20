@@ -1,4 +1,4 @@
-"""GPU checks for the three HUD passes. Requires numpy and moderngl (OpenGL 4.5)."""
+"""GPU checks for HUD detection and synthesis. Requires numpy and moderngl (OpenGL 4.5)."""
 from pathlib import Path
 import struct
 import sys
@@ -21,6 +21,64 @@ class HudTest(unittest.TestCase):
             if light:
                 self.assertEqual(plan, mplan.build(1919, 1079, light=True, hud=True))
 
+    def test_grid_alignment(self):
+        for w, h in [(2412, 1084), (2208, 1768), (1084, 2412), (1920, 1080), (3840, 2160)]:
+            plan = mplan.build(w, h, hud=True)
+            ops = {op.kernel: op for op in plan.ops if isinstance(op, mplan.Dispatch)}
+            grow, synth = ops['hud_grow'], ops['hud_synth']
+            for axis in (0, 1):
+                analysis = ops['hud_stroke'].i[axis]
+                self.assertAlmostEqual(synth.f[4+axis] * grow.i[axis] * 4, analysis)
+                self.assertAlmostEqual(grow.f[axis] * synth.f[4+axis], synth.f[axis])
+
+    def test_synthesis(self):
+        ctx = moderngl.create_standalone_context(require=450)
+        shaders = MOTION / 'shaders'
+        source = (shaders / 'common.glsl').read_text() + '\n#define HUD\n' + (shaders / 'synth.comp').read_text()
+        program = ctx.compute_shader(source.replace('set = 0, ', '').replace('push_constant', 'std140, binding = 0'))
+        size = (32, 16)
+        op = next(op for op in mplan.build(*size, hud=True).ops if getattr(op, 'kernel', '') == 'hud_synth')
+        data = bytearray(128)
+        struct.pack_into('6i', data, 0, *op.i)
+        struct.pack_into('16f', data, 64, *op.f)
+        params = ctx.buffer(data)
+        params.bind_to_uniform_block(0)
+        out = ctx.texture(size, 4, dtype='f1')
+        out.bind_to_image(4)
+        a = np.zeros((16, 32, 4), np.uint8)
+        b = a.copy()
+        a[12, 16] = 255  # outgoing caption
+        a[4, 16] = b[4, 16] = 255  # single-pixel sight before confidence builds
+        b[4, 19] = 128
+        field = ctx.texture((1, 1), 4, struct.pack('4f', 1., 0., .35, 1.), dtype='f4')
+        masks = ctx.texture((1, 1), 4, dtype='f4')
+        inputs = [ctx.texture(size, 4, img.tobytes()) for img in (a, b)] + [field, masks]
+        for unit, tex in enumerate(inputs):
+            tex.repeat_x = tex.repeat_y = False
+            tex.use(unit)
+
+        def render(mask, caption):
+            masks.write(struct.pack('4f', 0., mask, 0., caption))
+            program.run(4, 2)
+            ctx.memory_barrier()
+            return np.frombuffer(out.read(), np.uint8).reshape(16, 32, 4)
+
+        self.assertEqual(render(1, 1)[12, 16, 0], 255)
+        self.assertAlmostEqual(int(render(1, 0)[12, 16, 0]), 128, delta=1)
+        self.assertEqual(render(0, 0)[4, 16, 0], 255)
+
+        # On the padded two-row mask the caption pixel is just above the
+        # midpoint. Sampling pos directly would blend only the empty row.
+        mask_data = np.zeros((2, 3, 4), np.float32)
+        mask_data[0, :, 1] = 1
+        padded = ctx.texture((3, 2), 4, mask_data.tobytes(), dtype='f4')
+        padded.use(3)
+        program.run(4, 2)
+        ctx.memory_barrier()
+        value = np.frombuffer(out.read(), np.uint8).reshape(16, 32, 4)[12, 16, 0]
+        v = 12.5 / 16 * op.f[5]
+        self.assertAlmostEqual(int(value), 127.5 * (1.5 - 2*v), delta=1)
+
     def test_strokes(self):
         ctx = moderngl.create_standalone_context(require=450)
         shaders = MOTION / 'shaders'
@@ -37,6 +95,7 @@ class HudTest(unittest.TestCase):
                 tex.repeat_x = tex.repeat_y = False
                 tex.use(unit)
             params.write(struct.pack('2i', *out.size))
+            params.write(struct.pack("2f", 1., .9), offset=64)
             out.bind_to_image(4)
             programs[index].run(*[(n+7)//8 for n in out.size])
             ctx.memory_barrier()
@@ -62,16 +121,20 @@ class HudTest(unittest.TestCase):
         self.assertEqual(coverage(a, b)[:, :, 1].max(), 0)
         confidence = round(.18*255)
         for _ in range(8):
-            result = coverage(a, b)
+            result = coverage(b, a) if _ % 2 else coverage(a, b)
             confidence = round(.82*confidence + .18*255)
         state = np.frombuffer(history.read(), np.uint8).reshape(36, 64, 4)
         self.assertEqual(state[16, 28, 0], confidence)
         self.assertGreater(result[4, 8, 1], .95)
         self.assertEqual(result[4, 0, 1], 0)
         self.assertEqual(coverage(a, a)[:, :, 1].max(), 0)
-        cut.write(bytes([255, 0, 0, 255]) * 40)
+        flags = np.zeros((5, 8, 4), np.uint8)
+        flags[0, 0, 0] = flags[0, 0, 3] = 255
+        flags[3, :, 3] = 255
+        cut.write(flags.tobytes())
         result = coverage(a, b)
         self.assertFalse(any(history.read()))
+        self.assertAlmostEqual(float(result[6, 8, 3]), .75, delta=.01)
         np.testing.assert_array_equal(result[0, 0], [1, 0, 0, 1])
 
 
