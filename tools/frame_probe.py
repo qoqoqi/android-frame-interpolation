@@ -60,6 +60,8 @@ def capture(args):
         shell(f'chmod 444 {remote}/probe.dex && cp /data/local/tmp/fg_control/*.spv '
               f'/data/local/tmp/fg_control/liblive.so {remote}/')
         flags = '' if args.scene == 'game' else 'FG_NOREST=1'
+        if args.low_latency:
+            flags += ' FG_LOW_LATENCY=1'
         cmd = (f'CLASSPATH={remote}/probe.dex:{apk[0][8:]} FG_FPS=1 FG_NOMARKS=1 {flags} '
                f'timeout {args.seconds + 10} app_process / --nice-name=fg_probe FrameProbe '
                f'{remote} {args.scene} {args.seconds} {args.mode}')
@@ -203,6 +205,7 @@ def main():
     parser.add_argument('-s', '--serial')
     parser.add_argument('--scene', choices=['check', '30', 'jitter30', '40', '60', 'stall60', '65', '70', 'sweep', 'game'], default='30')
     parser.add_argument('--mode', choices=['interp', 'bypass'], default='interp')
+    parser.add_argument('--low-latency', action='store_true', help='enable the optional 60-to-120 low-latency path')
     parser.add_argument('--seconds', type=int, default=20)
     parser.add_argument('--warmup', type=int, default=2)
     parser.add_argument('--trace', type=Path, help='analyse a saved trace without ADB or the SDK')

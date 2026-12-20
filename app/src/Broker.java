@@ -221,7 +221,8 @@ public class Broker extends Binder {
     }
 
     void set(Bundle b) {
-        final String l = "3".equals(b.getString("lead")) ? "3" : "auto";
+        final String requested = b.getString("lead");
+        final String l = "3".equals(requested) || "low".equals(requested) ? requested : "auto";
         final boolean restart = !lead.equals(l) || marks != b.getBoolean("marks") || light != b.getBoolean("light") || even != b.getBoolean("even");
         mode = b.getInt("mode");
         lead = l;
@@ -436,9 +437,10 @@ public class Broker extends Binder {
     }
 
     void start() throws Exception {
-        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", lead, "interp-watch").redirectErrorStream(true);
+        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", "low".equals(lead) ? "auto" : lead, "interp-watch").redirectErrorStream(true);
         p.environment().put("CLASSPATH", apk);
         p.environment().put("FG_FPS", "1");
+        if ("low".equals(lead)) p.environment().put("FG_LOW_LATENCY", "1");
         if (!marks) p.environment().put("FG_NOMARKS", "1");
         if (!even) p.environment().put("FG_UNEVEN", "1");
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on

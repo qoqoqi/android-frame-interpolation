@@ -3,6 +3,7 @@
 #define FG_TAG "fglive"
 #include "../engine/engine.hpp"
 #include "ease.hpp"
+#include "latency.hpp"
 #include "even.hpp"
 #include "pace.hpp"
 #include "rest.hpp"
@@ -32,7 +33,7 @@ std::vector<uint8_t> file(const std::string& n) {
     return d;
 }
 
-struct Shot { int64_t due, stamp; bool real; int lead; bool tight, dense; };
+struct Shot { int64_t due, stamp; bool real; int lead; bool tight, dense, immediate; };
 
 struct Live : Engine {
     AImageReader* reader = nullptr;
@@ -44,6 +45,12 @@ struct Live : Engine {
     Work spare;  // the plan not in use
     bool seed = false;  // the newest frame has no brightness in the images of this plan yet
     static constexpr int EARLY = 2;  // up to this lead, frames are sent before the capture is checked
+    const bool lowLatency = std::getenv("FG_LOW_LATENCY") != nullptr;
+    Latency latency;
+    bool immediate = false;
+    ANativeWindow* outputWindow = nullptr;
+    ANativeWindow* immediateWindow = nullptr;
+    std::function<ANativeWindow*(bool)> latencySurface;
     Pace pace;            // its lead: refreshes between the capture timestamp and the first frame made from it
     const bool noRest = std::getenv("FG_NOREST");
     const bool absLate = std::getenv("FG_ABSLATE");
@@ -394,8 +401,8 @@ struct Live : Engine {
         if (due < lastDue + int64_t(refresh) * 3 / 4) due = lastDue + int64_t(refresh);
         lastDue = due;
         const bool tight = !real && Pace::tightPair(pairSpan, due - stamp, int64_t(refresh), dense);
-        shots[pid] = {due, stamp, real, pace.lead, tight, !real && dense};
-        return due;
+        shots[pid] = {due, stamp, real, pace.lead, tight, !real && dense, immediate};
+        return immediate ? 0 : due;
     }
 
     void shown(uint32_t id, int64_t at) override {
@@ -404,7 +411,7 @@ struct Live : Engine {
         const Shot s = it->second;
         for (auto o = shots.begin(); o != it; ++o) {  // a later frame took their place
             ++lost;
-            pace.frame(at, o->second.lead, true);
+            if (!o->second.immediate) pace.frame(at, o->second.lead, true);
             if (!o->second.real && pace.lead == pace.hi) ease.frame(true);
         }
         shots.erase(shots.begin(), std::next(it));
@@ -415,7 +422,8 @@ struct Live : Engine {
         // ends that, and a frame left out does not either. What the lead decides is whether our frame was there in time,
         // and a frame that was not comes later than the one before it. So only that counts as a miss. FG_ABSLATE=1: the
         // old way, any late frame.
-        const int64_t off = at - s.due;
+        if (s.real && s.immediate) latency.presented(at - s.stamp, int64_t(refresh));
+        const int64_t off = s.immediate ? 0 : at - s.due;
         const bool miss = off > int64_t(refresh);
         const bool behind = absLate || !lastShown || id != lastId + 1 ? miss : off - lastOff > int64_t(refresh) / 2;
         lastOff = off;
@@ -424,7 +432,7 @@ struct Live : Engine {
         if (id >= caught) slow = behind ? slow + 1 : 0;
         if (!s.real) {
             const bool counts = behind && (id < caught || slow <= 2);  // a row of them is one miss
-            pace.frame(at, s.lead, counts, s.tight, s.dense);
+            if (!s.immediate) pace.frame(at, s.lead, counts, s.tight, s.dense);
             if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
         }
         if (trace && s.real) std::printf("R %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));
@@ -474,6 +482,7 @@ struct Live : Engine {
     void restart() {
         phase = 0;
         pace.resume(now());
+        latency = {};
         even.restart();
         ease.restart();
         shots.clear();
@@ -481,6 +490,25 @@ struct Live : Engine {
         tilt = 0;
         lastShown = lastDue = 0;
         slow = 0, caught = pid;
+    }
+
+    void presentationMode(bool useImmediate) {
+        if (immediate == useImmediate) return;
+        // Android retains the last explicit buffer timestamp. Untimed FIFO
+        // uses a dedicated producer which only receives zero timestamps.
+        closeWindow();
+        immediate = useImmediate;
+        images = immediate ? 3 : 6;
+        auto* window = latencySurface(immediate);
+        if (immediate) {
+            if (immediateWindow) ANativeWindow_release(immediateWindow);
+            immediateWindow = window;
+        }
+        openWindow(immediate ? immediateWindow : outputWindow);
+        shots.clear();
+        lastShown = lastDue = lastOff = 0;
+        slow = 0;
+        caught = pid;
     }
 
     void change() {
@@ -532,7 +560,10 @@ struct Live : Engine {
             const int n = pending.exchange(0);
             int fd = -1;
             if (!n || !(importFd ? latest(&in, &fd) : AImageReader_acquireLatestImage(reader, &in) == AMEDIA_OK)) {
-                const bool ahead = acquireLimit >= 2 && have && !bypass && pace.lead <= EARLY && rest.state == Rest::WORK;
+                // A prepared frame owns an acquired image across captures.
+                // The low-latency path can reconnect the producer at a capture.
+                const bool ahead = !lowLatency && acquireLimit >= 2 && have && !bypass &&
+                    pace.lead <= EARLY && rest.state == Rest::WORK;
                 if (ahead) prepare();
                 report();
                 if (pending) continue;
@@ -555,24 +586,31 @@ struct Live : Engine {
             // below 15 fps the screen is mostly still: do not hold the new frame back
             Even next = even;  // kept if this turns out to be a new picture
             const Even::Slot slot = next.step(gap);
-            const bool interp = have && !bypass && slot.mid >= 0 && rest.state == Rest::WORK;
+            const bool useImmediate = lowLatency && !bypass && latency.active && gap <= 12;
+            if (useImmediate != immediate) {
+                presentationMode(useImmediate);
+                if (trace) std::printf("LOW_LATENCY %d %lld\n", int(immediate), static_cast<long long>(s));
+            }
+            const bool interp = have && !bypass && (immediate ? gap >= 1 : slot.mid >= 0) && rest.state == Rest::WORK;
             if (flip) ease.light = s / 1000000000 & 1;
             if (ease.on && ease.light != bool(id) && rest.state == Rest::WORK) swap();  // not earlier: take() has to fill its images first
             take(in, fd);
             // With little lead the system wants the frame before the answer of the comparison is there. So it is sent
             // unseen. If the capture turns out to be no new picture, that frame looks like the one already shown.
             level(s, r);
-            target = s + tilt + (pace.lead + (interp ? slot.mid : bypass ? 0 : slot.real)) * r;
-            const int64_t toReal = interp ? (slot.real - slot.mid) * r : 0;
+            target = s + tilt + (immediate ? 1 : pace.lead + (interp ? slot.mid : bypass ? 0 : slot.real)) * r;
+            const int64_t toReal = interp ? (immediate ? r : (slot.real - slot.mid) * r) : 0;
             pairSpan = toReal;
             dense = Pace::densePair(toReal, r, next.gaps);
-            if (dense) {
+            if (dense && !immediate) {
                 const int64_t due = snap(target);
                 const bool regular = gap == 2 && slot.mid == 0 && due >= lastDue + r * 3 / 4;
                 target += pace.reserve(at, due - s, r, regular) * r;
             }
-            const bool leave = interp && slow >= SLOW && toReal <= r && s - leftAt >= leavePause;
-            const bool early = interp && !leave && pace.lead <= EARLY && !sift.likely(s, r) && !(gap < 4 && snap(target) < lastDue + r * 3 / 4);
+            const bool leave = interp && (immediate ? latency.skip(s, gap) :
+                slow >= SLOW && toReal <= r && s - leftAt >= leavePause);
+            const bool early = interp && !leave && !sift.likely(s, r) &&
+                (immediate || (pace.lead <= EARLY && !(gap < 4 && snap(target) < lastDue + r * 3 / 4)));
             if (early) {
                 const int64_t before = stamp;
                 stamp = s;
@@ -604,6 +642,7 @@ struct Live : Engine {
             arrive.push_back(double(now() - s) / 1e6);
             if (have) ++inGaps[gap];
             stamp = s;
+            if (lowLatency && !bypass) latency.capture(s, r);
             even = next;
             cur ^= 1;
             ++frames;
@@ -617,7 +656,7 @@ struct Live : Engine {
             }
             if (!record.empty()) keepFrame(diff > cells() / 100 * 45 && gap <= 6);
             marks = quiet ? 0 : interp ? 2 : 1;
-            const bool skipping = !early && (leave || (interp && gap < 4 && snap(target) < lastDue + r * 3 / 4));
+            const bool skipping = !early && (leave || (!immediate && interp && gap < 4 && snap(target) < lastDue + r * 3 / 4));
             if (early) {
                 ++made;
                 target += toReal;
@@ -625,7 +664,8 @@ struct Live : Engine {
                 // Its refresh is taken (the game stumbled, or the lead just went down). At this rate no refresh is free
                 // later on, so waiting for one would delay everything from now on. Leave this picture out instead.
                 ++skipped;
-                if (leave) {
+                if (leave && immediate) latency.skipped(s);
+                if (leave && !immediate) {
                     leavePause = s - leftAt < 4 * leavePause ? std::min(leavePause * 2, 64 * Pace::SEC) : Pace::SEC;
                     leftAt = s;
                     slow = 0, caught = pid;
@@ -704,7 +744,8 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     AImageReader_setImageListener(live.reader, &l);
     ANativeWindow* in = nullptr;
     AImageReader_getWindow(live.reader, &in);
-    live.openWindow(ANativeWindow_fromSurface(env, out));
+    live.outputWindow = ANativeWindow_fromSurface(env, out);
+    live.openWindow(live.outputWindow);
     return ANativeWindow_toSurface(env, in);
 }
 
@@ -715,6 +756,20 @@ extern "C" JNIEXPORT void JNICALL Java_Live_refresh(JNIEnv*, jclass, jdouble hz)
 extern "C" JNIEXPORT void JNICALL Java_Live_run(JNIEnv* env, jclass c, jdouble seconds, jstring dump) {
     const jmethodID m = env->GetStaticMethodID(c, "layers", "(ZZ)V");
     live.layers = [=](bool overlay, bool mirror) { env->CallStaticVoidMethod(c, m, jboolean(overlay), jboolean(mirror)); };
+    if (live.lowLatency) {
+        const jmethodID l = env->GetStaticMethodID(c, "latencySurface", "(Z)Landroid/view/Surface;");
+        if (!l) return;
+        live.latencySurface = [=](bool enabled) -> ANativeWindow* {
+            jobject surface = env->CallStaticObjectMethod(c, l, jboolean(enabled));
+            if (env->ExceptionCheck()) DIE("low latency surface");
+            if (!enabled) return nullptr;
+            if (!surface) DIE("missing low latency surface");
+            auto* window = ANativeWindow_fromSurface(env, surface);
+            env->DeleteLocalRef(surface);
+            if (!window) DIE("missing low latency window");
+            return window;
+        };
+    }
     live.run(seconds);
     if (dump) {
         const char* d = env->GetStringUTFChars(dump, nullptr);
@@ -722,4 +777,7 @@ extern "C" JNIEXPORT void JNICALL Java_Live_run(JNIEnv* env, jclass c, jdouble s
         env->ReleaseStringUTFChars(dump, d);
     }
     live.closeWindow();
+    if (live.immediateWindow) ANativeWindow_release(live.immediateWindow);
+    ANativeWindow_release(live.outputWindow);
+    live.outputWindow = nullptr;
 }

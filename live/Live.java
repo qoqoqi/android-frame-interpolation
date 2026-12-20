@@ -34,6 +34,8 @@ public class Live {
     static Class<?> control;
     static SurfaceControl copy, root;
     static SurfaceControl sc;  // our own picture
+    static SurfaceControl immediateLayer;
+    static Surface immediateSurface;
     static IBinder token;      // mirror known to SurfaceFlinger only
     static VirtualDisplay vd;  // fallback: a display every app hears about
     static final java.util.List<Object> organizers = new java.util.ArrayList<>();  // keep the surfaces below valid
@@ -177,6 +179,19 @@ public class Live {
             if (root != null) t.setVisibility(root, mirror);
             t.apply();
         }
+    }
+
+    // A Surface which has never received a scheduled Vulkan timestamp.
+    static Surface latencySurface(boolean enabled) {
+        if (enabled && immediateLayer == null) {
+            immediateLayer = new SurfaceControl.Builder().setName("fg_low_latency")
+                    .setParent(sc).setBufferSize(W, H).setFormat(PixelFormat.RGBA_8888).setOpaque(true).build();
+            immediateSurface = new Surface(immediateLayer);
+        }
+        if (immediateLayer != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+            t.setLayer(immediateLayer, 1).setVisibility(immediateLayer, enabled).apply();
+        }
+        return enabled ? immediateSurface : null;
     }
 
     static IBinder newDisplay() throws Throwable {

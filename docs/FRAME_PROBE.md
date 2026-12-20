@@ -14,12 +14,15 @@ python tools/frame_probe.py --scene check
 python tools/frame_probe.py --scene 30 --mode bypass
 python tools/frame_probe.py --scene 30
 python tools/frame_probe.py --scene 60
+python tools/frame_probe.py --scene stall60 --low-latency
 python tools/frame_probe.py --scene 65
 python tools/frame_probe.py --scene sweep --seconds 32
 python tools/frame_probe.py --scene game --seconds 60 --warmup 10
 ~~~
 
 check는 기기·앱 버전과 화면 정보를 출력합니다. STATE 2는 화면이 켜진 상태입니다. 측정은 기본 20초이며 6~600초 사이로 지정합니다. 기기 임시 폴더를 만들고 끝나면 정리합니다. 연결이 끊기면 프로세스는 지정 시간보다 10초 긴 제한 시간 뒤 종료되지만 임시 폴더는 남을 수 있습니다.
+
+저지연 모드를 지원하는 빌드에서는 같은 장면을 `--low-latency`를 켠 경우와 끈 경우로 비교할 수 있습니다. `LOW_LATENCY 1`은 저지연 출력 시작, `LOW_LATENCY 0`은 기존 예약 출력으로 돌아간 시점입니다. 저지연 출력 중에는 실제 표시 간격과 캡처부터 표시까지의 지연을 비교하세요. 예약 시각 관련 지표는 기본 모드의 예약 출력에 적용됩니다.
 
 ## 권장 순서
 

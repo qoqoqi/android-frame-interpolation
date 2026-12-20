@@ -105,6 +105,10 @@ final class Link {
         return prefs.getBoolean("stable", false);
     }
 
+    static boolean lowLatency() {
+        return prefs.getBoolean("lowLatency", false);
+    }
+
     static boolean marks() {
         return prefs.getBoolean("marks", false);
     }
@@ -128,7 +132,10 @@ final class Link {
     }
 
     static void set(String key, boolean v) {
-        prefs.edit().putBoolean(key, v).apply();
+        SharedPreferences.Editor editor = prefs.edit().putBoolean(key, v);
+        if (v && key.equals("stable")) editor.putBoolean("lowLatency", false);
+        if (v && key.equals("lowLatency")) editor.putBoolean("stable", false);
+        editor.apply();
         send();
     }
 
@@ -144,7 +151,7 @@ final class Link {
     static void send() {
         Bundle b = new Bundle();
         b.putInt("mode", mode());
-        b.putString("lead", stable() ? "3" : "auto");
+        b.putString("lead", stable() ? "3" : lowLatency() ? "low" : "auto");
         b.putBoolean("marks", marks());
         b.putBoolean("fps", fps());
         b.putBoolean("hold", hold());

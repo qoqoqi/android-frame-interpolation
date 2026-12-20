@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     private LinearLayout col, help, fresh;
     private RadioGroup mode;
     private Button games, withdraw;
-    private Switch auto;
+    private Switch auto, stable, lowLatency;
     private TextView updNow, rights, rightsNow, autoAbout, freshTitle, freshHow;
     private Button check, update;
     private boolean filling;
@@ -153,7 +153,8 @@ public class MainActivity extends Activity {
         LinearLayout more = Ui.fold(this, moreCard, "화질과 지연 설정");
         toggle(more, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
         toggle(more, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 조작이 늦게 느껴지면 꺼 보세요.", "even", Link.even());
-        toggle(more, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
+        stable = toggle(more, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
+        lowLatency = toggle(more, "저지연 모드", "120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 입력이 밀리면 보간 프레임을 일부 생략할 수 있습니다.", "lowLatency", Link.lowLatency());
         toggle(more, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
 
         LinearLayout own = Ui.card(this, col);
@@ -278,6 +279,14 @@ public class MainActivity extends Activity {
         mode.addView(r, new RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
+    private void updateLatencySwitches() {
+        boolean wasFilling = filling;
+        filling = true;
+        stable.setChecked(Link.stable());
+        lowLatency.setChecked(Link.lowLatency());
+        filling = wasFilling;
+    }
+
     private Switch toggle(LinearLayout into, String s, String about, String key, boolean on) {
         Switch w = new Switch(this);
         w.setText(s);
@@ -287,7 +296,9 @@ public class MainActivity extends Activity {
         w.setChecked(on);
         w.setThumbTintList(Ui.tint());
         w.setOnCheckedChangeListener((v, c) -> {
-            if (!filling) Link.set(key, c);
+            if (filling) return;
+            Link.set(key, c);
+            if ("stable".equals(key) || "lowLatency".equals(key)) updateLatencySwitches();
         });
         into.addView(w, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         into.addView(Ui.text(this, about, 13, Ui.DIM));
@@ -322,6 +333,7 @@ public class MainActivity extends Activity {
         filling = true;  // the tile may have changed it
         mode.check(100 + Link.mode());
         auto.setChecked(known && Link.auto());
+        updateLatencySwitches();
         filling = false;
         final int n = Link.games().size();
         games.setText(n == 0 ? "게임 고르기" : "게임 고르기 (" + n + "개 선택됨)");
