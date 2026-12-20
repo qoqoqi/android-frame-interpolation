@@ -92,6 +92,11 @@ def analyse(trace, warmup):
         if not match:
             continue
         stamp, shown, due = map(int, match.groups()[1:])
+        # A truncated last line can still match the regex (e.g. a 14-digit
+        # capture with only "1385" left of the due time). Do not use its budget.
+        if due < stamp - 1_000_000_000:
+            notes.add('잘린 예약 시각 제외')
+            continue
         if origin is None:
             origin = stamp
         if shown < stamp or (frames and shown <= frames[-1][2]):
@@ -143,10 +148,16 @@ def analyse(trace, warmup):
             summary['60fps 간격 이탈률 (%)'] = round(100 * misses / len(gaps), 2)
     if (display and abs(float(display[1]) - 120) <= 1 and 'refresh now ' not in trace
             and re.search(r'^PROBE .* (?:60|stall60) interp \d+$', trace, re.M)):
-        long = sum(g > 12.5 for g in gaps)
+        # Nominal 120 Hz. Round half ticks down to keep the strict >12.5 ms boundary.
+        # One three-tick gap and two two-tick gaps both leave two refreshes unfilled.
+        extra = [max(0, math.ceil(g * 120 / 1000 - 0.5) - 1) for g in gaps]
+        long = sum(n > 0 for n in extra)
         summary['12.5ms 초과 간격 수'] = long
         summary['12.5ms 초과 비율 (%)'] = round(100 * long / len(gaps), 3)
+        summary['3주사 이상 간격 수'] = sum(n >= 2 for n in extra)
+        summary['초과 주사 수'] = sum(extra)
         summary['원본 연속 표시'] = sum(a[0] == b[0] == 'R' for a, b in zip(frames, frames[1:]))
+        summary['보간 연속 표시'] = sum(a[0] == b[0] == 'M' for a, b in zip(frames, frames[1:]))
         budgets = [(due - stamp) / 1e6 for k, stamp, _, due in frames if k == 'M']
         summary['보간 예약 여유 P50 (ms)'] = percentile(budgets, 50)
         summary['보간 예약 여유 P95 (ms)'] = percentile(budgets, 95)

@@ -379,9 +379,13 @@ struct Live : Engine {
         const auto it = shots.find(id);
         if (it == shots.end()) return;
         const Shot s = it->second;
+        // Keep reporting the loss. Only exclude a single displaced real frame
+        // from lead feedback when the next dense mid is back on time.
+        const bool catchUp = !absLate && s.dense && id == lastId + 2 && lastShown &&
+            Pace::caughtUp(int64_t(refresh), at - lastShown, lastOff, at - s.due);
         for (auto o = shots.begin(); o != it; ++o) {  // a later frame took their place
             ++lost;
-            pace.frame(at, o->second.lead, true);
+            if (!(catchUp && o->second.real)) pace.frame(at, o->second.lead, true);
             if (!o->second.real && pace.lead == pace.hi) ease.frame(true);
         }
         shots.erase(shots.begin(), std::next(it));
@@ -531,7 +535,7 @@ struct Live : Engine {
             const int gap = int(double(s - stamp) / double(r) + .5);
             // below 15 fps the screen is mostly still: do not hold the new frame back
             Even next = even;  // kept if this turns out to be a new picture
-            const Even::Slot slot = next.step(gap);
+            const Even::Slot slot = next.step(gap, !bypass && pace.isolatedHold(gap, r, even.gaps));
             const bool interp = have && !bypass && slot.mid >= 0 && rest.state == Rest::WORK;
             if (flip) ease.light = s / 1000000000 & 1;
             if (ease.on && ease.light != bool(id) && rest.state == Rest::WORK) swap();  // not earlier: take() has to fill its images first
@@ -545,7 +549,8 @@ struct Live : Engine {
             dense = Pace::densePair(toReal, r, next.gaps);
             if (dense) {
                 const int64_t due = snap(target);
-                const bool regular = gap == 2 && slot.mid == 0 && due >= lastDue + r * 3 / 4;
+                const bool regular = Pace::canProbe(gap, slot.mid, next.held, due - s, r) &&
+                    due >= lastDue + r * 3 / 4;
                 target += pace.reserve(at, due - s, r, regular) * r;
             }
             const bool leave = interp && slow >= SLOW && toReal <= r && s - leftAt >= leavePause;

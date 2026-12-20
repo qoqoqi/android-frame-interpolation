@@ -30,6 +30,7 @@ struct Pace {
 
     // The refresh rate has changed: what was learned no longer holds.
     void restart() {
+        padded = false;
         lead = hi;
         since = 0;
         trial = false;
@@ -49,6 +50,7 @@ struct Pace {
     // The overlay is back after a pause at the same refresh rate. What was learned still holds, only the window of misses
     // starts again. A step down that had not proven itself yet is taken back, to be tried again later.
     void resume(int64_t /*t*/) {
+        padded = false;
         if (trial && lead < hi) ++lead;
         since = 0;
         trial = false;
@@ -67,6 +69,24 @@ struct Pace {
         const int held = std::find(gaps.begin(), gaps.end(), 4) != gaps.end() ? 2 : 0;
         const int ticks = std::accumulate(gaps.begin(), gaps.end(), 0) - held;
         return 19*n <= 10*ticks && 10*ticks <= 21*n && std::count(gaps.begin(), gaps.end(), 2) * 4 >= 3*n;
+    }
+
+    bool isolatedHold(int gap, int64_t r, const std::vector<int>& gaps) const {
+        return gap == 4 && lo != hi && densePair(r, r, gaps) &&
+               std::find(gaps.begin(), gaps.end(), 4) == gaps.end();
+    }
+
+    // A presentation offset falling from 1.5 to 0.5 refreshes can cost a real
+    // frame even though its successor is on time. More lead cannot fix this.
+    static bool caughtUp(int64_t r, int64_t shownGap, int64_t oldOffset, int64_t offset) {
+        return shownGap >= 3*r/4 && shownGap <= 5*r/4 && oldOffset > r && offset >= 0 && offset < r &&
+               oldOffset - offset > r/2;
+    }
+
+    // A run of holds can keep Even's one tick of slack for several seconds.
+    // Only probe a lower lead if we still have 1.5 ticks without that slack.
+    static bool canProbe(int gap, int mid, bool held, int64_t budget, int64_t r) {
+        return gap == 2 && (mid == 0 || (mid == 1 && held && budget >= 7*r/2));
     }
 
     static bool tightPair(int64_t span, int64_t budget, int64_t refresh, bool dense = false) {
