@@ -218,6 +218,23 @@ public class Starter extends JobService {
         new Thread(() -> c.getExternalFilesDir(null)).start();
     }
 
+    /**
+     * On a device that is already registered, the daemon restart of the PC tool ends the broker, and the automatic
+     * connection that follows switches wireless debugging on and off again just before the registration asks. The
+     * system then reconnects to the daemon and forgets a question put in that moment: the user's "allow" arrives
+     * for an unknown prompt and is dropped (seen on a Nova). So the question waits until that has settled.
+     */
+    private static void settle() {
+        final long since = now() - off;
+        if (off == 0 || since >= 3000) return;
+        note("무선 디버깅을 막 껐으므로 " + (3000 - since) + "ms 기다림");
+        try {
+            Thread.sleep(3000 - since);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** Once, with the help of a PC (start.py --auto): the daemon listens on `port` and asks the user about our key. */
     static void enroll(Context c, int port) {
         // The PC has just restarted the daemon. A broker that ran ended with it, and then we are already connecting again: that gives way.
@@ -230,6 +247,7 @@ public class Starter extends JobService {
             busy = true;
             step = "화면에 뜬 창에서 '항상 허용'을 선택하세요.";
             begin("등록 시작");
+            settle();
             try (Adb a = new Adb(c, port, true)) {
                 note("기기가 열쇠를 허용함");
                 final String said = a.shell("pm grant " + Broker.PKG + " " + Manifest.permission.WRITE_SECURE_SETTINGS + " 2>&1").trim();
