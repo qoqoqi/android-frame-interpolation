@@ -155,6 +155,7 @@ public class MainActivity extends Activity {
         toggle(more, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 조작이 늦게 느껴지면 꺼 보세요.", "even", Link.even());
         toggle(more, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
         toggle(more, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
+        toggle(more, "제스처 바 숨기기", "보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "bar", Link.bar());
 
         LinearLayout own = Ui.card(this, col);
         own.addView(Ui.title(this, "권한과 등록"));
