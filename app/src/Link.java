@@ -131,6 +131,11 @@ final class Link {
         return prefs.getBoolean("fps", true);
     }
 
+    /** Hide the gesture bar while interpolating (it costs the display a refresh). Off for screens that misbehave (#30). */
+    static boolean bar() {
+        return prefs.getBoolean("bar", true);
+    }
+
     static void set(String key, boolean v) {
         SharedPreferences.Editor editor = prefs.edit().putBoolean(key, v);
         if (v && key.equals("stable")) editor.putBoolean("lowLatency", false);
@@ -157,6 +162,7 @@ final class Link {
         b.putBoolean("hold", hold());
         b.putBoolean("light", light());
         b.putBoolean("even", even());
+        b.putBoolean("bar", bar());
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
         SEND.execute(() -> call(Broker.SET, b));

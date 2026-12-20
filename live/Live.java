@@ -57,6 +57,10 @@ public class Live {
     // once it has missed one, and all frames stay 8 ms late. So the bar is hidden while we run; buttons are left alone.
     // The system puts it back when this process ends, however it ends.
     static void hideBar() {
+        if (System.getenv("FG_KEEPBAR") != null) {
+            System.out.println("gesture bar stays (switched off in the app)");
+            return;
+        }
         try {
             final Process settings = Runtime.getRuntime().exec(new String[]{"settings", "get", "secure", "navigation_mode"});
             final String mode;
@@ -74,6 +78,39 @@ public class Live {
         } catch (Throwable e) {
             System.out.println("gesture bar stays (" + (e.getCause() != null ? e.getCause() : e) + ")");
         }
+    }
+
+    static volatile boolean stopping;
+
+    // The control app closes our input to stop us. The screen goes back at once, but the display areas are handed back
+    // only after a pause: giving them back makes the window manager move every window token, the wallpaper's too, to
+    // new surfaces, and if that lands in the middle of the switch to the next app, the end of that switch can put the
+    // wallpaper back on the surface that was just removed. On an Odin3 the home screen then showed no wallpaper (#30).
+    static void finish() {
+        stopping = true;
+        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+            if (sc != null) t.setVisibility(sc, false);
+            if (root != null) t.setVisibility(root, false);
+            if (hud != null) t.setVisibility(hud, false);
+            if (bar != null) t.setVisibility(bar, true);
+            t.apply();
+        } catch (Throwable e) {
+            System.out.println("putting the screen back: " + (e.getCause() != null ? e.getCause() : e));
+        }
+        if (!organizers.isEmpty()) {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {  // leave now then
+            }
+            for (Object organizer : organizers) {
+                try {
+                    organizer.getClass().getMethod("unregisterOrganizer").invoke(organizer);
+                } catch (Throwable e) {  // the system takes it back when we end
+                    System.out.println("display area: " + (e.getCause() != null ? e.getCause() : e));
+                }
+            }
+        }
+        System.exit(0);
     }
 
     static SurfaceControl area(String feature, String name) throws Throwable {
@@ -175,6 +212,7 @@ public class Live {
 
     // Called by run(): with nothing to interpolate the overlay goes away, and the mirror most of the time.
     static void layers(boolean overlay, boolean mirror) {
+        if (stopping) return;  // finish() has put the screen back; the frames still in flight must not show it again
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction().setVisibility(sc, overlay)) {
             if (root != null) t.setVisibility(root, mirror);
             t.apply();
@@ -333,7 +371,7 @@ public class Live {
                         if (!s[0].equals("HZ") && ++hudFails >= 5) hudOff = true;
                     }
                 }
-                System.exit(0);
+                finish();
             });
             watch.setDaemon(true);
             watch.start();

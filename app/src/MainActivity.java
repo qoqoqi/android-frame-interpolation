@@ -156,6 +156,7 @@ public class MainActivity extends Activity {
         stable = toggle(more, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
         lowLatency = toggle(more, "저지연 모드", "120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 입력이 밀리면 보간 프레임을 일부 생략할 수 있습니다.", "lowLatency", Link.lowLatency());
         toggle(more, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
+        toggle(more, "제스처 바 숨기기", "보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "bar", Link.bar());
 
         LinearLayout own = Ui.card(this, col);
         own.addView(Ui.title(this, "권한과 등록"));
