@@ -30,6 +30,42 @@ int main() {
     {
         Pace p;
         p.set(1, 3);
+        // Duo: a failed trial restores lead 3 while Even still holds one
+        // tick. Without sharing, the real moves from capture+4 to capture+5.
+        int64_t capture = S, previous = S + 4*R;
+        bool steady = true;
+        int trims = 0;
+        for (int i = 1; i <= 240; ++i) {
+            const int gap = i % 59 ? 2 : 4;
+            capture += gap*R;
+            p.lead = i < 30 || i > 210 ? 2 : 3;
+            const int64_t span = gap == 4 ? 2*R : R;
+            int64_t real = capture + (p.lead + 2)*R;
+            if (p.trimHeld(gap, R, real - capture, real - span - previous, span)) {
+                real -= R;
+                ++trims;
+            }
+            steady &= real == capture + 4*R && real - span - previous == span;
+            previous = real;
+        }
+        check(steady && trims == 181, "lead changes during repeated holds keep 2+2 and 1+1 without a fifth tick");
+        p.lead = 3;
+        check(!p.trimHeld(2, R, 5*R, R, R) && !p.trimHeld(2, R, 5*R, 7*R/4-1, R),
+              "never trim into an occupied slot");
+        check(!p.trimHeld(4, R, 3*R + 3*R/2-1, 3*R, 2*R) &&
+                p.trimHeld(4, R, 3*R + 3*R/2, 3*R, 2*R),
+              "a wide pair still needs 1.5 ticks from capture to mid");
+        check(!p.trimHeld(2, R, 17*R/4-1, 2*R, R) &&
+                p.trimHeld(2, R, 17*R/4, 2*R, R) &&
+                !p.trimHeld(4, R, 19*R/4-1, 2*R, 2*R) &&
+                p.trimHeld(4, R, 19*R/4, 2*R, 2*R),
+              "near 4.5 ticks prefer continuity over a change in delay");
+        p.set(3, 3);
+        check(!p.trimHeld(2, R, 5*R, 2*R, R), "fixed lead never shares slack");
+    }
+    {
+        Pace p;
+        p.set(1, 3);
         Even e;
         for (int i = 0; i < 60; ++i) e.step(2);
         bool balanced = true;

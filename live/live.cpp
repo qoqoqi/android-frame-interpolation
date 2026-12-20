@@ -535,7 +535,8 @@ struct Live : Engine {
             const int gap = int(double(s - stamp) / double(r) + .5);
             // below 15 fps the screen is mostly still: do not hold the new frame back
             Even next = even;  // kept if this turns out to be a new picture
-            const Even::Slot slot = next.step(gap, !bypass && pace.isolatedHold(gap, r, even.gaps));
+            const bool isolated = !bypass && pace.isolatedHold(gap, r, even.gaps);
+            const Even::Slot slot = next.step(gap, isolated);
             const bool interp = have && !bypass && slot.mid >= 0 && rest.state == Rest::WORK;
             if (flip) ease.light = s / 1000000000 & 1;
             if (ease.on && ease.light != bool(id) && rest.state == Rest::WORK) swap();  // not earlier: take() has to fill its images first
@@ -552,6 +553,14 @@ struct Live : Engine {
                 const bool regular = Pace::canProbe(gap, slot.mid, next.held, due - s, r) &&
                     due >= lastDue + r * 3 / 4;
                 target += pace.reserve(at, due - s, r, regular) * r;
+            }
+            if (interp && slot.real == 2 && (next.held || even.held) &&
+                (isolated || (dense && gap == 2 && slot.mid == 1))) {
+                const int64_t due = snap(target);
+                if (pace.trimHeld(gap, r, due + toReal - s, due - lastDue, toReal)) {
+                    target -= r;  // shift both pictures, keeping the held pair's 2+2 split
+                    if (trace) std::printf("TRIM %lld %lld\n", static_cast<long long>(s), static_cast<long long>(due + toReal - s));
+                }
             }
             const bool leave = interp && slow >= SLOW && toReal <= r && s - leftAt >= leavePause;
             const bool early = interp && !leave && pace.lead <= EARLY && !sift.likely(s, r) && !(gap < 4 && snap(target) < lastDue + r * 3 / 4);

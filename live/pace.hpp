@@ -89,6 +89,17 @@ struct Pace {
         return gap == 2 && (mid == 0 || (mid == 1 && held && budget >= 7*r/2));
     }
 
+    // Even can keep a spare tick between isolated holds. A simultaneous
+    // three-tick lead can then push the real frame five ticks past capture.
+    // Share one tick only if the shifted mid still has its own display slot.
+    // Near the boundary prefer the reservation that keeps the previous beat.
+    bool trimHeld(int gap, int64_t r, int64_t realBudget, int64_t midGap, int64_t span) const {
+        if (lo == hi || lead != 3 || midGap < 7*r/4 || realBudget - span - r < 3*r/2) return false;
+        const bool growing = midGap + span > gap*r + r/2;
+        // Match reserve's +/-0.25 tick dead band around 4.5 ticks.
+        return realBudget >= (growing ? 17*r/4 : 19*r/4);
+    }
+
     static bool tightPair(int64_t span, int64_t budget, int64_t refresh, bool dense = false) {
         // On a 120 Hz panel a single tick after capture can lose the interpolated frame.
         // Keep at least 1.5 ticks after a proposed step down, including capture phase.
