@@ -1,5 +1,8 @@
 // T0 final field, T1/T2 finest luma pair. The first texel stores the global cut in x.
 // w holds a local mask for outlined captions in the lower part of the frame.
+// y holds a block score for screen-fixed HUD: synth copies the original there
+// instead of warping. (The first texel's y is the mean cost from sceneCut,
+// which reads as a near-zero score, so the corner block is simply unprotected.)
 layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
 
 shared vec4 row[64], ends[64];
@@ -85,6 +88,54 @@ ivec2 caption() {
     return bounds;
 }
 
+// Screen-fixed HUD over a moving background: the block barely changes and
+// the zero vector already matches well, while the neighbouring blocks move
+// enough that warping would smear it. All three must hold, so a still scene
+// (no threat) and a moving block (not still) both score zero; a textureless
+// block scores zero too, as copying it could only freeze a smooth gradient
+// against its panning neighbours. Costs are mean absolute luma differences,
+// the same scale as the caption threshold above.
+float hudScore(ivec2 g) {
+    int pitch = pc.i[1].x;
+    if (pitch == 0) return 0.0;  // mask disabled (subtitle_test off variant)
+    vec4 m = texelFetch(T0, g, 0);
+    ivec2 hi = pc.i[0].zw - 1;
+    vec2 a = texelFetch(T0, clamp(g + ivec2(-1, 0), ivec2(0), hi), 0).xy;
+    vec2 b = texelFetch(T0, clamp(g + ivec2(1, 0), ivec2(0), hi), 0).xy;
+    vec2 c = texelFetch(T0, clamp(g + ivec2(0, -1), ivec2(0), hi), 0).xy;
+    vec2 d = texelFetch(T0, clamp(g + ivec2(0, 1), ivec2(0), hi), 0).xy;
+    // Component-wise median of the four neighbours: (sum - min - max) / 2.
+    vec2 med = 0.5 * (a + b + c + d - min(min(a, b), min(c, d)) - max(max(a, b), max(c, d)));
+    // Vectors are half-displacements in analysis pixels; 0.6 is about a
+    // 2px warp offset at full resolution, below which smearing is invisible.
+    float threat = smoothstep(0.6, 1.6, length(med));
+    if (threat <= 0.0) return 0.0;
+    vec2 size = vec2(textureSize(T1, 0));
+    vec2 base = vec2(g * pitch);
+    mediump float diff = 0.0, lo = 1.0, hiL = 0.0;
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+            vec2 p = (base + vec2(i, j) * (0.5 * float(pitch)) + 0.25 * float(pitch)) / size;
+            mediump vec4 la = textureGather(T1, p), lb = textureGather(T2, p);
+            diff += dot(abs(la - lb), vec4(0.0625));
+            lo = min(lo, min(min(la.x, la.y), min(la.z, la.w)));
+            hiL = max(hiL, max(max(la.x, la.y), max(la.z, la.w)));
+        }
+    }
+    // Still: block change and zero-vector cost both small. The 0.09 end
+    // admits a translucent panel over a moving background, whose pixels
+    // change by the background share of its alpha; the structure term and
+    // the threat term keep that from firing on ordinary moving texture.
+    float still = 1.0 - smoothstep(0.02, 0.09, max(diff, 0.7 * m.w));
+    float structure = smoothstep(0.03, 0.10, hiL - lo);
+    // A block whose own vector already disagrees with the neighbourhood is
+    // likelier HUD than one the search happily matched to the background,
+    // but a contaminated vector is exactly what needs protection, so this
+    // only weights the score instead of gating it.
+    float disagree = smoothstep(0.4, 1.2, length(m.xy - med));
+    return threat * still * structure * (0.55 + 0.45 * disagree);
+}
+
 void main() {
     int k = int(gl_LocalInvocationIndex), y = int(gl_WorkGroupID.y);
     int width = pc.i[0].z, start = width / 2 - 32;
@@ -107,7 +158,7 @@ void main() {
             if (checkRow) {
                 if (j >= span.x && j <= span.y) hold = max(row[j].x, row[j].y);
             }
-            imageStore(O0, ivec2(x, y), vec4(0, 0, 0, hold));
+            imageStore(O0, ivec2(x, y), vec4(0, hudScore(ivec2(x, y)), 0, hold));
         }
     }
 }

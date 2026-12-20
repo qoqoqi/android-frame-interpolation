@@ -18,7 +18,16 @@ import mplan
 W, H = 1920, 1080
 MODES = ('normal', 'light')
 CASES = (('replace', 'dialog', 'short', 'punctuation'), ('static', 'scroll', 'move', 'fade'),
-         ('line', 'pan', 'appear', 'vanish'))
+         ('line', 'pan', 'appear', 'vanish'),
+         # Screen-fixed HUD the caption detector cannot see: a translucent
+         # panel, shadowed grey text (no bright ink, no dark outline), and
+         # a health bar. The block HUD mask should protect these.
+         ('translucent', 'shadow', 'hudbar', 'still'))
+# Scenes whose ink error must improve with the mask on; every other scene
+# must stay within one level of the mask-off output.
+# 'static'/'still' are the same static subtitle: the HUD mask is meant to
+# change them, so they belong to the improvement set, not the delta set.
+IMPROVE = CASES[0] + CASES[3] + ('static',)
 
 
 def scene(shift, font_path, seed, cases):
@@ -48,6 +57,18 @@ def scene(shift, font_path, seed, cases):
                 continue
             if (name == 'appear' and t < 1) or (name == 'vanish' and t == 1):
                 continue
+            if name == 'translucent':
+                d.rounded_rectangle((x-240, y-34, x+240, y+34), 12, fill=(16, 20, 28, 140))
+                d.text((x, y), 'STAY CLOSE', (255, 255, 255, 210), font=font, anchor='mm')
+                continue
+            if name == 'shadow':
+                d.text((x+3, y+3), 'STAY CLOSE', (60, 60, 60, 200), font=font, anchor='mm')
+                d.text((x, y), 'STAY CLOSE', (170, 170, 170, 255), font=font, anchor='mm')
+                continue
+            if name == 'hudbar':
+                d.rectangle((x-240, y-14, x+240, y+14), outline=(230, 230, 230, 255), width=3)
+                d.rectangle((x-234, y-8, x+60, y+8), fill=(200, 60, 50, 255))
+                continue
             if name == 'line':
                 for j in range(-4, 5):
                     u = x+j*36-shift*t
@@ -74,14 +95,14 @@ def scene(shift, font_path, seed, cases):
 def verify(rows):
     failures = []
     for mode in MODES:
-        changes = [r for r in rows if r['mode'] == mode and r['scene'] in CASES[0]]
+        changes = [r for r in rows if r['mode'] == mode and r['scene'] in IMPROVE]
         before = np.mean([r['before'] for r in changes])
         after = np.mean([r['ink'] for r in changes])
-        print(f'{mode} replacement MAE {before:.2f} -> {after:.2f}')
+        print(f'{mode} replacement/HUD MAE {before:.2f} -> {after:.2f}')
         if before <= 0 or after > 0.85 * before:
             failures.append(f'{mode} insufficient improvement')
     for r in rows:
-        if r['scene'] not in CASES[0] and r['delta'] > 1:
+        if r['scene'] not in IMPROVE and r['delta'] > 1:
             failures.append(f"{r['mode']} {r['scene']} {r['shift']} changed by {r['delta']}")
     if failures:
         raise AssertionError(', '.join(failures))
