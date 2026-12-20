@@ -41,7 +41,8 @@ int64_t now() {
 struct Op { int32_t type, kernel, gx, gy, tex[4], out, barrier, ntex, pad, pc[32]; };
 static_assert(sizeof(Op) == 176);
 struct Img { int32_t fmt, w, h; VkImage im = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; };
-struct Ext { VkImage im; VkImageView view; VkDescriptorSet ds[4]; };
+// An imported buffer of the system. `pool`: where ds came from; `used`: when it was last imported (Engine::extClock).
+struct Ext { VkImage im; VkImageView view; VkDescriptorSet ds[4]; VkDeviceMemory mem; VkDescriptorPool pool; uint64_t used; };
 using Pic = std::shared_ptr<AImage>;  // a buffer of the system, given back when nobody reads it any more
 Pic own(AImage* i) { return Pic(i, AImage_delete); }
 using Fence = std::shared_ptr<VkFence_T>;  // shared by all that went to the GPU together, used again when nobody asks any more
@@ -81,6 +82,7 @@ struct Engine : Work {
     VkSampler ysmp;
     VkSamplerYcbcrConversion yconv;
     std::map<AHardwareBuffer*, Ext> ext;
+    uint64_t extClock = 0;
     std::vector<VkPipeline> pipes;
     std::vector<std::string> kernels;
     bool direct = false;   // set before init(): the slots are captured buffers themselves, not copies (../live)
@@ -399,6 +401,7 @@ struct Engine : Work {
         // an external image can need up to three descriptors
         const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256}};
         VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        dpi.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;  // those of a forgotten buffer, see forget()
         dpi.maxSets = 256;
         dpi.poolSizeCount = 2;
         dpi.pPoolSizes = ps;
@@ -499,11 +502,36 @@ struct Engine : Work {
         VK(vkCreateImageView(dev, &vi, nullptr, &m.view));
     }
 
+    // The import keeps a reference to the buffer. The system hands out a few buffers again and again, but makes new ones
+    // when it changes how it composes the screen; kept forever, the old ones filled the memory within a game session
+    // (a report from an Odin 3). So the ones not seen for longest are let go, all at once and seldom.
+    static constexpr size_t EXT_KEEP = RING + 4, EXT_MAX = 2 * EXT_KEEP;
+
+    void forget() {
+        vkDeviceWaitIdle(dev);  // nothing of the GPU may still read them
+        std::vector<std::pair<uint64_t, AHardwareBuffer*>> age;
+        for (const auto& [b, e] : ext) age.push_back({e.used, b});
+        std::sort(age.begin(), age.end());
+        const size_t n = age.size() - EXT_KEEP;  // the newest stay, among them the two frames in use
+        for (size_t k = 0; k < n; ++k) {
+            Ext& e = ext.at(age[k].second);
+            for (VkDescriptorSet s : e.ds)
+                if (s) vkFreeDescriptorSets(dev, e.pool, 1, &s);
+            vkDestroyImageView(dev, e.view, nullptr);
+            vkDestroyImage(dev, e.im, nullptr);
+            vkFreeMemory(dev, e.mem, nullptr);
+            ext.erase(age[k].second);
+        }
+        LOG("let go of %zu old capture buffers, %zu kept", n, ext.size());
+    }
+
     Ext& import(AHardwareBuffer* b) {
         const auto it = ext.find(b);
-        if (it != ext.end()) return it->second;
+        if (it != ext.end()) return it->second.used = ++extClock, it->second;
+        if (ext.size() >= EXT_MAX) forget();
         AHardwareBuffer_Desc d;
         AHardwareBuffer_describe(b, &d);
+        LOG("new capture buffer %zu: %ux%u format %u usage %llx", ext.size() + 1, d.width, d.height, d.format, static_cast<unsigned long long>(d.usage));
         VkAndroidHardwareBufferFormatPropertiesANDROID fp{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID};
         VkAndroidHardwareBufferPropertiesANDROID bp{VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
         bp.pNext = &fp;
@@ -546,6 +574,7 @@ struct Engine : Work {
         ci.samples = VK_SAMPLE_COUNT_1_BIT;
         ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
         Ext e{};  // ds: none yet
+        e.used = ++extClock;
         VK(vkCreateImage(dev, &ci, nullptr, &e.im));
         VkImportAndroidHardwareBufferInfoANDROID im{VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID};
         im.buffer = b;
@@ -556,9 +585,8 @@ struct Engine : Work {
         ai.pNext = &da;
         ai.allocationSize = bp.allocationSize;
         ai.memoryTypeIndex = memType(bp.memoryTypeBits, 0);
-        VkDeviceMemory mm;
-        VK(vkAllocateMemory(dev, &ai, nullptr, &mm));  // keeps its own reference to the buffer
-        VK(vkBindImageMemory(dev, e.im, mm, 0));
+        VK(vkAllocateMemory(dev, &ai, nullptr, &e.mem));  // keeps its own reference to the buffer
+        VK(vkBindImageMemory(dev, e.im, e.mem, 0));
         VkSamplerYcbcrConversionInfo yc{VK_STRUCTURE_TYPE_SAMPLER_YCBCR_CONVERSION_INFO};
         yc.conversion = yconv;
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -568,6 +596,7 @@ struct Engine : Work {
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
         vi.subresourceRange = RNG;
         VK(vkCreateImageView(dev, &vi, nullptr, &e.view));
+        if (yuv) e.pool = dp;
         for (size_t k = 0; k < 2 && yuv; ++k)
             e.ds[k] = set(ydsl, {{ysmp, e.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}}, img[k].view);
         return ext[b] = e;

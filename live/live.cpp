@@ -200,6 +200,7 @@ struct Live : Engine {
         cpipe = pipeline(load(add ? "take.spv" : "take_plain.spv"), cpl);
         const VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 128}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128}};
         VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        di.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;  // see Engine::forget()
         di.maxSets = 128;
         di.poolSizeCount = 3;
         di.pPoolSizes = ps;
@@ -234,6 +235,7 @@ struct Live : Engine {
     VkDescriptorSet setFor(Ext& e, size_t slot) {
         VkDescriptorSet& ds = e.ds[slot + 2 * size_t(id)];
         if (ds) return ds;
+        e.pool = cdp;
         VkDescriptorSetAllocateInfo sa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         sa.descriptorPool = cdp;
         sa.descriptorSetCount = 1;
