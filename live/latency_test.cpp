@@ -16,6 +16,10 @@ void check(bool value, const char* description) {
 }
 
 int main() {
+    check(Latency::missedSlot(start, start + 2*tick, start, tick), "timely FIFO submission misses a refresh");
+    check(!Latency::missedSlot(start, start + tick, start, tick), "normal FIFO cadence");
+    check(!Latency::missedSlot(start, start + 2*tick, start + 1, tick), "late input is not a FIFO miss");
+    check(!Latency::missedSlot(0, start, start - tick, tick), "no miss across a reset");
     Latency pace;
     int64_t stamp = start;
     for (int i = 0; i < 35; ++i, stamp += 2*tick) pace.capture(stamp, tick);

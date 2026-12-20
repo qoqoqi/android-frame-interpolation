@@ -188,7 +188,7 @@ def report(trace, warmup, out):
     bars = ''.join(f'<rect x="{i}" y="{100-min(100,v*2):.2f}" width="1" height="{min(100,v*2):.2f}" '
                    f'fill="#188578"><title>{v:.2f} ms</title></rect>' for i, v in enumerate(peaks))
     cards = ''.join(f'<div>{k}<b>{v if v is not None else "—"}</b></div>' for k, v in summary.items())
-    keys = 'in_fps out_fps lead light rest gpu_p95 late worse lost dropped skipped wasted'.split()
+    keys = 'in_fps out_fps lead light rest gpu_p95 late worse lost dropped skipped wasted low_latency fifo_frames fifo_gaps fifo_misses'.split()
     rows = ''.join('<tr>' + ''.join(f'<td>{w.get(k, "—")}</td>' for k in keys) + '</tr>' for w in windows)
     html = f"""<!doctype html><meta charset="utf-8"><title>프레임 보간 실기 측정</title>
 <style>body{{font:16px/1.6 system-ui;color:#183746;max-width:1100px;margin:4% auto;padding:1rem}}
@@ -204,7 +204,7 @@ strong{{color:#ae4813}}svg{{background:#f6f9fa;width:100%;height:180px}}</style>
 <p>가로축은 표시 순서, 막대 하나는 {stride}개 간격의 최댓값입니다. 세로축 범위는 0~50ms입니다.</p>
 <h2>엔진 통계 · 워밍업 포함, 완료된 5초 구간</h2>
 <table><tr>{''.join('<th>'+k+'</th>' for k in keys)}</tr>{rows}</table>
-<p>gpu_p95 단위는 ms, late는 예정 시각보다 한 주기를 초과해 늦은 비율(%), lost는 표시 누락 수입니다.</p>"""
+<p>gpu_p95 단위는 ms, late는 예정 시각보다 한 주기를 초과해 늦은 비율(%), lost는 표시 누락 수입니다. FIFO에서 fifo_gaps는 1.5주사 이상 간격 수, fifo_misses는 제때 제출된 연속 프레임에서 발생한 간격 수입니다.</p>"""
     (out / 'report.html').write_text(html, encoding='utf8')
     print(summary, notes, out / 'report.html')
     return valid

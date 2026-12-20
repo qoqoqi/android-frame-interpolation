@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
         toggle(more, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
         toggle(more, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 조작이 늦게 느껴지면 꺼 보세요.", "even", Link.even());
         stable = toggle(more, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
-        lowLatency = toggle(more, "저지연 모드", "120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 입력이 밀리면 보간 프레임을 일부 생략할 수 있습니다.", "lowLatency", Link.lowLatency());
+        lowLatency = toggle(more, "저지연 모드", "120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 60fps 입력이 일정해도 표시 대기열이 길어지면 보간 프레임을 일부 생략합니다.", "lowLatency", Link.lowLatency());
         toggle(more, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
         toggle(more, "제스처 바 숨기기", "보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "bar", Link.bar());
 

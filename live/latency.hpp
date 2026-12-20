@@ -15,6 +15,14 @@ struct Latency {
     int shown = 0;
     bool active = false;
 
+    // The next FIFO buffer had a refresh to reach the display. A gap after
+    // a late submission (for example after a capture stall) is not a miss
+    // for the motion search. Feedback alone cannot identify the GPU as the
+    // cause; Ease also checks GPU load and whether going light helps.
+    static bool missedSlot(int64_t previous, int64_t shownAt, int64_t submitted, int64_t r) {
+        return previous > 0 && submitted <= previous && shownAt - previous >= 3*r/2;
+    }
+
     void capture(int64_t stamp, int64_t r) {
         if (r < 8'160'000 || r > 8'500'000 ||
             (last && (stamp <= last || stamp - last > 12*r))) {

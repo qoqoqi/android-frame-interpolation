@@ -33,7 +33,7 @@ std::vector<uint8_t> file(const std::string& n) {
     return d;
 }
 
-struct Shot { int64_t due, stamp; bool real; int lead; bool tight, dense, immediate; };
+struct Shot { int64_t due, stamp, submitted; bool real; int lead; bool tight, dense, immediate; };
 
 struct Live : Engine {
     AImageReader* reader = nullptr;
@@ -48,6 +48,8 @@ struct Live : Engine {
     const bool lowLatency = std::getenv("FG_LOW_LATENCY") != nullptr;
     Latency latency;
     bool immediate = false;
+    int fifoFrames = 0, fifoGaps = 0, fifoMisses = 0;
+    bool lastImmediate = false;
     ANativeWindow* outputWindow = nullptr;
     ANativeWindow* immediateWindow = nullptr;
     std::function<ANativeWindow*(bool)> latencySurface;
@@ -401,7 +403,7 @@ struct Live : Engine {
         if (due < lastDue + int64_t(refresh) * 3 / 4) due = lastDue + int64_t(refresh);
         lastDue = due;
         const bool tight = !real && Pace::tightPair(pairSpan, due - stamp, int64_t(refresh), dense);
-        shots[pid] = {due, stamp, real, pace.lead, tight, !real && dense, immediate};
+        shots[pid] = {due, stamp, immediate ? now() : 0, real, pace.lead, tight, !real && dense, immediate};
         return immediate ? 0 : due;
     }
 
@@ -416,7 +418,7 @@ struct Live : Engine {
         for (auto o = shots.begin(); o != it; ++o) {  // a later frame took their place
             ++lost;
             if (!o->second.immediate && !(catchUp && o->second.real)) pace.frame(at, o->second.lead, true);
-            if (!o->second.real && pace.lead == pace.hi) ease.frame(true);
+            if (!o->second.real && (o->second.immediate || pace.lead == pace.hi)) ease.frame(true);
         }
         shots.erase(shots.begin(), std::next(it));
         ++count;
@@ -426,7 +428,15 @@ struct Live : Engine {
         // ends that, and a frame left out does not either. What the lead decides is whether our frame was there in time,
         // and a frame that was not comes later than the one before it. So only that counts as a miss. FG_ABSLATE=1: the
         // old way, any late frame.
-        if (s.real && s.immediate) latency.presented(at - s.stamp, int64_t(refresh));
+        const int64_t r = int64_t(refresh);
+        const bool fifoGap = s.immediate && lastImmediate && lastShown && at - lastShown >= 3*r/2;
+        const bool fifoMiss = fifoGap && id == lastId + 1 && Latency::missedSlot(lastShown, at, s.submitted, r);
+        if (s.immediate) {
+            ++fifoFrames;
+            fifoGaps += fifoGap;
+            fifoMisses += fifoMiss;
+            if (s.real) latency.presented(at - s.stamp, r);
+        }
         const int64_t off = s.immediate ? 0 : at - s.due;
         const bool miss = off > int64_t(refresh);
         const bool behind = absLate || !lastShown || id != lastId + 1 ? miss : off - lastOff > int64_t(refresh) / 2;
@@ -437,7 +447,8 @@ struct Live : Engine {
         if (!s.real) {
             const bool counts = behind && (id < caught || slow <= 2);  // a row of them is one miss
             if (!s.immediate) pace.frame(at, s.lead, counts, s.tight, s.dense);
-            if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
+            if (s.immediate) ease.frame(fifoMiss);
+            else if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
         }
         if (trace && s.real) std::printf("R %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));
         if (trace && !s.real) std::printf("M %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));  // interpolated: capture, shown, planned
@@ -445,6 +456,7 @@ struct Live : Engine {
         if (lastShown && id == lastId + 1) ++outGaps[int(double(at - lastShown) / double(refresh) + .5)];
         lastShown = at;
         lastId = id;
+        lastImmediate = s.immediate;
     }
 
     static std::string text(const std::map<int, int>& m) {
@@ -468,9 +480,10 @@ struct Live : Engine {
         const double el = double(now() - windowStart) / 1e9;
         if (el < 5) return;
         std::printf("STAT rest=%d light=%d eased=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
-                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d\n",
+                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d\n",
                     int(rest.state != Rest::WORK), id, eased, pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
-                    pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp), worse);
+                    pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp), worse,
+                    int(immediate), fifoFrames, fifoGaps, fifoMisses);
         std::fflush(stdout);
         clear();
     }
@@ -478,6 +491,7 @@ struct Live : Engine {
     void clear() {
         inGaps.clear(), outGaps.clear(), got.clear(), arrive.clear(), sent.clear(), latReal.clear(), latMid.clear(), gpu.clear(), check.clear(), out[0].clear(), out[1].clear();
         worse = same = frames = made = late = lost = skipped = wasted = count = dropped = 0;
+        fifoFrames = fifoGaps = fifoMisses = 0;
         windowStart = now();
     }
 
