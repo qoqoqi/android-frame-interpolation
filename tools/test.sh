@@ -68,7 +68,7 @@ stubs = {
      public PackageManager getPackageManager() { return null; }
      public void startActivity(Intent i) {} }''',
  'android/content/Intent.java': '''package android.content;
-   public class Intent { public static final int FLAG_ACTIVITY_NEW_TASK = 0, FLAG_ACTIVITY_CLEAR_TASK = 0;
+   public class Intent { public static final int FLAG_ACTIVITY_NEW_TASK = 0, FLAG_ACTIVITY_CLEAR_TASK = 0; public static final String EXTRA_INTENT = "";
      public Intent(Context c, Class<?> k) {}
      public Intent putExtra(String n, int v) { return this; }
      public int getIntExtra(String n, int d) { return d; }
