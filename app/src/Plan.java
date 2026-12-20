@@ -95,8 +95,9 @@ final class Plan {
             }
         }
         mark("motion");
-        final int cut = image(RGBA16F, 1, 1);
-        run(CUT, 1, 1, new int[]{v}, cut, true, new int[]{20, 12}, .05, .5);
+        final int cut = image(RGBA16F, fw, fh);
+        // One 8x8 workgroup per row of the motion grid.
+        run(CUT, 8, 8 * fh, new int[]{v, luma[0][0], luma[1][0]}, cut, true, new int[]{20, 12, fw, fh, S[0]}, .05, .5);
         mark("occlusion");
         run(SYNTH, W, H, new int[]{a, b, v, cut}, out, true, new int[]{W, H, 0, 1, 1, light ? 1 : 0},
                 w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], 1, 1, .06, .45, .4, 1e-3, 0, .1, 0, 2, .75, 1);

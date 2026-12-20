@@ -72,6 +72,7 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
     for l in range(1, levels):
         for k in range(2):
             ops.append(Dispatch('half', *sizes[l], [L[k][l - 1]], L[k][l], [*sizes[l]], barrier=k == 1))
+    luma = [L[0][0], L[1][0]]
     if packed:
         assert N == 4 and fixed and set(st) == {4.0}
         P = [[image(RGBA8, *s) for s in sizes] for _ in range(2)]
@@ -124,8 +125,9 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         ops.append(Dispatch('occl', gw, gh, [K, J], OC, [gw, gh], [fb_S, fb_thr, fb_soft]))
         ouv = (sizes[fb_level][0] / (fb_S * gw), sizes[fb_level][1] / (fb_S * gh))
     elif cut:
-        OC = image(RGBA16F, 1, 1)
-        ops.append(Dispatch('cut', 1, 1, [V], OC, [20, 12], [*cut]))
+        cw, ch = grid(0, Sl[0])
+        OC = image(RGBA16F, cw, ch)
+        ops.append(Dispatch('cut', 8, 8 * ch, [V, *luma], OC, [20, 12, cw, ch, Sl[0]], [*cut]))
     ops.append(Mark('occlusion'))
     (aw, ah), (gw, gh) = sizes[0], grid(0, Sl[0])
     ops.append(Dispatch('synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut) and not occl), int(light)],
