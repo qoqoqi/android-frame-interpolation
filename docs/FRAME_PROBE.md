@@ -14,12 +14,15 @@ python tools/frame_probe.py --scene check
 python tools/frame_probe.py --scene 30 --mode bypass
 python tools/frame_probe.py --scene 30
 python tools/frame_probe.py --scene 60
+python tools/frame_probe.py --scene stall60 --low-latency
 python tools/frame_probe.py --scene 65
 python tools/frame_probe.py --scene sweep --seconds 32
 python tools/frame_probe.py --scene game --seconds 60 --warmup 10
 ~~~
 
 check는 기기·앱 버전과 화면 정보를 출력합니다. STATE 2는 화면이 켜진 상태입니다. 측정은 기본 20초이며 6~600초 사이로 지정합니다. 기기 임시 폴더를 만들고 끝나면 정리합니다. 연결이 끊기면 프로세스는 지정 시간보다 10초 긴 제한 시간 뒤 종료되지만 임시 폴더는 남을 수 있습니다.
+
+저지연 모드를 지원하는 빌드에서는 같은 장면을 `--low-latency`를 켠 경우와 끈 경우로 비교할 수 있습니다. `LOW_LATENCY 1`은 저지연 출력 시작, `LOW_LATENCY 0`은 기존 예약 출력으로 돌아간 시점입니다. 저지연 출력 중에는 실제 표시 간격과 캡처부터 표시까지의 지연을 비교하세요. 예약 시각 관련 지표와 STAT의 late·worse는 예약 출력에 적용됩니다. 저지연 출력은 fifo_frames(표시 수), fifo_gaps(1.5주사 이상 간격 수), fifo_misses(앞 장이 표시되기 전에 제출한 연속 프레임에서 생긴 긴 간격 수)로 확인합니다. 제출이 늦은 프레임이나 이미 누락으로 집계한 프레임은 fifo_misses에 더하지 않습니다.
 
 ## 권장 순서
 
@@ -61,6 +64,10 @@ python tools/frame_probe.py --scene stall60 --seconds 40 --warmup 2
 120Hz에서 같은 배경과 설정을 유지하고 두 빌드를 번갈아 측정하세요. `60`은 경과 시간에 따라 진행합니다. `stall60`은 120Hz 전용으로, Choreographer 콜백 두 번마다 그림을 바꾸되 120회마다 한 번 갱신을 건너뜁니다. 한 장은 콜백 네 번 동안 유지하고 다음 그림은 원래 시점으로 따라갑니다. 한 주기에 서로 다른 그림 59장이 나옵니다. 콜백이 빠질 수 있으므로 실제 캡처 간격은 run.trace의 C 행과 in_gaps를 확인하세요.
 
 고정 120Hz의 두 보간 장면에서 12.5ms를 초과한 표시 간격의 수와 비율, 원본이 연이어 표시된 횟수, 표시된 보간 프레임의 예약 여유 P50·P95를 집계합니다. 예약 여유는 frames.csv의 due_ns에서 capture_ns를 뺀 값입니다. 5초 통계 마지막 시점의 lead가 같아도 위상 보정과 표시 시각 반올림에 따라 달라집니다. 표시되지 않은 프레임은 이 분포에서 빠지므로 보간 표시 수와 lost도 함께 보세요. 긴 간격 비율이 1%를 넘나들면 간격 P99도 한 주사 단위로 크게 달라질 수 있습니다.
+
+3주사 이상 간격 수는 약 25ms 이상 이어지는 끊김을 확인할 때 사용합니다. 초과 주사 수는 표시 간격을 120Hz 기준으로 반올림한 뒤 한 주사를 넘긴 만큼 합한 값입니다. 정확히 반 주사인 경계는 아래로 내립니다. 예를 들어 3+1주사를 2+2주사로 나누면 12.5ms 초과 간격 수는 1개에서 2개로 늘고, 3주사 이상 간격은 1개에서 0개로 줄며, 초과 주사 수는 2로 같습니다. 원본 연속 표시와 보간 연속 표시는 실제 표시 순서를 셉니다. 이들 수치만으로 누락 원인을 구분할 수 없습니다.
+
+자동 모드에서 끊김 보정 여유와 선행 예약이 겹쳐 두 장을 한 주사 앞당기면 `run.trace`에 `TRIM` 행이 기록됩니다. 첫 번째 값은 캡처 시각이고 두 번째 값은 보정 전 원본의 예약 여유입니다. 단위는 모두 ns입니다. 같은 캡처의 R 행에서 예약 시각에서 캡처 시각을 뺀 값이 보정 전보다 약 한 주사 짧은지 확인하세요. TRIM은 표시 전에 내린 결정입니다. 실제 표시 여부와 예약 이후의 지연은 R 행의 표시 시각으로 확인합니다.
 
 ## 30fps 입력의 표시 간격
 

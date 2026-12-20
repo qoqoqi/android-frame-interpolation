@@ -60,6 +60,8 @@ def capture(args):
         shell(f'chmod 444 {remote}/probe.dex && cp /data/local/tmp/fg_control/*.spv '
               f'/data/local/tmp/fg_control/liblive.so {remote}/')
         flags = '' if args.scene == 'game' else 'FG_NOREST=1'
+        if args.low_latency:
+            flags += ' FG_LOW_LATENCY=1'
         cmd = (f'CLASSPATH={remote}/probe.dex:{apk[0][8:]} FG_FPS=1 FG_NOMARKS=1 {flags} '
                f'timeout {args.seconds + 10} app_process / --nice-name=fg_probe FrameProbe '
                f'{remote} {args.scene} {args.seconds} {args.mode}')
@@ -92,6 +94,11 @@ def analyse(trace, warmup):
         if not match:
             continue
         stamp, shown, due = map(int, match.groups()[1:])
+        # A truncated last line can still match the regex (e.g. a 14-digit
+        # capture with only "1385" left of the due time). Do not use its budget.
+        if due < stamp - 1_000_000_000:
+            notes.add('잘린 예약 시각 제외')
+            continue
         if origin is None:
             origin = stamp
         if shown < stamp or (frames and shown <= frames[-1][2]):
@@ -143,10 +150,16 @@ def analyse(trace, warmup):
             summary['60fps 간격 이탈률 (%)'] = round(100 * misses / len(gaps), 2)
     if (display and abs(float(display[1]) - 120) <= 1 and 'refresh now ' not in trace
             and re.search(r'^PROBE .* (?:60|stall60) interp \d+$', trace, re.M)):
-        long = sum(g > 12.5 for g in gaps)
+        # Nominal 120 Hz. Round half ticks down to keep the strict >12.5 ms boundary.
+        # One three-tick gap and two two-tick gaps both leave two refreshes unfilled.
+        extra = [max(0, math.ceil(g * 120 / 1000 - 0.5) - 1) for g in gaps]
+        long = sum(n > 0 for n in extra)
         summary['12.5ms 초과 간격 수'] = long
         summary['12.5ms 초과 비율 (%)'] = round(100 * long / len(gaps), 3)
+        summary['3주사 이상 간격 수'] = sum(n >= 2 for n in extra)
+        summary['초과 주사 수'] = sum(extra)
         summary['원본 연속 표시'] = sum(a[0] == b[0] == 'R' for a, b in zip(frames, frames[1:]))
+        summary['보간 연속 표시'] = sum(a[0] == b[0] == 'M' for a, b in zip(frames, frames[1:]))
         budgets = [(due - stamp) / 1e6 for k, stamp, _, due in frames if k == 'M']
         summary['보간 예약 여유 P50 (ms)'] = percentile(budgets, 50)
         summary['보간 예약 여유 P95 (ms)'] = percentile(budgets, 95)
@@ -175,7 +188,7 @@ def report(trace, warmup, out):
     bars = ''.join(f'<rect x="{i}" y="{100-min(100,v*2):.2f}" width="1" height="{min(100,v*2):.2f}" '
                    f'fill="#188578"><title>{v:.2f} ms</title></rect>' for i, v in enumerate(peaks))
     cards = ''.join(f'<div>{k}<b>{v if v is not None else "—"}</b></div>' for k, v in summary.items())
-    keys = 'in_fps out_fps lead light rest gpu_p95 late worse lost dropped skipped wasted'.split()
+    keys = 'in_fps out_fps lead light rest gpu_p95 late worse lost dropped skipped wasted low_latency fifo_frames fifo_gaps fifo_misses'.split()
     rows = ''.join('<tr>' + ''.join(f'<td>{w.get(k, "—")}</td>' for k in keys) + '</tr>' for w in windows)
     html = f"""<!doctype html><meta charset="utf-8"><title>프레임 보간 실기 측정</title>
 <style>body{{font:16px/1.6 system-ui;color:#183746;max-width:1100px;margin:4% auto;padding:1rem}}
@@ -191,7 +204,7 @@ strong{{color:#ae4813}}svg{{background:#f6f9fa;width:100%;height:180px}}</style>
 <p>가로축은 표시 순서, 막대 하나는 {stride}개 간격의 최댓값입니다. 세로축 범위는 0~50ms입니다.</p>
 <h2>엔진 통계 · 워밍업 포함, 완료된 5초 구간</h2>
 <table><tr>{''.join('<th>'+k+'</th>' for k in keys)}</tr>{rows}</table>
-<p>gpu_p95 단위는 ms, late는 예정 시각보다 한 주기를 초과해 늦은 비율(%), lost는 표시 누락 수입니다.</p>"""
+<p>gpu_p95 단위는 ms, late는 예정 시각보다 한 주기를 초과해 늦은 비율(%), lost는 표시 누락 수입니다. FIFO에서 fifo_gaps는 1.5주사 이상 간격 수, fifo_misses는 제때 제출된 연속 프레임에서 발생한 간격 수입니다.</p>"""
     (out / 'report.html').write_text(html, encoding='utf8')
     print(summary, notes, out / 'report.html')
     return valid
@@ -203,6 +216,7 @@ def main():
     parser.add_argument('-s', '--serial')
     parser.add_argument('--scene', choices=['check', '30', 'jitter30', '40', '60', 'stall60', '65', '70', 'sweep', 'game'], default='30')
     parser.add_argument('--mode', choices=['interp', 'bypass'], default='interp')
+    parser.add_argument('--low-latency', action='store_true', help='enable the optional 60-to-120 low-latency path')
     parser.add_argument('--seconds', type=int, default=20)
     parser.add_argument('--warmup', type=int, default=2)
     parser.add_argument('--trace', type=Path, help='analyse a saved trace without ADB or the SDK')

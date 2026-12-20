@@ -1,5 +1,6 @@
 // Checks pace.hpp with made-up GPU load. Build for the device or the PC and run; exit code 0 = all good.
 #include "pace.hpp"
+#include "even.hpp"
 #include <cstdio>
 #include <cstdlib>
 
@@ -26,6 +27,85 @@ struct Sim {
 }  // namespace
 
 int main() {
+    {
+        Pace p;
+        p.set(1, 3);
+        // Duo: a failed trial restores lead 3 while Even still holds one
+        // tick. Without sharing, the real moves from capture+4 to capture+5.
+        int64_t capture = S, previous = S + 4*R;
+        bool steady = true;
+        int trims = 0;
+        for (int i = 1; i <= 240; ++i) {
+            const int gap = i % 59 ? 2 : 4;
+            capture += gap*R;
+            p.lead = i < 30 || i > 210 ? 2 : 3;
+            const int64_t span = gap == 4 ? 2*R : R;
+            int64_t real = capture + (p.lead + 2)*R;
+            if (p.trimHeld(gap, R, real - capture, real - span - previous, span)) {
+                real -= R;
+                ++trims;
+            }
+            steady &= real == capture + 4*R && real - span - previous == span;
+            previous = real;
+        }
+        check(steady && trims == 181, "lead changes during repeated holds keep 2+2 and 1+1 without a fifth tick");
+        p.lead = 3;
+        check(!p.trimHeld(2, R, 5*R, R, R) && !p.trimHeld(2, R, 5*R, 7*R/4-1, R),
+              "never trim into an occupied slot");
+        check(!p.trimHeld(4, R, 3*R + 3*R/2-1, 3*R, 2*R) &&
+                p.trimHeld(4, R, 3*R + 3*R/2, 3*R, 2*R),
+              "a wide pair still needs 1.5 ticks from capture to mid");
+        check(!p.trimHeld(2, R, 17*R/4-1, 2*R, R) &&
+                p.trimHeld(2, R, 17*R/4, 2*R, R) &&
+                !p.trimHeld(4, R, 19*R/4-1, 2*R, 2*R) &&
+                p.trimHeld(4, R, 19*R/4, 2*R, 2*R),
+              "near 4.5 ticks prefer continuity over a change in delay");
+        p.set(3, 3);
+        check(!p.trimHeld(2, R, 5*R, 2*R, R), "fixed lead never shares slack");
+    }
+    {
+        Pace p;
+        p.set(1, 3);
+        Even e;
+        for (int i = 0; i < 60; ++i) e.step(2);
+        bool balanced = true;
+        // stall60 skips one out of 60 source updates. The first hold
+        // acquires slack. Further holds must not pump it once a second.
+        for (int h = 0; h < 12; ++h) {
+            const int previous = e.before;
+            const auto held = e.step(4, p.isolatedHold(4, R, e.gaps));
+            if (h && (4 + held.mid - previous != 2 || held.real - held.mid != 2)) balanced = false;
+            for (int i = 0; i < 58; ++i) {
+                const int last = e.before;
+                const auto pair = e.step(2, p.isolatedHold(2, R, e.gaps));
+                if (pair.mid < 0 || 2 + pair.mid - last != 1 || pair.real - pair.mid != 1) balanced = false;
+            }
+        }
+        check(balanced, "periodic holds after the first split 2+2 and recover to 1+1");
+        for (int i = 0; i < Even::CALM; ++i) e.step(2);
+        check(e.before == 1 && e.late == 0, "ordinary 60 fps retires the extra tick after stalls");
+        auto gaps = std::vector<int>(24, 2);
+        check(p.isolatedHold(4, R, gaps) && !p.isolatedHold(4, 2*R, gaps) &&
+              !p.isolatedHold(4, R, std::vector<int>(24, 4)) && !p.isolatedHold(4, R, {2, 2}),
+              "only established 60 to 120 cadence qualifies for hold recovery");
+        gaps[0] = 4;
+        check(!p.isolatedHold(4, R, gaps), "do not treat consecutive stalls as isolated");
+        p.set(2, 2);
+        check(!p.isolatedHold(4, R, std::vector<int>(24, 2)), "fixed lead preserves the previous slots");
+        check(Pace::canProbe(2, 1, true, 7*R/2, R) && !Pace::canProbe(2, 1, true, 7*R/2-1, R) &&
+              !Pace::canProbe(2, 1, false, 4*R, R) && !Pace::canProbe(4, 0, true, 4*R, R),
+              "a lead trial must leave held slack intact");
+        check(Pace::caughtUp(R, R, 3*R/2, R/2) && !Pace::caughtUp(R, 2*R, 3*R/2, R/2) &&
+              !Pace::caughtUp(R, R, 5*R/2, 3*R/2) && !Pace::caughtUp(R, R, R/2, 3*R/2),
+              "only a regular interval with a return to on-time presentation counts as catch-up");
+        p.set(1, 3);
+        p.reserve(S, R, R, false);
+        p.resume(2*S);
+        check(!p.reserve(2*S, 3*R/2, R, false), "resume clears the old padding decision");
+        p.reserve(3*S, R, R, false);
+        p.rate(4*S, R, 2*R);
+        check(!p.padded, "changing refresh clears the old padding decision");
+    }
     { Sim s; s.run(4.5, 3); check(s.p.lead == 3, "no try before 5 s of calm"); s.run(2, 3); check(s.p.lead == 2 && s.p.downs == 1, "fast enough: goes down"); s.run(600, 3); check(s.p.downs == 1 && !s.p.ups, "and stays there"); }
     { Sim s; int low = 0; for (int k = 0; k < 36000; ++k) s.run(.1, 9), low += s.p.lead == 2; check(s.p.downs <= 12 && low <= 24, "never fast enough: at most 12 short tries in an hour"); std::printf("     tries: %d\n", s.p.downs); }
     { Sim s; s.run(9, 3, .03, 16); check(!s.p.downs, "3 % misses already at the high lead: no quick try"); s.run(600, 3, .03, 16); check(s.p.downs >= 1 && s.p.downs <= 8, "but some within 10 minutes"); std::printf("     tries: %d\n", s.p.downs); }
