@@ -50,6 +50,20 @@ mediump vec3 synthesize(vec2 pos) {
         c += 0.5 * q * max(t, abs(q)) * (wa - wb);
     }
     mediump float gate = clamp((m.z - pc.f[1].w * m.w) / (pc.f[2].x * m.w + pc.f[2].y), 0.0, 1.0);
+#ifdef HUD
+    // Share the original pair with caption and fallback to avoid another full-screen read.
+    mediump vec2 masks = textureLod(T3, pos, 0.).yw;
+    bool caption = pos.y>.64 && !outsideA && !outsideB && m.z>.32*m.w && masks.y>.05;
+    if (gate>0. || masks.x>0. || caption) {
+        mediump vec3 a = textureLod(T0, pos, 0.).rgb, b = textureLod(T1, pos, 0.).rgb;
+        c = mix(c, mix(a, b, pc.f[3].w), gate);
+        if (caption) {
+            mediump vec3 levels = abs(vec3(dot(a, LUMA), dot(b, LUMA), dot(c, LUMA))-.5);
+            c = mix(c, a, smoothstep(.28, .41, max(max(levels.x, levels.y), levels.z)));
+        }
+        c = mix(c, .5*(a+b), masks.x);
+    }
+#else
     // Never override the valid-side choice at a disoccluded screen border.
     mediump vec3 delta = abs(wa - wb);
     mediump float dwF = max(max(delta.r, delta.g), delta.b);
@@ -96,6 +110,7 @@ mediump vec3 synthesize(vec2 pos) {
         mediump vec3 levels = abs(vec3(dot(a, LUMA), dot(b, LUMA), dot(c, LUMA)) - 0.5);
         c = mix(c, a, smoothstep(0.28, 0.41, max(max(levels.x, levels.y), levels.z)));
     }
+#endif
     return c;
 }
 

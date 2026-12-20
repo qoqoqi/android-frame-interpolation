@@ -1,0 +1,21 @@
+// T0 reduced anchors. T1 cut and caption map. Fold the new mask into its free Y channel.
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    vec2 size = vec2(pc.i[0].xy), p = (vec2(g)+.5)/size;
+    float density = 0., activity = 0.;
+    // Maximum three-cell horizontal stroke density in the 9x5 neighbourhood.
+    for (int y = -2; y <= 2; y++) {
+        float column[3];
+        for (int x = -4; x <= 4; x++) {
+            vec2 v = textureLod(T0, p+vec2(x, y)/size, 0.).rg;
+            activity += v.g;
+            column[(x+4)%3] = v.r;
+            if (x >= -2) density = max(density, (column[0]+column[1]+column[2])/3.);
+        }
+    }
+    vec4 orig = textureLod(T1, p, 0.);
+    orig.y = clamp((density-.08)/.14, 0., 1.)*clamp((activity/45.-.08)/.14, 0., 1.);
+    imageStore(O0, g, orig);
+}
