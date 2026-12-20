@@ -4,7 +4,7 @@
 
 *Frame interpolation for the screen of unrooted Android devices: 30 to 60 and 60 to 120 fps for any game or video. The app and its manual are in Korean; code comments are in English.*
 
-개인이 만든 앱이며 지금 버전은 **0.16** 입니다. 모든 기기에서의 동작은 보장하지 못합니다.
+개인이 만든 앱이며 지금 버전은 **0.17** 입니다. 모든 기기에서의 동작은 보장하지 못합니다.
 
 ![앱 첫 화면](app/guide/app.png)
 
@@ -38,8 +38,8 @@
 ### 확인한 기기
 | 기기 | Android | 확인한 버전 |
 |---|---|---|
-| Retroid Pocket Duo | 16 | 0.16 |
-| Retroid Pocket Nova | 13 | 0.9 |
+| Retroid Pocket Duo | 16 | 0.17 |
+| Retroid Pocket Nova | 13 | 0.17 |
 | 레노버 태블릿 TB324ZC | 16 | 0.9 직전 시험판 |
 
 모두 스냅드래곤(Adreno) 기기입니다. 다른 회사의 GPU에서는 시험하지 못했습니다.
