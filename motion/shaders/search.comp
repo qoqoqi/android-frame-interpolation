@@ -24,7 +24,7 @@ mediump float raw(vec2 v) {
     vec2 ca = centre + pc.f[1].x * v, cb = centre + pc.f[1].y * v;
     vec2 outside = max(-ca, vec2(0.0)) + max(ca - (size - 1.0), vec2(0.0)) +
                max(-cb, vec2(0.0)) + max(cb - (size - 1.0), vec2(0.0));
-    mediump float pen = mediump(min(0.002 * (outside.x + outside.y), 0.05));
+    mediump float pen = min(0.002 * (outside.x + outside.y), 0.05);
     float st = pc.f[0].w, o = -0.5 * float(N - 1) * st;
     vec2 pa = (centre + pc.f[1].x * v + o) * inv, pb = (centre + pc.f[1].y * v + o) * inv, d = st * inv;
 #ifdef PACKED  // N = 4, stride 4; T0, T1 from pack.comp
@@ -84,7 +84,7 @@ void main() {
     float step = pc.f[2].x;
     // Exact early exit: every refine candidate costs at least lamP * (smallest step),
     // so if the zero vector already beats that, no candidate can ever win.
-    const bool settled = v == vec2(0.0) && pc.i[2].z > 0 &&
+    bool settled = v == vec2(0.0) && pc.i[2].z > 0 &&
                          best <= lamP * step / float(1 << max(pc.i[2].z - 1, 0));
     for (int it = 0; it < pc.i[2].z && !settled; ++it, step *= 0.5) {
         vec2 c0 = v;
