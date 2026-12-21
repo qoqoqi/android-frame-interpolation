@@ -19,5 +19,10 @@ void main() {
     vec4 orig = textureLod(T1, p * pc.f[0].xy, 0.);
     if (all(equal(g, ivec2(0)))) orig.x = texelFetch(T1, ivec2(0), 0).x;
     orig.y = clamp((density-.08)/.14, 0., 1.)*clamp((activity/45.-.08)/.14, 0., 1.);
+    // Current stroke support before dilation. The cut pass already computes
+    // the frame-wide cost of leaving samples in place (first texel Z).
+    orig.z = smoothstep(.005, .065, textureLod(T0, p, 0.).r);
+    // Reserve 10% for warp disagreement even between strokes.
+    orig.z = smoothstep(.004, .018, texelFetch(T1, ivec2(0), 0).z) * (.1 + .9 * orig.z);
     imageStore(O0, g, orig);
 }

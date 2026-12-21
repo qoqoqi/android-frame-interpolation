@@ -47,9 +47,15 @@ class HudTest(unittest.TestCase):
         out.bind_to_image(4)
         a = np.zeros((16, 32, 4), np.uint8)
         b = a.copy()
+        a[12, 10] = b[12, 10] = 255  # fixed pixel for padded-grid alignment
         a[12, 16] = 255  # outgoing caption
         a[4, 16] = b[4, 16] = 255  # single-pixel sight before confidence builds
         b[4, 19] = 128
+        # No contrast at the first diagonal probe, but a clear edge to the left.
+        a[5:7, 17:19] = b[5:7, 17:19] = 255
+        # A moving silhouette with a large disagreement between warped samples.
+        a[8, 24] = 255
+        b[8, 27] = 128
         field = ctx.texture((1, 1), 4, struct.pack('4f', 1., 0., .35, 1.), dtype='f4')
         masks = ctx.texture((1, 1), 4, dtype='f4')
         inputs = [ctx.texture(size, 4, img.tobytes()) for img in (a, b)] + [field, masks]
@@ -57,17 +63,22 @@ class HudTest(unittest.TestCase):
             tex.repeat_x = tex.repeat_y = False
             tex.use(unit)
 
-        def render(mask, caption):
-            masks.write(struct.pack('4f', 0., mask, 0., caption))
+        def render(mask, caption, support=0.):
+            masks.write(struct.pack('4f', 0., mask, support, caption))
             program.run(4, 2)
             ctx.memory_barrier()
             return np.frombuffer(out.read(), np.uint8).reshape(16, 32, 4)
 
         self.assertEqual(render(1, 1)[12, 16, 0], 255)
-        self.assertAlmostEqual(int(render(1, 0)[12, 16, 0]), 128, delta=1)
+        # A changing pixel on a stationary background must not become a second silhouette.
+        self.assertEqual(render(1, 0)[12, 16, 0], render(0, 0)[12, 16, 0])
+        self.assertAlmostEqual(int(render(1, 0, 1.)[12, 16, 0]), 128, delta=1)
         self.assertEqual(render(0, 0)[4, 16, 0], 255)
+        self.assertEqual(render(1, 0)[8, 24, 0], render(0, 0)[8, 24, 0])
+        self.assertAlmostEqual(int(render(1, 0, .1)[8, 24, 0]), 128, delta=1)
+        self.assertLess(int(render(1, 0, .1)[12, 16, 0]), 20)
 
-        # On the padded two-row mask the caption pixel is just above the
+        # On the padded two-row mask the fixed pixel is just above the
         # midpoint. Sampling pos directly would blend only the empty row.
         mask_data = np.zeros((2, 3, 4), np.float32)
         mask_data[0, :, 1] = 1
@@ -75,9 +86,9 @@ class HudTest(unittest.TestCase):
         padded.use(3)
         program.run(4, 2)
         ctx.memory_barrier()
-        value = np.frombuffer(out.read(), np.uint8).reshape(16, 32, 4)[12, 16, 0]
+        value = np.frombuffer(out.read(), np.uint8).reshape(16, 32, 4)[12, 10, 0]
         v = 12.5 / 16 * op.f[5]
-        self.assertAlmostEqual(int(value), 127.5 * (1.5 - 2*v), delta=1)
+        self.assertAlmostEqual(int(value), 255 * (1.5 - 2*v), delta=1)
 
     def test_strokes(self):
         ctx = moderngl.create_standalone_context(require=450)
@@ -127,6 +138,14 @@ class HudTest(unittest.TestCase):
         self.assertEqual(state[16, 28, 0], confidence)
         self.assertGreater(result[4, 8, 1], .95)
         self.assertEqual(result[4, 0, 1], 0)
+        self.assertEqual(result[:, :, 2].max(), 0)
+        # Only the first cut texel contains the global zero-motion cost.
+        moving = np.zeros((5, 8, 4), np.uint8)
+        moving[0, 0, 2] = 32
+        cut.write(moving.tobytes())
+        result = coverage(a, b)
+        self.assertGreater(result[4, 8, 2], .9)
+        self.assertAlmostEqual(float(result[4, 0, 2]), .1, delta=.001)
         self.assertEqual(coverage(a, a)[:, :, 1].max(), 0)
         flags = np.zeros((5, 8, 4), np.uint8)
         flags[0, 0, 0] = flags[0, 0, 3] = 255
