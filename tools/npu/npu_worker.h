@@ -25,6 +25,23 @@ public:
     // Never wait for queue space. A slot stays reserved until its result is taken.
     bool submit(Ticket ticket) {
         std::lock_guard<std::mutex> lock(mutex_);
+        return enqueue(ticket);
+    }
+
+    bool trySubmit(Ticket ticket) {
+        std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+        return lock && enqueue(ticket);
+    }
+
+    // One snapshot. Contention is a miss, never a reason to stall synthesis.
+    std::optional<Result> tryPoll() {
+        std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+        if (!lock) return std::nullopt;
+        return take();
+    }
+
+private:
+    bool enqueue(Ticket ticket) {
         if (closing_ || ticket.slot >= capacity || busy_[ticket.slot]) return false;
         busy_[ticket.slot] = true;
         pending_.push(ticket);
@@ -32,6 +49,7 @@ public:
         return true;
     }
 
+public:
     std::optional<Result> poll() {
         std::lock_guard<std::mutex> lock(mutex_);
         return take();

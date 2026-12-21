@@ -127,3 +127,49 @@ c++ -std=c++17 -Wall -Wextra -pedantic tools/npu/frame_ring_test.cpp -o /tmp/fra
 c++ -std=c++17 -pthread -Wall -Wextra -pedantic tools/npu/npu_worker_test.cpp -o /tmp/npu_worker_test
 /tmp/npu_worker_test
 ```
+
+## 3단계 — NPU 완료를 기다리지 않는 GPU 합성
+
+**실험 결론.** NPU가 늦어도 GPU 보간을 진행할 수 있었다. 그러나 BFV에서는 정상 조건에서도 NPU 결과를 180건 중 3건만 선택했다. 두 장면 모두 이벤트 경로의 정상 P95 증가가 목표 0.5ms를 넘었다. 기본 활성화는 보류한다.
+
+### 제출 순서
+
+1. [NpuDeadline](../tools/npu/npu_deadline.h)의 begin으로 이전 결과를 정리하고 입력 슬롯을 예약한다. 끝나지 않은 추론이 있으면 새 입력 패스를 생략한다. 이전 작업에 새 추론을 줄 세우지 않는다. 전처리 제출 후 submit이 잠금 경합 등으로 실패하면 GPU 완료까지 해당 슬롯을 유지한다.
+2. GPU 모션을 제출한다. [MotionReady](../tools/npu/motion_ready.h)는 내보낼 수 있는 Vulkan 펜스를 SYNC_FD로 변환해 같은 제출 스레드의 Android looper에 등록한다. VK_KHR_external_fence_fd가 필요하다. 프레임마다 모션 완료 알림 전에 다음 프레임의 begin을 호출하지 않는다.
+3. [NpuTail](../tools/npu/npu_tail.h)은 알림에서 한 번만 결과를 확인한다. [GpuSynthesis](../tools/npu/gpu_synthesis.h)는 일치하는 프레임과 세대의 성공 결과가 있을 때만 해당 슬롯을 읽는 명령 버퍼를 제출한다. 미완료, 잠금 경합, 추론 실패, 알림 오류에서는 NPU 버퍼를 읽지 않는 기존 GPU 명령을 같은 큐에 제출한다. 등록 실패 시 GPU 경로를 즉시 제출하고 완료 뒤 내보내지 못한 펜스를 복구해야 한다.
+4. 선택된 슬롯은 합성 펜스가 완료된 뒤 retire한다. 늦게 도착한 결과는 다음 begin에서 버린다. 입력 펜스 실패는 버퍼 안전을 확인할 수 없으므로 NPU 경로를 격리한다. 종료 전에는 worker.stop과 GPU 완료를 모두 확인한다.
+
+합성 경로에서 NPU 결과 대기와 반복 조회를 제거했다. NPU 스레드의 입력 펜스 대기는 유지한다. 측정 호스트는 ALooper_pollOnce로 이벤트를 처리하고 마지막 GPU 펜스 완료까지 시간을 잰다. 이벤트 전달과 GPU 완료 비용은 측정에 포함된다. 이 실험은 실제 표시 시각에 맞춘 타이머를 사용하지 않는다.
+
+### Duo 비교
+
+[회차별 결과와 해시](duo-deadline-results.csv). 기존과 같은 1080p 고정 프레임 쌍, 160×90 시험망, 목표 간격 16ms, 12회 예열, 실행당 90회 기록. 모드 0→7→8→10→7(+6)→10(+6)→10(+22)→0과 역순으로 총 2,880건을 측정했다. 괄호는 작업 스레드에서 입력 펜스 대기 직전에 넣은 인위적인 지연(ms)이다. 실제 NPU 연산 시간이 그만큼 늘어난 상황과 정확히 같지는 않다.
+
+| 모드 | BFV 중앙값 / P95(ms) | BFV 선택 | GTA V 중앙값 / P95(ms) | GTA V 선택 |
+|---|---:|---:|---:|---:|
+| 0 GPU 단독 | 3.255 / 3.368 | — | 5.185 / 5.248 | — |
+| 7 결과 대기 | 3.979 / 4.133 | 180/180 | 5.184 / 5.260 | 180/180 |
+| 8 모션 제출 직후 조회 | 3.308 / 3.454 | 0/180 | 5.252 / 6.081 | 0/180 |
+| 10 모션 완료 이벤트 | 3.524 / 3.968 | 3/180 | 5.607 / 6.274 | 179/180 |
+| 7 결과 대기 (+6) | 8.963 / 9.347 | 180/180 | 9.821 / 10.344 | 180/180 |
+| 10 이벤트 (+6) | 3.506 / 3.593 | 0/180 | 5.468 / 5.866 | 0/180 |
+| 10 이벤트 (+22) | 3.484 / 3.549 | 0/180 | 5.464 / 5.822 | 0/180 |
+
+- 모션 제출 직후 확인하면 두 장면 모두 NPU 결과를 놓친다. 모션 완료 이벤트에서는 GTA V가 99.4%, BFV가 1.7%였다. GPU가 모션을 처리하는 동안 추론이 끝날 수 있는 시간이 장면별로 다르다는 해석과 일치한다.
+- +6ms에서 이벤트 경로는 대기 경로 대비 BFV P95를 5.754ms, GTA V P95를 4.478ms 줄였다. +22ms에서 두 게임 모두 180프레임 중 90건만 추론을 제출하고 180건 모두 GPU로 합성했다.
+- 정상 이벤트 경로는 GPU 단독 대비 BFV P95가 0.600ms, GTA V가 1.026ms 늘었다. 이벤트를 받기까지 합성 제출이 늦어질 수 있다. 이 결과로 정상 부하에서의 지연 개선을 주장할 수 없다.
+- 선택 건수는 검증용 출력 버퍼를 읽는 경로를 사용한 횟수다. 학습 모델이 픽셀을 수정하지 않는다. 게임별로 각 실행 마지막 RGBA 해시가 같은 반복 횟수의 GPU 기준과 일치했다. 모든 중간 프레임의 화질이나 실제 표시 페이싱을 검증한 것은 아니다.
+- 합성 제출 코드를 GpuSynthesis로 분리한 뒤 GTA V 60회씩 재확인했다. 정상 60/60, +6ms와 +22ms 각 0/60건을 선택했고 마지막 출력은 GPU 기준과 같았다.
+
+### 회귀 테스트
+
+Duo에서 [마감 정책 테스트](../tools/npu/npu_deadline_test.cpp) 100회, 기존 슬롯·작업 스레드 테스트, [Android 이벤트 테스트](../tools/npu/npu_tail_test.cpp)를 통과했다. 작업 스레드를 의도적으로 멈춘 상태에서도 GPU 선택이 반환되는지, 다음 프레임에 늦은 결과를 재사용하지 않는지 확인한다. 이벤트 테스트는 eventfd로 100회 알림을 전달하고 이미 신호가 온 경우와 내보내기 미지원도 확인한다.
+
+```sh
+c++ -std=c++17 -pthread -Wall -Wextra tools/npu/npu_deadline_test.cpp -o /tmp/npu_deadline_test
+/tmp/npu_deadline_test
+# Android NDK의 arm64 컴파일러를 CXX로 지정한 환경
+"$CXX" -std=c++17 -static-libstdc++ tools/npu/npu_tail_test.cpp -landroid -o npu_tail_test
+adb push npu_tail_test /data/local/tmp/
+adb shell 'chmod 700 /data/local/tmp/npu_tail_test && /data/local/tmp/npu_tail_test'
+```
