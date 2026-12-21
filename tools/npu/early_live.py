@@ -24,7 +24,7 @@ def generate(out):
     live = (root / 'live/live.cpp').read_text(encoding='utf-8')
     live = replace(live, '../engine/engine.hpp', 'engine.hpp')
     live = replace(live, '#include "ease.hpp"', '#include "early_trial.h"\n#include "ease.hpp"')
-    live = replace(live, 'struct Live : Engine {', 'struct Live : Engine {\n    Trial* test = nullptr;')
+    live = replace(live, 'struct Live : Engine {', 'struct Live : Engine {\n    Trial* test = nullptr;\n    bool trimTrial = false;')
     at = live.index('        VK(vkBeginCommandBuffer(ccb, &bi));', live.index('void take(AImage*'))
     live = live[:at] + """        auto original = ccb;
         if (test && test->variant == 12) {
@@ -55,6 +55,7 @@ def generate(out):
     if (mode != 0 && mode != 11 && mode != 12) DIE("invalid trial mode");
     if (mode) {
         live.test = new Trial(live, mode);
+        live.trimTrial = mode == 12 && !getenv("FG_NO_TRIM30");
         live.beforeDraw = [](Frame& f) {
             auto t = live.test;
             if (t->variant == 11) {
@@ -72,6 +73,20 @@ def generate(out):
     }""")
     live = replace(live, '    live.run(seconds);',
                    '    live.run(seconds);\n    if (live.test) { live.test->stop(); delete live.test; live.test = nullptr; }')
+    live = replace(live, '#include "early_trial.h"', '#include "early_trial.h"\n#include "trim30.h"')
+    live = replace(live, '            pairSpan = toReal;', """            pairSpan = toReal;
+            if (test && interp && !immediate && gap == 4) {
+                const int64_t due = snap(target);
+                const int64_t clock = now();
+                const bool trim = trimTrial &&
+                    trim30(r, gap, pace.lead, slot.mid, slot.real, due, s, lastDue, clock) && next.beat() == 4.0;
+                if (trim) target -= r;
+                if (trace) std::printf("Z %lld %d %d %d %d %lld %lld %lld %lld %d\\n",
+                    (long long)s, gap, pace.lead, slot.mid, slot.real, (long long)(due-s),
+                    (long long)(due-lastDue), (long long)(clock-s), (long long)tilt, int(trim));
+            }""")
+    live = replace(live, '    live.run(seconds);', '    live.run(seconds); std::fflush(stdout);')
+
     out.mkdir(parents=True, exist_ok=False)
     (out / 'engine.hpp').write_text(engine, encoding='utf-8')
     (out / 'live.cpp').write_text(live, encoding='utf-8')
