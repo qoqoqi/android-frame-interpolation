@@ -45,6 +45,7 @@ public class Starter extends JobService {
     private static long began, off;  // off: when we last switched wireless debugging off
     static volatile boolean busy, enrolling;
     private static final java.util.concurrent.atomic.AtomicBoolean revoking = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final String LOST = "연결이 끊겼습니다. 자동 연결을 등록해 두면 와이파이에 연결되어 있을 때 앱이 스스로 다시 연결합니다.";
     private static volatile boolean died;  // the log of the last broker may say why
 
     /** After a boot, and whenever the broker is gone. Waits for Wi-Fi by itself. */
@@ -350,6 +351,7 @@ public class Starter extends JobService {
     /** The broker ended by itself. With some systems that may be our switching off of wireless debugging. */
     static void ended(long lived) {
         died = true;
+        if (!enrolled()) problem = LOST;
         note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (off != 0 && now() - off < 5000 ? ", 무선 디버깅을 끈 직후" : ""));
     }
 
