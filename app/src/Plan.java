@@ -110,7 +110,7 @@ final class Plan {
             final int stroke = image(RGBA8, w[0], h[0]), reduced = image(RGBA8, dw, dh);
             mask = image(RGBA16F, dw, dh);
             final int text = image(RGBA16F, fw, fh);
-            run(STROKE, w[0], h[0], new int[]{luma[0][0], luma[1][0], cut}, stroke, true, new int[]{w[0], h[0]});
+            run(STROKE, w[0], h[0], new int[]{luma[0][0], luma[1][0], cut, v}, stroke, true, new int[]{w[0], h[0]}, w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh));
             run(REDUCE, dw, dh, new int[]{stroke}, reduced, true, new int[]{dw, dh});
             run(TEXT, fw, fh, new int[]{reduced, v}, text, true, new int[]{fw, fh}, S[0] / (4. * dw), S[0] / (4. * dh));
             run(GROW, dw, dh, new int[]{reduced, cut, text}, mask, true, new int[]{dw, dh},

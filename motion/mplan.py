@@ -139,7 +139,7 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         reduced = image(RGBA8, dw, dh)
         mask = image(RGBA16F, dw, dh)
         text = image(RGBA16F, gw, gh)
-        ops.append(Dispatch('hud_stroke', aw, ah, [*luma, OC], stroke, [aw, ah]))
+        ops.append(Dispatch('hud_stroke', aw, ah, [*luma, OC, V], stroke, [aw, ah], [aw / (Sl[0] * gw), ah / (Sl[0] * gh)]))
         ops.append(Dispatch('hud_reduce', dw, dh, [stroke], reduced, [dw, dh]))
         ops.append(Dispatch('hud_text', gw, gh, [reduced, V], text, [gw, gh], [Sl[0] / (4 * dw), Sl[0] / (4 * dh)]))
         ops.append(Dispatch('hud_grow', dw, dh, [reduced, OC, text], mask, [dw, dh],

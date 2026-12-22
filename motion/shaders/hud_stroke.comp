@@ -1,4 +1,4 @@
-// T0 / T1 finest luminance, T2 cut flag. Each invocation owns one history texel.
+// T0 / T1 finest luminance, T2 cut flag, T3 final field. Each invocation owns one history texel.
 layout(set = 0, binding = 4, rgba8) uniform highp image2D O0;
 vec2 pairAt(vec2 p) {
     return vec2(textureLod(T0, p, 0.).r, textureLod(T1, p, 0.).r);
@@ -15,11 +15,17 @@ void main() {
     float delta = abs(v.x-v.y);
     // See-through strokes: faint, and the picture behind them may change by any amount. What tells them from scenery is
     // contrast of the same sign in pair after pair, so little contrast counts here and the confidence has to be high.
-    float evidence = clamp((same-.5*diff-2.5)/6., 0., 1.);
+    // Slowly passing scenery looks the same for a while. It moves, and following its motion explains it far better than
+    // standing still does: no faint strokes there.
+    vec4 m = textureLod(T3, p*pc.f[0].xy, 0.);
+    float follows = clamp((.45*m.w-m.z+.002)/(.3*m.w+.002), 0., 1.)*smoothstep(.1, .2, length(m.xy));
+    float faint = clamp((same-.5*diff-2.5)/6., 0., 1.)*(1.-follows);
+    // Opaque text on a background that hardly changes is plain to see.
+    float strong = clamp((same-.3*diff-7.)/19., 0., 1.)*clamp((36.-255.*delta)/24., 0., 1.);
+    float evidence = max(faint, strong);
     float confidence = mix(imageLoad(O0, g).r, evidence, .18);
     float anchor = clamp((confidence-.52)/.22, 0., 1.)*clamp((same-.3*diff-1.)/5., 0., 1.);
-    // Opaque text on a background that hardly changes is plain to see: trust it sooner.
-    float strong = clamp((same-.3*diff-7.)/19., 0., 1.)*clamp((36.-255.*delta)/24., 0., 1.);
+    // Trust plain text sooner.
     anchor = max(anchor, min(4.*strong, 1.)*clamp((confidence-.35)/.24, 0., 1.)*clamp((same-.45*diff-6.)/17., 0., 1.));
     // Bright thin ink that only one of the frames has here, for hud_text.comp. Strokes are up to three texels wide.
     float ink = 0.;
