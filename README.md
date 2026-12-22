@@ -4,7 +4,7 @@
 
 *Frame interpolation for the screen of unrooted Android devices: 30 to 60 and 60 to 120 fps for any game or video. The app and its manual are in Korean; code comments are in English.*
 
-개인이 만든 앱이며 지금 버전은 **0.20** 입니다. 모든 기기에서의 동작은 보장하지 못합니다.
+개인이 만든 앱이며 지금 버전은 **0.20.1** 입니다(베타. 정식 최신 버전은 [여기](https://github.com/qoqoqi/android-frame-interpolation/releases/latest)에 있습니다). 모든 기기에서의 동작은 보장하지 못합니다.
 
 ![앱 첫 화면](app/guide/app.png)
 

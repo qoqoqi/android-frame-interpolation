@@ -59,6 +59,7 @@ struct Work {
     std::vector<VkDescriptorSet> sets[2];
     std::vector<int> twin;  // image to use instead when the slots have changed roles
     std::vector<int> side;  // per op: 0, 1 = belongs to the pyramid of the older, newer frame, -1 = neither
+    std::vector<int> kept;  // images a pair reads as the pair before left them
     bool pyramid[2]{};      // per slot: its pyramid is made and still fits
     bool fresh = true;      // nothing in its images yet
 };
@@ -89,7 +90,7 @@ struct Engine : Work {
     VkImageView view[2]{};  // what the slots show
     Pic pic[2];             // the captured buffers behind them
     VkRenderPass pass, passOff;  // into the window, into an image to be copied
-    VkPipeline drawMid, drawReal, drawHud = VK_NULL_HANDLE;
+    VkPipeline drawMid, drawReal, drawOwn = VK_NULL_HANDLE;  // drawOwn: for a plan whose last kernel is not synth
     std::vector<VkFramebuffer> fb;
     // Draw interpolated frames with one colour for up to 2x2 pixels where the picture has no fine detail (rate.comp).
     bool coarse = false;  // wanted; set before init(), which clears it where that does not work
@@ -128,6 +129,7 @@ struct Engine : Work {
 
     virtual ~Engine() = default;
     virtual int64_t plan() = 0;  // wanted display time (ns) of the frame being presented
+    virtual void above(VkCommandBuffer, bool /*coarse pass*/) {}  // draw over the finished picture of the window
     virtual void shown(uint32_t id, int64_t at) = 0;
 
     uint32_t pid = 1;
@@ -218,7 +220,7 @@ struct Engine : Work {
         return p;
     }
 
-    VkPipeline drawing(const std::string& frag, bool tiles = false) {
+    VkPipeline drawing(const std::string& frag, bool tiles = false, VkPipelineLayout over = VK_NULL_HANDLE) {  // over: blended, with a layout of its own
         const VkShaderModule v = module(load("window.spv")), f = module(load(frag));
         VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
         st[0].stage = VK_SHADER_STAGE_VERTEX_BIT, st[0].module = v;
@@ -235,6 +237,13 @@ struct Engine : Work {
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
         VkPipelineColorBlendAttachmentState ba{};
         ba.colorWriteMask = 15;
+        if (over) {
+            ba.blendEnable = VK_TRUE;
+            ba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        }
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         cb.attachmentCount = 1;
         cb.pAttachments = &ba;
@@ -252,12 +261,12 @@ struct Engine : Work {
         ci.pMultisampleState = &ms;
         ci.pColorBlendState = &cb;
         ci.pDynamicState = &ds;
-        ci.layout = pl;
+        ci.layout = over ? over : pl;
         ci.renderPass = tiles ? passCoarse : pass;
         VkPipelineFragmentShadingRateStateCreateInfoKHR fr{VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR};
         fr.fragmentSize = {1, 1};
         fr.combinerOps[0] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
-        fr.combinerOps[1] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
+        fr.combinerOps[1] = over ? VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
         if (tiles) ci.pNext = &fr;
         VkPipeline p;
         VK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p));
@@ -488,9 +497,9 @@ struct Engine : Work {
         pass = renderPass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         passOff = renderPass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         drawMid = drawing("synth_frag.spv");
-        if (kernels.at(size_t(synth->kernel)) == "hud_synth") drawHud = drawing("hud_synth_frag.spv");
+        if (const std::string& k = kernels.at(size_t(synth->kernel)); k != "synth") drawOwn = drawing(k + "_frag.spv");  // hud_synth, mid
         drawReal = drawing("show.spv");
-        // Not with HUD protection (its shader was not checked with it) nor with the light plan, which has less to gain.
+        // Not with HUD protection or the finer plan (their shaders were not checked with it) nor with the light plan, which has less to gain.
         if (coarse) std::printf("VRS: %s\n", fits(*synth) ? "on" : "off with this plan");
         coarse = coarse && fits(*synth);
         if (coarse) {
@@ -512,7 +521,7 @@ struct Engine : Work {
     bool fits(const Op& s) const { return kernels[size_t(s.kernel)] == "synth" && !s.pc[5]; }  // pc[5]: light
 
     void read(Work& to, const char* name) {
-        auto& [id, img, synth, first, ops, sets, twin, side, pyramid, fresh] = to;
+        auto& [id, img, synth, first, ops, sets, twin, side, kept, pyramid, fresh] = to;
         const auto file = load(name);
         int32_t h[7];
         std::memcpy(h, file.data(), sizeof h);
@@ -549,6 +558,14 @@ struct Engine : Work {
             if (!pyr) continue;
             owner[size_t(o.out)] = side.back();
             made[side.back()].push_back(o.out);
+        }
+        std::vector<bool> written(img.size());
+        written[0] = written[1] = true;
+        for (const auto& o : ops) {
+            if (o.type) continue;
+            for (int k = 0; k < o.ntex; ++k)
+                if (!written[size_t(o.tex[k])] && std::find(kept.begin(), kept.end(), o.tex[k]) == kept.end()) kept.push_back(o.tex[k]);
+            written[size_t(o.out)] = true;
         }
         if (!synth || !first[0] || !first[1] || made[0].size() != made[1].size()) DIE("bad plan");
         for (size_t k = 0; k < made[0].size(); ++k) twin[size_t(made[0][k])] = made[1][k], twin[size_t(made[1][k])] = made[0][k];
@@ -970,13 +987,14 @@ struct Engine : Work {
         const VkRect2D sc2{{x, y}, {uint32_t(vw), uint32_t(vh)}};
         vkCmdSetViewport(f.render, 0, 1, &vp);
         vkCmdSetScissor(f.render, 0, 1, &sc2);
-        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, tiles ? drawCoarse : f.timed ? (drawHud && kernels[size_t(synth->kernel)] == "hud_synth" ? drawHud : drawMid) : drawReal);
+        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, tiles ? drawCoarse : f.timed ? (drawOwn && kernels[size_t(synth->kernel)] != "synth" ? drawOwn : drawMid) : drawReal);
         vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
         vkCmdPushConstants(f.render, pl, STAGES, 0, 128, synth->pc);
         vkCmdDraw(f.render, 3, 1, 0, 0);
         for (int k = 0; k < marks; ++k) rect.push_back({{{32 + 36 * k, 32}, {24, 24}}, 0, 1});
         if (bar) rect.push_back({{{32, 68}, {24, 8}}, 0, 1});
         clear(1);
+        if (!off) above(f.render, tiles);
         vkCmdEndRenderPass(f.render);
         vkCmdWriteTimestamp(f.render, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, uint32_t(&f - ring) * 3 + 2);
         VK(vkEndCommandBuffer(f.render));

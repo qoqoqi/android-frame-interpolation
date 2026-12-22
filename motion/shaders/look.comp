@@ -1,0 +1,12 @@
+// The matching picture of a frame, at analysis size: brightness, two colour differences, and how much brighter the place is than
+// its surroundings, each around .5 but the first. T0 source; i[0] = dst w, h, src w, h;  f[0].x = distance of the reads in source
+// pixels, f[0].y = radius of the surroundings. The live path has its own copy (../../live/take.comp).
+layout(set = 0, binding = 4, rgba8) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    vec2 t = 1.0 / vec2(pc.i[0].zw), p = (vec2(g) + 0.5) / vec2(pc.i[0].xy), near = pc.f[0].x * t, far = 0.75 * pc.f[0].y * vec2(t.x, -t.y);
+    vec3 c = 0.5 * (textureLod(T0, p - near, 0.0).rgb + textureLod(T0, p + near, 0.0).rgb);
+    float y = dot(c, LUMA), around = dot(0.5 * (textureLod(T0, p - far, 0.0).rgb + textureLod(T0, p + far, 0.0).rgb), LUMA);
+    imageStore(O0, g, vec4(y, 0.5 + 0.25 * (c.b - c.r), 0.5 + 0.25 * (c.g - 0.5 * (c.r + c.b)), 0.5 + 0.5 * (y - around)));
+}
