@@ -6,7 +6,7 @@ Images: (format, w, h). Image 0 = A, 1 = B, 2 = output.
 import math
 from dataclasses import dataclass, field
 
-KERNELS = ['luma', 'half', 'search', 'search4', 'search5', 'search6', 'search8', 'median', 'occl', 'synth', 'keep', 'pack', 'search4p', 'cut', 'hud_stroke', 'hud_reduce', 'hud_grow', 'hud_synth']
+KERNELS = ['luma', 'half', 'search', 'search4', 'search5', 'search6', 'search8', 'median', 'occl', 'synth', 'keep', 'pack', 'search4p', 'cut', 'hud_stroke', 'hud_reduce', 'hud_grow', 'hud_synth', 'hud_text']
 # searchN = search.comp with the sample count fixed at compile time, p = reads packed luma
 RGBA8, R16F, RGBA16F = 0, 1, 2
 
@@ -138,9 +138,11 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         stroke = image(RGBA8, aw, ah)
         reduced = image(RGBA8, dw, dh)
         mask = image(RGBA16F, dw, dh)
-        ops.append(Dispatch('hud_stroke', aw, ah, [*luma, OC], stroke, [aw, ah]))
+        text = image(RGBA16F, gw, gh)
+        ops.append(Dispatch('hud_stroke', aw, ah, [*luma, OC, V], stroke, [aw, ah], [aw / (Sl[0] * gw), ah / (Sl[0] * gh)]))
         ops.append(Dispatch('hud_reduce', dw, dh, [stroke], reduced, [dw, dh]))
-        ops.append(Dispatch('hud_grow', dw, dh, [reduced, OC], mask, [dw, dh],
+        ops.append(Dispatch('hud_text', gw, gh, [reduced, V], text, [gw, gh], [Sl[0] / (4 * dw), Sl[0] / (4 * dh)]))
+        ops.append(Dispatch('hud_grow', dw, dh, [reduced, OC, text], mask, [dw, dh],
                             [4 * dw / (Sl[0] * gw), 4 * dh / (Sl[0] * gh)]))
         # The HUD path uses the otherwise unused occlusion scale for its 4x4 grid.
         ouv = aw / (4 * dw), ah / (4 * dh)

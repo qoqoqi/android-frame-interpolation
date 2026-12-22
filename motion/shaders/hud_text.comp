@@ -1,0 +1,28 @@
+// Finds text that changes between the two frames: a new subtitle, one that goes away, one line after another.
+// T0 reduced strokes (w: share of changed ink), T1 final field. One texel is one 8x8 block of the finest luma.
+// x = how much ink has been changing here lately, kept from pair to pair;  y = a line of text changes here now
+layout(set = 0, binding = 4, rgba16f) uniform highp image2D O0;
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), n = pc.i[0].xy;
+    if (any(greaterThanEqual(g, n))) return;
+    float line = 0.0, filled = 0.0, near = 0.0, ring = 0.0;
+    for (int y = -5; y <= 5; ++y) {
+        for (int x = -4; x <= 4; ++x) {
+            ivec2 q = g + ivec2(x, y);
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, n))) continue;
+            float ink = min(64.0 * textureLod(T0, (vec2(q) + 0.5) * pc.f[0].xy, 0.0).w, 20.0);
+            // only where the motion search found no match either
+            vec2 cost = texelFetch(T1, q, 0).zw;
+            float change = ink * clamp((cost.x - max(0.03, 0.35 * cost.y)) * 100.0 + 0.5, 0.0, 1.0);
+            if (y == 0) line += change, filled += step(1.9, ink);
+            if (abs(y) <= 1) near += change;
+            if (abs(y) >= 3) ring += change;
+        }
+    }
+    line /= 9.0, filled /= 9.0, near /= 27.0, ring /= 54.0;
+    // A subtitle is a band with little of this above and below, and it changes once. Moving leaves and gravel change in every pair.
+    float lately = imageLoad(O0, g).x;
+    bool text = line > 4.5 && filled > 0.7 && line > 3.0 * ring && line > 3.0 * lately;
+    imageStore(O0, g, vec4(max(near, 0.75 * lately), text ? 1.0 : 0.0, 0.0, 0.0));
+}
