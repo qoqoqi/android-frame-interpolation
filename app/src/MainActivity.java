@@ -223,7 +223,6 @@ public class MainActivity extends Activity {
 
     private void home(LinearLayout in) {
         fresh = Ui.panel(this, in);
-        Ui.gap(fresh, 0);
         freshTitle = Ui.bold(this, "", 17, Ui.TEXT);
         freshTitle.setAccessibilityHeading(true);
         fresh.addView(freshTitle);
@@ -247,7 +246,6 @@ public class MainActivity extends Activity {
         });
 
         help = Ui.panel(this, in);
-        Ui.gap(help, 0);
         helpTitle = Ui.bold(this, "", 18, Ui.TEXT);
         helpTitle.setAccessibilityHeading(true);
         help.addView(helpTitle);
@@ -268,7 +266,6 @@ public class MainActivity extends Activity {
         Ui.note(this, viaPc, "GitHub 릴리스의 zip을 PC에 풀고 '프레임보간 설치도구'를 실행하세요. 와이파이가 없거나 위 방법이 안 될 때 쓰세요.", 2);
 
         advice = Ui.panel(this, in);
-        Ui.gap(advice, 0);
         adviceTitle = Ui.bold(this, "", 16, Ui.TEXT);
         advice.addView(adviceTitle);
         adviceHow = Ui.note(this, advice, "", 4);
@@ -434,6 +431,13 @@ public class MainActivity extends Activity {
             tail = tail.substring(line + 1);
             cut = "(앞부분 생략)\n";
         }
+    }
+
+    /** The app is usually open already when the PC tool asks: then the request comes here and not to onCreate. */
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        wake(i);
     }
 
     /**

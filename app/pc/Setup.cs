@@ -468,6 +468,8 @@ class SetupWindow : Form
             Shell(serial, "printf '5555 " + BitConverter.ToString(token).Replace("-", "").ToLowerInvariant() + "' > " + Token, 10);
             if (!Shell(serial, "ls " + Token + " 2>/dev/null", 10).Contains(Token)) return "기기에 등록 토큰을 쓰지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.";
             Shell(serial, "am start --display 0 -n " + Package + "/.MainActivity --ei enroll 5555", 15);
+            var began = false;
+            var late = DateTime.Now.AddSeconds(20);
             for (var end = DateTime.Now.AddSeconds(125); !ok && !refused && DateTime.Now < end; System.Threading.Thread.Sleep(1000))
             {
                 var there = Shell(serial, "ls " + Done + " " + Refused + " 2>/dev/null; echo R=$(cat " + Result + " 2>/dev/null)", 10);
@@ -475,6 +477,9 @@ class SetupWindow : Form
                 refused = there.Contains(Refused);
                 var r = Regex.Match(there, "R=(.*)").Groups[1].Value.Trim();
                 if (!ok && !refused && r.Length > 0 && r != "started") return TokenProblem(r);
+                began |= r.Length > 0;
+                // The app answers at once. Without an answer no window will ever come up on the device, so do not tell the user to look for one.
+                if (!ok && !refused && !began && DateTime.Now > late) return "앱이 등록 요청을 받지 못했습니다. 기기에서 '프레임 보간' 앱을 최근 앱 목록에서 닫고 다시 누르세요.";
             }
         }
         finally
@@ -482,6 +487,7 @@ class SetupWindow : Form
             Adb(serial, "usb", 15);
             Back(serial);
             Shell(serial, "rm -f " + Done + " " + Refused + " " + Token + " " + Result, 10);
+            if (!ok && Broker(serial) == null) Start(serial);  // the restart of the daemon ended it: leave the device as connected as it was
         }
         if (Shell(serial, "echo P=$(getprop service.adb.tcp.port)", 10).Contains("P=5555")) return "디버깅 포트를 닫지 못했습니다. 기기를 다시 시작해 주세요.";
         if (refused) return "기기가 앱에 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요. 등록하지 않아도 '지금 USB로 연결'로 쓸 수 있습니다.";
