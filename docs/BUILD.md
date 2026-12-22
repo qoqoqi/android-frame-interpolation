@@ -68,6 +68,7 @@ bash tools/test.sh
 ```
 python tools/pixel_test.py out/motion/spv      # 움직임, 장면 전환, 멈춘 화면, 고정된 표시. 10초쯤
 python tools/overlay_test.py out/motion/spv    # HUD 보호: 바뀌는 자막, 반투명 선. 1분쯤
+python tools/turn_test.py <glslang.exe> out/motion/spv    # 패널 방향으로 돌려 그린 그림. 30초쯤
 ```
 그림을 일부러 바꾼 뒤에는 `pixel_test.py`에 `--measure`를 붙여 새 기준값을 얻습니다. 값이 커졌다면 PR에 까닭을 적어 주세요. 합성 장면이라 실제 게임의 화질이나 기기에서만 생기는 문제는 잡지 못합니다.
 
