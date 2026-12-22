@@ -1,5 +1,5 @@
 # The tests that need no device and no Android SDK (tools/test.sh), plus the full Linux build
-# (tools/build_linux.sh: shader compile + spirv-val, the app, UpdateTest), for every push and pull request.
+# (tools/build_linux.sh: shader compile + spirv-val, the app, UpdateTest) and the pictures its shaders make, for every push and pull request.
 # Actions are pinned to commit SHAs; the comment is the tag each SHA was resolved from.
 name: test
 on:
@@ -43,3 +43,10 @@ jobs:
       # validates the shaders, and builds the APK with a throwaway key. Setup.cs is Windows-only
       # and is not compiled here.
       - run: bash tools/build_linux.sh
+      # The pictures themselves: the shaders just built, run on the CPU (Mesa's lavapipe) against scenes with a known middle frame.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers libvulkan1
+          pip install vulkan==1.3.275.1
+      - run: python3 tools/pixel_test.py out/motion/spv
+      - run: python3 tools/overlay_test.py out/motion/spv
