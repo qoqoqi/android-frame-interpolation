@@ -1,0 +1,133 @@
+package local.fg.control;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * What the connection rests on, one line each: how it stands, and the settings page that changes it. The registration,
+ * the first page and the connection page all show these, so that the same thing is always said the same way. Nothing
+ * here changes a setting; the buttons only open the system's own page.
+ */
+final class Health {
+    enum Need {DEVELOPER, USB, WIFI, NOTICE, REGISTERED, KEY, BATTERY}
+
+    static final class Item {
+        final Need need;
+        final String name, about, button;
+        final boolean ok;
+
+        Item(Need need, boolean ok, String name, String about, String button) {
+            this.need = need;
+            this.ok = ok;
+            this.name = name;
+            this.about = about;
+            this.button = button;
+        }
+    }
+
+    static Item of(Context c, Need n) {
+        switch (n) {
+            case DEVELOPER: {
+                final boolean on = Starter.setting(c, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED) == 1 || Starter.setting(c, Settings.Global.ADB_ENABLED) == 1;
+                return new Item(n, on, "개발자 옵션", on ? "켜져 있습니다." : "휴대전화 정보에서 '빌드 번호'를 7번 누르세요.", "휴대전화 정보 열기");
+            }
+            case USB: {
+                final boolean on = Starter.setting(c, Settings.Global.ADB_ENABLED) == 1;
+                return new Item(n, on, "USB 디버깅", on ? "켜져 있습니다. 끄면 연결이 끊깁니다." : "개발자 옵션에서 켜세요. 꺼져 있으면 연결이 유지되지 않습니다.", "개발자 옵션 열기");
+            }
+            case WIFI: {
+                final boolean on = Starter.wifi(c);
+                return new Item(n, on, "와이파이", on ? "연결되어 있습니다." : "연결을 시작할 때 필요합니다. 연결된 뒤에는 꺼도 됩니다.", "와이파이 설정 열기");
+            }
+            case NOTICE: {
+                final boolean on = PairNotice.allowed(c);
+                return new Item(n, on, "알림", on ? "허용되어 있습니다." : "페어링 코드를 알림에 넣고, 연결이 끊기면 알려 주는 데 씁니다.", "알림 허용");
+            }
+            case REGISTERED: {
+                final boolean on = Starter.enrolled() && !Starter.forgotten();
+                return new Item(n, on, "이 기기에 등록", on ? "끊겨도 와이파이에서 스스로 다시 연결합니다." : Starter.enrolled() ? "기기가 등록을 지웠습니다. 다시 등록하세요."
+                        : "등록하지 않으면 끊겼을 때 스스로 돌아오지 못합니다.", Starter.enrolled() ? "다시 등록" : "등록하기");
+            }
+            case KEY: {
+                final long until = Starter.expires(c);
+                final int left = until <= 0 ? 0 : Policy.daysLeft(until, System.currentTimeMillis());
+                return new Item(n, until == 0, "등록 유효 기간", until == 0 ? "기간 제한이 없습니다."
+                        : (until < 0 ? "안드로이드는 등록한 지 7일이 지나면 등록을 지웁니다." : left > 0 ? left + "일 뒤 안드로이드가 등록을 지웁니다." : "기간이 지났습니다. 다음에 끊기면 다시 등록해야 합니다.")
+                        + " 계속 쓰려면 개발자 옵션에서 'adb 승인 시간 제한 사용 중지'를 켜세요. 이 기기에 허용한 PC의 승인도 함께 유지됩니다.", "개발자 옵션 열기");
+            }
+            default: {
+                final boolean on = c.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(Broker.PKG);
+                return new Item(n, on, "배터리 제한", on ? "제한이 없습니다." : "제한이 있으면 기기를 켠 뒤 다시 연결하는 일이 늦어질 수 있습니다.", "제한 풀기");
+            }
+        }
+    }
+
+    static List<Item> all(Context c, Need... needs) {
+        final List<Item> l = new ArrayList<>();
+        for (Need n : needs) l.add(of(c, n));
+        return l;
+    }
+
+    /** Opens where this is changed. */
+    static void fix(Activity a, Need n) {
+        switch (n) {
+            case DEVELOPER:
+                open(a, page(Settings.ACTION_DEVICE_INFO_SETTINGS, "build_number"), "설정에서 휴대전화 정보를 직접 여세요.");
+                break;
+            case USB:
+                developer(a, "enable_adb");
+                break;
+            case KEY:
+                developer(a, "adb_authorization_timeout");
+                break;
+            case WIFI:
+                open(a, new Intent(Settings.ACTION_WIFI_SETTINGS), "설정에서 와이파이를 직접 여세요.");
+                break;
+            case NOTICE:
+                // the system asks at most twice; after that only its own page helps
+                if (android.os.Build.VERSION.SDK_INT >= 33 && a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                        && (!Link.prefs.getBoolean("askedNotice", false) || a.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+                    Link.prefs.edit().putBoolean("askedNotice", true).apply();
+                    a.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+                } else open(a, new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, Broker.PKG), "설정에서 이 앱의 알림을 허용하세요.");
+                break;
+            case REGISTERED:
+                a.startActivity(new Intent(a, PairActivity.class));
+                break;
+            default:
+                open(a, new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + Broker.PKG)), "설정에서 이 앱의 배터리 사용을 '제한 없음'으로 바꾸세요.");
+        }
+    }
+
+    /** The developer options, scrolled to one line where the system's settings support that. */
+    static void developer(Activity a, String key) {
+        open(a, page(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, key), "설정에서 개발자 옵션을 직접 여세요.");
+    }
+
+    private static Intent page(String action, String key) {
+        final Bundle b = new Bundle();
+        b.putString(":settings:fragment_args_key", key);
+        return new Intent(action).putExtra(":settings:fragment_args_key", key).putExtra(":settings:show_fragment_args", b);
+    }
+
+    private static void open(Activity a, Intent i, String otherwise) {
+        try {
+            a.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {  // no such page, or not for apps
+            Toast.makeText(a, otherwise, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private Health() {
+    }
+}

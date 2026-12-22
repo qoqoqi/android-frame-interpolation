@@ -16,7 +16,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("프레임 보간 설치 도구")]
-[assembly: AssemblyVersion("0.15.1.0")]
+// AssemblyVersion comes from the app's manifest (build_pc.py): written by hand here it stayed behind, and the tool then always offered a "newer" one.
 
 static class Look
 {
@@ -107,7 +107,7 @@ class Step : TableLayoutPanel
 
 class Device
 {
-    public string Serial, Model, Release;
+    public string Serial, Hardware, Model, Release;
     public int Sdk, Version;
     public bool Registered, Running;
     public override string ToString()
@@ -176,7 +176,7 @@ class SetupWindow : Form
         var all = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, Padding = new Padding(20, 16, 20, 16) };
         all.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         all.Controls.Add(new Label { Text = "프레임 보간 설치 도구", Font = Look.Font(17, true), ForeColor = Look.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 2) });
-        all.Controls.Add(new Label { Text = "설치는 기기마다 한 번만 합니다. 3번까지 등록하면 그 뒤로는 PC가 없어도 됩니다.", ForeColor = Look.Dim, AutoSize = true, Margin = new Padding(2, 0, 0, 12) });
+        all.Controls.Add(new Label { Text = "기기마다 한 번만 하면 됩니다. 3번까지 마치면 그 뒤로는 PC가 필요 없습니다.", ForeColor = Look.Dim, AutoSize = true, Margin = new Padding(2, 0, 0, 12) });
         var fresh = new LinkLabel { AutoSize = true, Visible = false, Font = Look.Font(10.5f, true), LinkColor = Look.Accent, ActiveLinkColor = Look.Text, Margin = new Padding(0, 0, 0, 12) };
         fresh.LinkClicked += delegate { Process.Start(Latest); };
         all.Controls.Add(fresh);
@@ -184,10 +184,10 @@ class SetupWindow : Form
         connect = new Step("1", "기기를 USB로 연결",
             "기기의 설정 → 휴대전화 정보에서 '빌드 번호'를 7번 누르면 개발자 옵션이 생깁니다.\n설정 → 시스템 → 개발자 옵션에서 'USB 디버깅'을 켜고 케이블로 연결하세요.\n기기에 'USB 디버깅을 허용하시겠습니까?' 창이 뜨면 '항상 허용'을 체크하고 허용하세요.", null);
         install = new Step("2", "설치",
-            "앱을 설치하고 USB로 연결합니다. 여기까지만 해도 쓸 수 있지만, 기기를 다시 켜거나 도중에 연결이 끊기면 PC로 다시 연결해야 합니다.", "설치");
-        auto = new Step("3", "자동 연결 등록 (선택)",
-            "등록하면 다시 켜거나 연결이 끊겨도 와이파이로 스스로 연결됩니다. 대신 앱이 adb 권한을 계속 갖습니다.\n등록하지 않으면 기기를 켤 때마다, 그리고 연결이 끊길 때마다 아래의 '지금 USB로 연결'을 눌러야 합니다.\n와이파이에 연결한 뒤 등록하고, 기기에 뜨는 창(최대 두 번)에서 '항상 허용'을 체크하세요.\n등록하는 동안(최대 2분 남짓) 디버깅 포트 5555가 열렸다가 닫힙니다.", "등록");
-        use = new Step("4", "기기에서 사용", "'프레임 보간' 앱에서 게임을 고르고 '선택한 게임에서만 켜기'를 누르세요.\n이제 케이블을 뽑아도 됩니다. USB 디버깅은 계속 켜 두세요. 끄면 연결이 끊깁니다.", null);
+            "앱을 설치하고 USB로 연결합니다. 여기까지만 해도 쓸 수 있지만, 연결이 끊기면 스스로 돌아오지 못합니다.", "설치");
+        auto = new Step("3", "이 기기에 등록 (권장)",
+            "기기를 다시 켜거나 연결이 끊겨도 와이파이에서 앱이 스스로 연결합니다. 대신 앱이 adb 권한을 계속 갖습니다.\n기기를 와이파이에 연결한 뒤 누르고, 기기에 뜨는 창(최대 두 번)에서 '항상 허용'을 체크해 허용하세요.\n등록하지 않으면 기기를 켤 때마다, 그리고 연결이 끊길 때마다 아래의 '지금 USB로 연결'을 눌러야 합니다.\n등록하는 동안(최대 2분 남짓) 디버깅 포트 5555가 열렸다가 닫힙니다. 공용 와이파이에서는 하지 마세요.", "등록");
+        use = new Step("4", "기기에서 사용", "'프레임 보간' 앱에서 게임을 고르고 '고른 게임만'을 누르세요.\n이제 케이블을 뽑아도 됩니다. USB 디버깅은 계속 켜 두세요. 끄면 연결이 끊깁니다.", null);
         foreach (var s in new[] { connect, install, auto, use }) all.Controls.Add(s);
         all.Controls.Add(result);
         Link("사용 설명서 열기", delegate { OpenGuide(); });
@@ -245,14 +245,20 @@ class SetupWindow : Form
             {
                 var m = Regex.Match(r.Headers["Location"] ?? "", @"/v(\d{1,4}(\.\d{1,4}){1,3})$");
                 if (!m.Success) return null;
-                var mine = Assembly.GetExecutingAssembly().GetName().Version;
-                return new Version(m.Groups[1].Value) > new Version(mine.ToString(mine.Build > 0 ? 3 : 2)) ? m.Groups[1].Value : null;
+                return Full(m.Groups[1].Value) > Assembly.GetExecutingAssembly().GetName().Version ? m.Groups[1].Value : null;
             }
         }
         catch (WebException)  // no network: not worth a word
         {
             return null;
         }
+    }
+
+    // "0.18" as 0.18.0.0: a part that is not there counts as less than 0 otherwise.
+    static Version Full(string v)
+    {
+        var p = v.Split('.').Select(int.Parse).Concat(new[] { 0, 0, 0 }).ToArray();
+        return new Version(p[0], p[1], p[2], p[3]);
     }
 
     LinkLabel Link(string s, EventHandler go)
@@ -277,12 +283,13 @@ class SetupWindow : Form
         else connect.Show(d.Model + ", Android " + d.Release + " 연결됨", true, false);
         install.Show(!there ? "" : !fresh ? "새 버전으로 업데이트할 수 있습니다." : "설치되어 있습니다.", fresh, false);
         install.Button.Text = !there ? "설치" : !fresh ? "업데이트" : "다시 설치";
-        auto.Show(!there ? "" : d.Registered ? "등록되어 있습니다. 앱의 '권한과 등록'에서 해제할 수 있습니다." : "등록하지 않았습니다.", there && d.Registered, false);
+        auto.Show(!there ? "" : d.Registered ? "등록되어 있습니다. 앱의 '연결'에서 해제할 수 있습니다." : fresh ? "아직 등록하지 않았습니다. 이어서 등록해 두는 것을 권합니다." : "등록하지 않았습니다.", there && d.Registered, false);
         auto.Button.Text = there && d.Registered ? "다시 등록" : "등록";
         use.Show(there && d.Running ? "준비되었습니다." : there && d.Registered ? "앱이 연결되기를 기다리는 중입니다." : there ? "연결되어 있지 않습니다. 아래의 '지금 USB로 연결'을 누르세요." : "", there && d.Running, false);
         install.Button.Enabled = fits && !busy;
         auto.Button.Enabled = again.Enabled = fits && there && !busy;
         install.Primary(fits && !fresh && !busy);
+        auto.Primary(fits && fresh && !d.Registered && !busy);
         devices.Enabled = !busy;
     }
 
@@ -292,7 +299,7 @@ class SetupWindow : Form
         result.ForeColor = bad ? Look.Warn : Look.Accent;
     }
 
-    string waiting;
+    string waiting, after;  // after: what to add when the work went well
 
     async Task Probe()
     {
@@ -329,10 +336,11 @@ class SetupWindow : Form
         var all = new List<Device>();
         foreach (Match m in Regex.Matches(Adb(null, "devices", 15), @"^(\S+)\t(\S+)", RegexOptions.Multiline))
         {
-            if (m.Groups[2].Value == "unauthorized") why = "기기 화면에서 USB 디버깅을 허용해 주세요.";
+            if (m.Groups[2].Value == "unauthorized") why = "기기 화면에서 USB 디버깅을 허용해 주세요. 창이 안 보이면 케이블을 뽑았다 다시 꽂으세요.";
+            if (m.Groups[2].Value == "offline") why = "기기가 응답하지 않습니다. 화면 잠금을 풀고 케이블을 뽑았다 다시 꽂으세요.";
             if (m.Groups[2].Value != "device") continue;
             var d = new Device { Serial = m.Groups[1].Value };
-            var t = Shell(d.Serial, "echo M=$(getprop ro.product.model); echo R=$(getprop ro.build.version.release); echo S=$(getprop ro.build.version.sdk); echo B=$(pidof fg_broker); "
+            var t = Shell(d.Serial, "echo N=$(getprop ro.serialno); echo M=$(getprop ro.product.model); echo R=$(getprop ro.build.version.release); echo S=$(getprop ro.build.version.sdk); echo B=$(pidof fg_broker); "
                 + "pm path " + Package + " >/dev/null && dumpsys package " + Package + " | grep -E 'versionCode=|WRITE_SECURE_SETTINGS: granted'", 10);
             d.Model = Get(t, @"^M=(.+)$") ?? d.Serial;
             d.Release = Get(t, @"^R=(.+)$") ?? "?";
@@ -340,9 +348,12 @@ class SetupWindow : Form
             d.Version = int.Parse(Get(t, @"versionCode=(\d+)") ?? "0");
             d.Registered = t.Contains("granted=true");
             d.Running = Get(t, @"^B=(\d+)") != null;
+            d.Hardware = Get(t, @"^N=(.+)$") ?? d.Serial;
             if (d.Sdk > 0) all.Add(d);
         }
-        return all;
+        // A device that is also connected over Wi-Fi is there twice, and the registration restarts the daemon under a
+        // Wi-Fi connection: the cable goes first, and the other one is left out.
+        return all.OrderBy(d => d.Serial == d.Hardware ? 0 : 1).GroupBy(d => d.Hardware).Select(g => g.First()).ToList();
     }
 
     static string Get(string t, string pattern)
@@ -360,6 +371,7 @@ class SetupWindow : Form
         Say(what, false);
         Draw();
         UseWaitCursor = true;
+        after = null;
         var serial = current.Serial;
         string bad;
         try
@@ -374,21 +386,29 @@ class SetupWindow : Form
         busy = false;
         while (probing) await Task.Delay(50);
         await Probe();
-        Say(bad ?? "끝났습니다. 기기에서 '프레임 보간' 앱을 쓰면 됩니다.", bad != null);
+        var next = current != null && !current.Registered ? "설치하고 연결했습니다. 이제 3번에서 등록해 두면 연결이 끊겨도 스스로 돌아옵니다." : "끝났습니다. 기기에서 '프레임 보간' 앱을 쓰면 됩니다.";
+        Say(bad ?? next + (after ?? ""), bad != null);
     }
 
     // From nothing to a working app. The registration is the user's own decision.
     string Everything(string serial)
     {
-        var running = Shell(serial, "echo B=$(pidof fg_broker)", 10).Any(char.IsDigit);
+        var before = Broker(serial);
         var bad = Install(serial);
         if (bad != null) return bad;
         Tell("설치했습니다. 이어서 연결합니다…");
         // after an update the running part replaces itself; give it the time
-        if (running) System.Threading.Thread.Sleep(6000);
-        if (!Shell(serial, "echo B=$(pidof fg_broker)", 10).Any(char.IsDigit)) bad = Start(serial);
+        var now = before;
+        for (var end = DateTime.Now.AddSeconds(20); before != null && (now == null || now == before) && DateTime.Now < end; now = Broker(serial)) System.Threading.Thread.Sleep(1000);
+        if (now == null || now == before) bad = Start(serial);
         Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/.MainActivity", 10);
         return bad;
+    }
+
+    // The process id of the running part, or null.
+    string Broker(string serial)
+    {
+        return Get(Shell(serial, "echo B=$(pidof fg_broker)", 10), @"^B=(\d+)");
     }
 
     void Tell(string s)
@@ -406,7 +426,11 @@ class SetupWindow : Form
             if (t.Contains("Success")) return null;
             if (t.Contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE")) return "다른 서명으로 만든 앱이 이미 있습니다. 기기에서 '프레임 보간' 앱을 지우고 다시 설치하세요. 앱 설정은 사라집니다.";
             if (t.Contains("INSTALL_FAILED_VERSION_DOWNGRADE")) return "기기에 더 새로운 버전이 있습니다.";
-            return "설치하지 못했습니다. 기기에 확인 창이 떠 있으면 허용하고 다시 시도하세요.";
+            if (t.Contains("INSTALL_FAILED_USER_RESTRICTED")) return "기기가 USB 설치를 막았습니다. 개발자 옵션에서 'USB를 통한 설치'를 켜고, 기기에 뜨는 창에서 허용한 뒤 다시 시도하세요.";
+            if (t.Contains("INSUFFICIENT_STORAGE")) return "기기의 저장 공간이 부족합니다. 공간을 비우고 다시 시도하세요.";
+            if (t.Contains("INSTALL_FAILED_VERIFICATION_FAILURE")) return "기기의 앱 검사가 설치를 막았습니다. 기기에 뜬 창을 확인하거나, 개발자 옵션의 'USB를 통해 설치된 앱 확인'을 살펴보세요.";
+            var code = Regex.Match(t, @"INSTALL_[A-Z_]+").Value;
+            return "설치하지 못했습니다" + (code.Length > 0 ? " (" + code + ")" : "") + ". 기기에 확인 창이 떠 있으면 허용하고 다시 시도하세요. 삼성 기기는 '보안 위험 자동 차단'이 켜져 있으면 막힐 수 있습니다.";
         }
         finally
         {
@@ -427,6 +451,8 @@ class SetupWindow : Form
     string Register(string serial)
     {
         bool ok = false, refused = false;
+        // Before the port opens: without Wi-Fi the last step, connecting by itself, cannot work.
+        if (Shell(serial, "echo W=$(settings get global wifi_on)", 10).Contains("W=0")) return "기기의 와이파이가 꺼져 있습니다. 와이파이에 연결한 뒤 다시 누르세요.";
         Shell(serial, "rm -f " + Done + " " + Refused + "; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", 10);
         try
         {
@@ -462,8 +488,15 @@ class SetupWindow : Form
         if (!ok) return "등록하지 못했습니다. 기기 화면을 켜 두고, 뜨는 창에서 '항상 허용'을 체크한 뒤 허용을 눌러 주세요.";
         // Let the app connect by itself once, so that the device asks about wireless debugging now and not after a reboot.
         Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/.MainActivity", 10);
-        for (var end = DateTime.Now.AddSeconds(70); DateTime.Now < end; System.Threading.Thread.Sleep(1000)) if (Shell(serial, "echo B=$(pidof fg_broker)", 10).Any(char.IsDigit)) return null;
-        return Start(serial) ?? "지금은 연결했지만 와이파이 자동 연결은 확인하지 못했습니다. 기기의 와이파이를 켜고 '다시 등록'을 눌러 주세요. 계속 안 되면 앱 맨 아래의 '진단 정보 복사'로 알려 주세요.";
+        for (var end = DateTime.Now.AddSeconds(70); DateTime.Now < end; System.Threading.Thread.Sleep(1000))
+        {
+            if (Broker(serial) == null) continue;
+            // Android drops a key seven days after its registration unless the user has switched that off (AdbDebuggingManager).
+            if (!Shell(serial, "echo K=$(settings get global adb_allowed_connection_time)", 10).Contains("K=0"))
+                after = "\n안드로이드는 등록을 7일 뒤에 지웁니다. 계속 쓰려면 개발자 옵션에서 'adb 승인 시간 제한 사용 중지'를 켜 두세요.";
+            return null;
+        }
+        return Start(serial) ?? "지금은 연결했지만 와이파이 자동 연결은 확인하지 못했습니다. 기기의 와이파이를 켜고 '다시 등록'을 눌러 주세요. 계속 안 되면 앱 정보의 '진단 정보 복사'로 알려 주세요.";
     }
 
     bool Back(string serial)
@@ -475,7 +508,7 @@ class SetupWindow : Form
 
     string Start(string serial)
     {
-        var t = Shell(serial, "p=$(pm path " + Package + " | head -1 | cut -d: -f2); CLASSPATH=$p setsid app_process / --nice-name=fg_broker " + Package + ".Broker $p </dev/null >" + Log + " 2>&1 & sleep 3; cat " + Log, 20);
+        var t = Shell(serial, "p=$(pm path " + Package + " | head -1 | cut -d: -f2); CLASSPATH=$p setsid app_process / --nice-name=fg_broker " + Package + ".Broker $p </dev/null >" + Log + " 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do sleep 0.5; grep -qE 'broker running|시작 실패' " + Log + " && break; done; cat " + Log, 20);
         return t.Contains("broker running") ? null : "연결하지 못했습니다. 잠시 뒤 다시 시도하세요.";
     }
 
@@ -542,7 +575,7 @@ class SetupWindow : Form
     string Report()
     {
         var d = current;
-        var s = "설치도구 " + Assembly.GetExecutingAssembly().GetName().Version.ToString(2) + ", " + Environment.OSVersion + (Environment.Is64BitOperatingSystem ? " 64비트" : " 32비트") + ", adb " + (adb == null ? "없음" : adb.StartsWith(Here) ? "함께 받은 것" : "PC에 있던 것")
+        var s = "설치도구 " + Assembly.GetExecutingAssembly().GetName().Version + ", " + Environment.OSVersion + (Environment.Is64BitOperatingSystem ? " 64비트" : " 32비트") + ", adb " + (adb == null ? "없음" : adb.StartsWith(Here) ? "함께 받은 것" : "PC에 있던 것")
             + "\r\n기기: " + (d == null ? waiting ?? "찾지 못함" : d.Model + ", Android " + d.Release + ", 앱 " + d.Version + ", 등록 " + (d.Registered ? "함" : "안 함") + ", 연결 " + (d.Running ? "됨" : "안 됨"))
             + "\r\n표시된 문구: " + result.Text + "\r\n\r\n" + log.Text;
         foreach (Device x in devices.Items) s = s.Replace(x.Serial, "(기기)");

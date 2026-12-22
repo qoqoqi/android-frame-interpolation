@@ -33,14 +33,18 @@ for name in (EXE, '사용설명서.html', 'LICENSE', 'THIRD_PARTY.md'):  # lefto
 shutil.rmtree(out / 'adb', ignore_errors=True)
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
-    (t / 'version').write_text(re.search(r'versionCode="(\d+)"', (here / 'AndroidManifest.xml').read_text('utf-8'))[1])
+    manifest = (here / 'AndroidManifest.xml').read_text('utf-8')
+    (t / 'version').write_text(re.search(r'versionCode="(\d+)"', manifest)[1])
+    # the tool compares its own version with the latest release, so it has to be the app's
+    name = (re.search(r'versionName="([\d.]+)"', manifest)[1].split('.') + ['0'] * 3)[:4]
+    (t / 'Version.cs').write_text(f'[assembly: System.Reflection.AssemblyVersion("{".".join(name)}")]\n')
     (t / 'icon.ico').write_bytes(icon())
     (t / 'app.manifest').write_text('''<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker"/></requestedPrivileges></security></trustInfo>
 <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application>
 </assembly>''')
     subprocess.run([str(x) for x in (csc, '/nologo', '/utf8output', '/codepage:65001', '/target:winexe', '/optimize', '/warn:4', f'/out:{t / "setup.exe"}', f'/win32icon:{t / "icon.ico"}',
-                    f'/win32manifest:{t / "app.manifest"}', f'/resource:{apk},apk', f'/resource:{t / "version"},version', here / 'pc/Setup.cs')], check=True)
+                    f'/win32manifest:{t / "app.manifest"}', f'/resource:{apk},apk', f'/resource:{t / "version"},version', here / 'pc/Setup.cs', t / 'Version.cs')], check=True)
     shutil.copy(t / 'setup.exe', out / EXE)
 (out / 'adb').mkdir()
 for f in ('adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll', 'NOTICE.txt'):

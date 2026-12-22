@@ -83,7 +83,16 @@ final class Adb implements Closeable {
             boolean tls = false;
             final boolean registration = ask;  // ask itself is cleared once the key has been offered
             for (; ; ) {
-                read();
+                try {
+                    read();
+                } catch (java.io.EOFException | javax.net.ssl.SSLException e) {
+                    // With TLS 1.3 our side of the handshake is done before the daemon has looked at our key: that it
+                    // does not know the key shows here, as an alert or a closed connection.
+                    if (!tls) throw e;
+                    final Refused r = new Refused("the device does not know this app's key");
+                    r.initCause(e);
+                    throw r;
+                }
                 // Only the registration (USB, plain) may connect without TLS. The automatic path must not hand shell
                 // commands to whatever local process happens to sit on the port we just checked.
                 if (cmd == CNXN) {

@@ -20,6 +20,7 @@ final class Link {
     private static Context app;
     private static volatile IBinder broker;
     private static volatile int shortLives;
+    private static long born;  // when this process started
     private static Handle handle;
     // Settings go to the broker in order, but never on the caller's thread: a hung broker must not freeze the UI.
     private static final ExecutorService SEND = Executors.newSingleThreadExecutor(r -> {
@@ -30,11 +31,13 @@ final class Link {
     private static volatile Bundle lastStatus;
     private static volatile long lastStatusAt;
     private static boolean statusBusy;  // guarded by Link.class
+    private static int asked;  // which question the answer belongs to; guarded by Link.class
     private static volatile boolean revokeSent;
     private static volatile long lastRevokeAt;
 
     static void init(Context c) {
         app = c.getApplicationContext();
+        born = SystemClock.elapsedRealtime();
         handle = new Handle(app);
         prefs = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
     }
@@ -46,24 +49,38 @@ final class Link {
                 if (broker != b) return;
                 broker = null;
                 handle.gone();
-                // it ends right after every start: stop trying until the user asks for it or the app starts anew
-                Starter.ended(SystemClock.elapsedRealtime() - since);
-                final boolean giveUp;
+                final long lived = SystemClock.elapsedRealtime() - since;
+                final boolean ours = Starter.ended(app, lived);
+                final long wait;
                 synchronized (Link.class) {
-                    shortLives = SystemClock.elapsedRealtime() - since < 60000 ? shortLives + 1 : 0;
-                    giveUp = shortLives >= 3;
+                    shortLives = lived < 60000 ? shortLives + 1 : 0;
+                    wait = Policy.retryDelay(shortLives);
                 }
-                if (giveUp) {
-                    Starter.problem = "연결 프로그램이 계속 멈춰 자동 연결을 중단했습니다.";
+                if (!Starter.enrolled() || !auto()) {
+                    Starter.tellDropped(app);
+                    return;
+                }
+                if (wait > 0) {  // it ends right after every start: try less often, but do not stay away for good
+                    Starter.problem = ours ? "이 기기는 무선 디버깅을 끄면 연결도 끊는 것 같습니다. 개발자 옵션에서 무선 디버깅을 직접 켠 뒤 '지금 연결'을 누르면 앱이 끄지 않습니다."
+                            : "연결 프로그램이 계속 멈춥니다. " + wait / 60000 + "분 뒤에 다시 연결해 봅니다.";
                     Starter.note(Starter.problem);
+                    Starter.later(app, wait);
+                    Starter.tellDropped(app);
                     return;
                 }
                 Starter.schedule(app);
                 // the system holds jobs back while the device is hot, so do not only wait for that one
-                if (Starter.enrolled() && auto()) new Thread(() -> Starter.start(app)).start();
+                new Thread(() -> {
+                    if (!Starter.start(app)) Starter.tellDropped(app);
+                }).start();
             }, 0);
             broker = b;
+            synchronized (Link.class) {
+                statusBusy = false;  // whatever still waits for an answer waits for the one before
+                ++asked;
+            }
             Starter.problem = "";  // whoever started it, also a PC
+            Starter.tellConnected(app);
             send();
             tidy(app);
         } catch (RemoteException ignored) {  // already gone
@@ -78,7 +95,26 @@ final class Link {
     }
 
     static boolean alive() {
-        return broker != null;
+        return broker != null && !stuck();
+    }
+
+    /**
+     * The broker is there but has not answered for long. It counts as gone then, so that connecting again starts a new
+     * one, which ends this one first; otherwise the app would show its last state for good.
+     */
+    private static boolean stuck() {
+        synchronized (Link.class) {
+            return statusBusy && SystemClock.elapsedRealtime() - lastStatusAt > 15000;
+        }
+    }
+
+    /**
+     * When only this process ended, the broker still runs and hands itself over again two seconds after noticing. A new
+     * one started in that moment would end it, and the interpolation with it, for nothing. Waits that moment out.
+     */
+    static boolean comesBack() {
+        while (!alive() && SystemClock.elapsedRealtime() - born < 5000) SystemClock.sleep(200);
+        return alive();
     }
 
     static int mode() {
@@ -146,6 +182,12 @@ final class Link {
         if (v && key.equals("stable")) editor.putBoolean("lowLatency", false);
         if (v && key.equals("lowLatency")) editor.putBoolean("stable", false);
         editor.apply();
+        send();
+    }
+
+    /** Steady, low latency, or neither: never both. */
+    static void pace(boolean stable, boolean low) {
+        prefs.edit().putBoolean("stable", stable).putBoolean("lowLatency", low && !stable).apply();
         send();
     }
 
@@ -226,15 +268,20 @@ final class Link {
      */
     static Bundle statusCached(Runnable done) {
         final long now = SystemClock.elapsedRealtime();
+        final int mine;
         synchronized (Link.class) {
+            if (statusBusy && now - lastStatusAt > 15000) return null;  // see stuck()
             if (statusBusy || now - lastStatusAt < 700) return lastStatus;
             statusBusy = true;
             lastStatusAt = now;
+            mine = ++asked;
         }
         new Thread(() -> {
             tidy(app);
-            lastStatus = status();
+            final Bundle s = status();
             synchronized (Link.class) {
+                if (mine != asked) return;  // from a broker that has been replaced meanwhile
+                lastStatus = s;
                 statusBusy = false;
             }
             if (done != null && app != null) app.getMainExecutor().execute(done);
