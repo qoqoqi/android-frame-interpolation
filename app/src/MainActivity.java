@@ -331,6 +331,7 @@ public class MainActivity extends Activity {
         Ui.section(this, in, "화질");
         toggle(in, "HUD 보호 (실험)", "고정된 글자와 HUD의 찢어짐을 줄입니다. 가벼운 처리 중에는 적용되지 않습니다.", "hud", Link.hud());
         toggle(in, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
+        toggle(in, "GPU 절약 (실험)", "화질을 거의 지키면서 보간에 드는 GPU 부담을 조금 줄입니다. 빠르게 움직이는 물체의 윤곽이 조금 거칠어질 수 있습니다. 가벼운 처리 중에는 적용되지 않습니다.", "save", Link.save());
         Ui.section(this, in, "화면");
         toggle(in, "제스처 바 숨기기", "보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "bar", Link.bar());
         toggle(in, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());

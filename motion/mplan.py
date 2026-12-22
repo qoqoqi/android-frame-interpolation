@@ -42,6 +42,10 @@ FAST = dict(S=8, lam_parent=0.01, steps=1, history=False, static=0.0, cap=1e4, d
 # motion searched at 2/3 of the usual size, the picture itself still made at full size
 LIGHT = dict(light=True)
 
+# Less work for about the same picture (docs/GPU_SAVER.md): no medians between the pyramid levels, which makes room for no local
+# steps on the finest one, and two reads instead of four for the brightness. Its costs are lower, so cuts need lower limits.
+SAVE = dict(save=True)
+
 
 def analysis(W, H, light=False):
     """Size of the motion search: 1/3 of the picture, so 640x360 for 1080p. Larger screens get about the same, not more."""
@@ -51,9 +55,12 @@ def analysis(W, H, light=False):
 
 def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4.0, lam=0.004, lam_parent=0.006, neighbours=4, steps=2,
           refine=2, median=True, occl=False, fb_level=1, fb_S=8, fb_thr=1.0, fb_soft=1.0, occl_k=0.06,
-          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0, hud=False):
+          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0, hud=False, save=False):
     """S and stride may be lists: one entry per pyramid level, finest first."""
     scale = scale or analysis(W, H, light)
+    save = save and not light
+    if save: cut = (0.038, 0.4)
+    two = [1] if save and W * H <= 3000000 else []  # only checked at 1/3 of the picture
     imgs, ops = [], []
     Sl = list(S) if isinstance(S, (list, tuple)) else [S] * levels
     st = list(stride) if isinstance(stride, (list, tuple)) else [stride] * levels
@@ -68,7 +75,7 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         sizes.append((max(8, sizes[-1][0] // 2), max(8, sizes[-1][1] // 2)))
     L = [[image(R16F, *s) for s in sizes] for _ in range(2)]
     for k, src in enumerate((A, B)):
-        ops.append(Dispatch('luma', *sizes[0], [src], L[k][0], [*sizes[0], W, H], barrier=k == 1))
+        ops.append(Dispatch('luma', *sizes[0], [src], L[k][0], [*sizes[0], W, H, *two], barrier=k == 1))
     for l in range(1, levels):
         for k in range(2):
             ops.append(Dispatch('half', *sizes[l], [L[k][l - 1]], L[k][l], [*sizes[l]], barrier=k == 1))
@@ -93,7 +100,7 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         for l in range(levels - 1, last - 1, -1):
             s = sl[l]
             gw, gh = grid(l, s)
-            for phase in (['search'] + (['median'] if median else []) + (['refine'] if l == last and sub else [])):
+            for phase in (['search'] + (['median'] if median and not (save and l > last) else []) + (['refine'] if l == last and sub else [])):
                 for n, (a, b, sa, sb) in enumerate(jobs):
                     o = image(RGBA16F, gw, gh)
                     done = n == len(jobs) - 1
@@ -108,7 +115,7 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
                         ratio = 1.0 if fine else 0.5
                         ops.append(Dispatch('search4p' if packed else f'search{N}' if fixed else 'search', gw, gh, [L[a][l], L[b][l], cur[n] if has else L[a][l], hist if use else L[a][l]], o,
                                             [gw, gh, *sizes[l], bw, bh, int(has), int(not fine),
-                                             N, 0 if fine or not has else neighbours, sub if fine else steps, int(use)],
+                                             N, 0 if fine or not has else neighbours, sub if fine else 0 if save and l == 0 else steps, int(use)],
                                             [s, ratio * s / sb_, 1 / ratio, st[l], sa, sb, 0.0 if fine else lam,
                                              0.0 if fine else lam_parent, 0.5 if fine else 1.0, 0.5 ** l,
                                              *(2 ** l / (sl[0] * g) for g in grid(0, sl[0])), cap, lam_hist, *(adapt if adapt and not fine else (0.0, 0.0))], barrier=done))
