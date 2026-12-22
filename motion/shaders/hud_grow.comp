@@ -1,4 +1,5 @@
-// T0 reduced anchors. T1 cut and caption map. Fold the new mask into its free Y channel.
+// T0 reduced anchors. T1 cut and caption map. T2 changing text. Fold the new masks into its free channels:
+// Y fixed HUD, Z stroke support, X changing text (the first texel keeps the cut flag).
 layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
 void main() {
     ivec2 g = ivec2(gl_GlobalInvocationID.xy);
@@ -18,6 +19,20 @@ void main() {
     // The cut grid rounds up independently. Keep its global flag discrete.
     vec4 orig = textureLod(T1, p * pc.f[0].xy, 0.);
     if (all(equal(g, ivec2(0)))) orig.x = texelFetch(T1, ivec2(0), 0).x;
+    else {
+        // At least three blocks in a row, then three to either side and one up and down for the box and the shadow.
+        orig.x = 0.;
+        ivec2 t = g / 2, last = textureSize(T2, 0) - 1;
+        for (int y = -1; y <= 1; y++) {
+            float run = 0.;
+            for (int x = -5; x <= 5; x++) {
+                ivec2 q = t + ivec2(x, y);
+                bool text = all(greaterThanEqual(q, ivec2(0))) && all(lessThanEqual(q, last)) && texelFetch(T2, q, 0).y > .5;
+                run = text ? run + 1. : 0.;
+                if (run >= 3.) orig.x = 1.;
+            }
+        }
+    }
     orig.y = clamp((density-.08)/.14, 0., 1.)*clamp((activity/45.-.08)/.14, 0., 1.);
     // Current stroke support before dilation. The cut pass already computes
     // the frame-wide cost of leaving samples in place (first texel Z).

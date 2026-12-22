@@ -62,14 +62,15 @@ mediump vec3 synthesize(vec2 pos) {
 #ifdef HUD
     // Share the original pair with caption and fallback to avoid another full-screen read.
     // Density, caption hold and undilated stroke support, respectively.
-    mediump vec3 masks = textureLod(T3, pos * pc.f[1].xy, 0.).ywz;
+    mediump vec4 found = textureLod(T3, pos * pc.f[1].xy, 0.);
+    mediump vec3 masks = found.ywz;
     bool inside = !outsideA && !outsideB;
     bool caption = pos.y > .64 && inside && m.z > .32 * m.w && masks.y > .05;
     // Thin marks and newly visible strokes may have no history yet.
     mediump vec3 delta = abs(wa - wb);
     mediump float dw = max(max(delta.r, delta.g), delta.b);
     bool probe = inside && masks.x < 1. && dw > .05;
-    if (gate > 0. || masks.x > 0. || caption || probe) {
+    if (gate > 0. || masks.x > 0. || caption || probe || found.x > 0.) {
         mediump vec3 a = textureLod(T0, pos, 0.).rgb, b = textureLod(T1, pos, 0.).rgb;
         c = mix(c, untrusted(a, b), gate);
         mediump vec3 change = abs(a - b);
@@ -118,6 +119,8 @@ mediump vec3 synthesize(vec2 pos) {
             mediump vec3 levels = abs(vec3(dot(a, LUMA), dot(b, LUMA), dot(c, LUMA)) - .5);
             c = mix(c, a, smoothstep(.28, .41, max(max(levels.x, levels.y), levels.z)));
         }
+        // Text that changes has nothing between the two frames. Show the next one as it is, background included.
+        c = mix(c, b, found.x);
     }
 #else
             c = mix(c, 0.5 * (ga + gb), smoothstep(0.125, 0.25, con) * smoothstep(0.05, 0.08, dwF));

@@ -11,8 +11,8 @@ import java.util.List;
  * defaults, or with LIGHT; the build compares the two byte by byte (../test/PlanTest.java).
  */
 final class Plan {
-    private static final String[] KERNELS = {"luma", "half", "search", "search4", "search5", "search6", "search8", "median", "occl", "synth", "keep", "pack", "search4p", "cut", "hud_stroke", "hud_reduce", "hud_grow", "hud_synth"};
-    private static final int LUMA = 0, HALF = 1, MEDIAN = 7, SYNTH = 9, KEEP = 10, PACK = 11, SEARCH = 12, CUT = 13, STROKE = 14, REDUCE = 15, GROW = 16, HUD_SYNTH = 17;
+    private static final String[] KERNELS = {"luma", "half", "search", "search4", "search5", "search6", "search8", "median", "occl", "synth", "keep", "pack", "search4p", "cut", "hud_stroke", "hud_reduce", "hud_grow", "hud_synth", "hud_text"};
+    private static final int LUMA = 0, HALF = 1, MEDIAN = 7, SYNTH = 9, KEEP = 10, PACK = 11, SEARCH = 12, CUT = 13, STROKE = 14, REDUCE = 15, GROW = 16, HUD_SYNTH = 17, TEXT = 18;
     private static final int RGBA8 = 0, R16F = 1, RGBA16F = 2, LEVELS = 4, OP = 44;
     private static final int[] S = {8, 4, 4, 4};  // block size on each level, finest first
 
@@ -109,9 +109,11 @@ final class Plan {
             final int dw = (w[0] + 3) / 4, dh = (h[0] + 3) / 4;
             final int stroke = image(RGBA8, w[0], h[0]), reduced = image(RGBA8, dw, dh);
             mask = image(RGBA16F, dw, dh);
+            final int text = image(RGBA16F, fw, fh);
             run(STROKE, w[0], h[0], new int[]{luma[0][0], luma[1][0], cut}, stroke, true, new int[]{w[0], h[0]});
             run(REDUCE, dw, dh, new int[]{stroke}, reduced, true, new int[]{dw, dh});
-            run(GROW, dw, dh, new int[]{reduced, cut}, mask, true, new int[]{dw, dh},
+            run(TEXT, fw, fh, new int[]{reduced, v}, text, true, new int[]{fw, fh}, S[0] / (4. * dw), S[0] / (4. * dh));
+            run(GROW, dw, dh, new int[]{reduced, cut, text}, mask, true, new int[]{dw, dh},
                     4. * dw / (S[0] * fw), 4. * dh / (S[0] * fh));
             maskX = w[0] / (4. * dw);
             maskY = h[0] / (4. * dh);
