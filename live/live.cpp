@@ -468,7 +468,11 @@ struct Live : Engine {
         if (n) present(idx[0]);
         target += toReal;
         real = true;
-        if (n > 1) present(idx[1]);
+        if (n > 1) return present(idx[1]);
+        // The window went out of date between the two. The real frame must not be missing: if the game stops now, no capture
+        // follows and the interpolated picture would stay. The present above has rebuilt the swapchain, unless a prepared
+        // frame still holds an image: then this is left out too and flushHeld() shows the real one.
+        show(false);
     }
 
     int64_t plan() override {
