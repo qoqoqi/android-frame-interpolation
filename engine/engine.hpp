@@ -118,7 +118,7 @@ struct Engine : Work {
     PFN_vkGetAndroidHardwareBufferPropertiesANDROID ahbProps = nullptr;
     bool displayTiming = false;  // VK_GOOGLE_display_timing is on and its entry points resolved; off = untimed presents
     bool fences = false;  // the GPU can wait for a fence of the system
-    bool scStale = false;  // SUBOPTIMAL/OUT_OF_DATE seen: rebuild the swapchain once no image is held
+    bool scStale = false;  // OUT_OF_DATE seen: rebuild the swapchain once no image is held
     int heldImages = 0;    // acquired from sc and not presented yet; a rebuild must wait for 0
     uint64_t refresh = 8333333;
 
@@ -874,7 +874,7 @@ struct Engine : Work {
         done.clear(), fb.clear(), fbCoarse.clear(), scViews.clear(), si.clear();
     }
 
-    // The surface changed under us (SUBOPTIMAL/OUT_OF_DATE). Only called with no image held, so no frame
+    // The surface changed under us (OUT_OF_DATE). Only called with no image held, so no frame
     // still draws into or presents from the old swapchain. pid and phase carry over: present IDs must not
     // repeat, and the vsync phase of the same display is still the best knowledge there is.
     void recreateSwapchain() {
@@ -1039,11 +1039,10 @@ struct Engine : Work {
         if (!sc) DIE("acquire with no window");
         if (scStale && !heldImages) recreateSwapchain();
         uint32_t idx;
-        int64_t deadline = now() + 2000000000ll;  // a stuck compositor should end the process, not hang it
+        const int64_t deadline = now() + 2000000000ll;  // a stuck compositor should end the process, not hang it
         for (;;) {
             const VkResult ar = vkAcquireNextImageKHR(dev, sc, 50000000, f.acquired, VK_NULL_HANDLE, &idx);
             if (ar == VK_SUCCESS || ar == VK_SUBOPTIMAL_KHR) {
-                if (ar == VK_SUBOPTIMAL_KHR) scStale = true;  // still usable; rebuilt once nothing is held
                 ++heldImages;
                 return idx;
             }
@@ -1051,7 +1050,7 @@ struct Engine : Work {
                 scStale = true;
                 if (heldImages) DIE("acquire out of date with %d images held", heldImages);
                 recreateSwapchain();
-                deadline = now() + 2000000000ll;
+                if (now() > deadline) DIE("acquire keeps running out of date");
                 continue;
             }
             if (ar != VK_TIMEOUT && ar != VK_NOT_READY) DIE("acquire %d", int(ar));
@@ -1186,8 +1185,10 @@ struct Engine : Work {
         pi.pImageIndices = &idx;
         const VkResult pres = vkQueuePresentKHR(q, &pi);
         if (heldImages > 0) --heldImages;
-        if (pres == VK_SUBOPTIMAL_KHR || pres == VK_ERROR_OUT_OF_DATE_KHR) scStale = true;
-        else if (pres != VK_SUCCESS) DIE("present %d", int(pres));
+        // SUBOPTIMAL is no reason to rebuild: Android answers it to every present whose swapchain is not turned like the panel
+        // (libvulkan swapchain.cpp), and ours never is on a portrait panel, see preTransform. A rebuild would not change that.
+        if (pres == VK_ERROR_OUT_OF_DATE_KHR) scStale = true;
+        else if (pres != VK_SUCCESS && pres != VK_SUBOPTIMAL_KHR) DIE("present %d", int(pres));
         sentAt = now();
         feedback();
         if (scStale && !heldImages) recreateSwapchain();
