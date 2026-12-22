@@ -36,7 +36,7 @@ def error(x, y, margin=80):
 def bindings(code):
     """Numbers of the bindings of a SPIR-V module as they come, after the checks of a careful reader."""
     w = struct.unpack(f'<{len(code) // 4}I', code)
-    assert w[0] == 0x07230203 and 0x10000 <= w[1] <= 0x10300 and w[3] and not w[4]
+    assert w[0] == 0x07230203 and w[1] == 0x10000 and w[3] and not w[4]  # SPIR-V 1.0 exactly: Skull RF refuses 1.1 and later
     at, entry, out = 5, False, []
     while at < len(w):
         n, op = w[at] >> 16, w[at] & 0xffff

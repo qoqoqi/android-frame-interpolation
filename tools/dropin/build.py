@@ -121,7 +121,7 @@ def complete(code, kinds):
     first_function = next(i for i, o in enumerate(ops) if op(o) == 54)
     ops = ops[:first_type] + marks + ops[first_type:first_function] + types + ops[first_function:]
     out = w[:3] + bound + w[4:5] + [x for o in ops for x in o]
-    assert out[1] <= 0x10300
+    assert out[1] == 0x10000  # Skull RF takes no other version
     return struct.pack(f'<{len(out)}I', *out)
 
 
@@ -139,12 +139,12 @@ def compile_slot(glslang, val, work, name, quality, *how):
     text = '#version 450\n#extension GL_EXT_samplerless_texture_functions : require\n' + flags + header(bindings, called) + body
     src, spv = work / f'{name}{quality:d}.comp', work / f'{name}{quality:d}.spv'
     src.write_text(text, 'utf-8')
-    r = subprocess.run([glslang, '-V', '--target-env', 'vulkan1.1', '-S', 'comp', '-Os', '-o', str(spv), str(src)], capture_output=True, text=True)
+    r = subprocess.run([glslang, '-V', '--target-env', 'vulkan1.0', '-S', 'comp', '-Os', '-o', str(spv), str(src)], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(name + '\n' + r.stdout + r.stderr)
     spv.write_bytes(complete(spv.read_bytes(), bindings))
     if val:
-        r = subprocess.run([val, '--target-env', 'vulkan1.1', str(spv)], capture_output=True, text=True)
+        r = subprocess.run([val, '--target-env', 'vulkan1.0', str(spv)], capture_output=True, text=True)
         if r.returncode:
             raise SystemExit(name + '\n' + r.stdout + r.stderr)
     return spv.read_bytes()
