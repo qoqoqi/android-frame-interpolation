@@ -1,16 +1,49 @@
-// Strokes per 3x3 texels, as in motion/shaders/hud_reduce.comp. Hands the search's misses on.
+// Confidence in strokes over time as in motion/shaders/hud_stroke.comp, then strokes per 3x3 texels as in hud_reduce.comp.
+// O0 cells, below them (+cells.y) side by side the misses, the changes seen lately and the vectors tried. O1 the new confidence.
 layout(local_size_x = 8, local_size_y = 8) in;
+GLOBAL ivec2 last;
+GLOBAL bool again, cut;
+
+float confidence(ivec2 p, float evidence) {
+    ivec2 q = p & 1;
+    float c = texelFetch(I1, p / 2, 0)[q.y * 2 + q.x];
+    return cut ? 0.0 : again ? c : mix(c, evidence, .18);
+}
+
 void main() {
-    ivec2 g = ivec2(gl_GlobalInvocationID.xy), n = textureSize(I2, 0);
-    if (g == n - 1) imageStore(O0, g, texelFetch(I2, g, 0));
-    vec2 s = vec2(n), p = (vec2(g) * 3. + 1.5) / s, d = (2. / 3.) / s, lo = .5 / s;
-    vec3 v = vec3(0.);
-    for (int k = 0; k < 4; ++k)
-        v += .25 * textureLod(sampler2D(I2, S0), clamp(p + d * vec2(2 * (k & 1) - 1, 2 * (k >> 1) - 1), lo, 1. - lo), 0.).gba;
-    if (all(lessThan(g, cellsOf(n)))) imageStore(O0, g, vec4(v.xy, 0., v.z));
-    if (all(lessThan(g, gridOf(n, PITCH)))) {
-        vec4 miss = texelFetch(I1, g, 0);
-        imageStore(O1, g, miss);
-        imageStore(O0, g + ivec2(cellsOf(n).x, 0), miss);  // for delta5
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), size = textureSize(I2, 0), cells = cellsOf(size), grid = gridOf(size, PITCH);
+    last = size - 1;
+    // Several pictures per pair: only the first one, with the lowest time, may add to what is remembered.
+    float time = texelFetch(I2, last, 0).x, before = texelFetch(I1, last - ivec2(2, 0), 0).x;
+    again = before > 0.0 && time > before + 0.01;
+    vec4 frame = texelFetch(I2, last - ivec2(1, 0), 0);
+    cut = frame.x > .5;
+    if (same(g, last)) { imageStore(O1, g, vec4(time, again ? 1.0 : 0.0, 0.0, 0.0)); return; }
+    if (same(g, last - ivec2(1, 0))) { imageStore(O1, g, frame); return; }
+    if (all(lessThan(g, cells))) {
+        vec3 sum = vec3(0.);
+        for (int k = 0; k < 9; ++k) {
+            ivec2 p = min(g * 3 + ivec2(k % 3, k / 3), last);
+            vec4 s = texelFetch(I2, p, 0);
+            float c = confidence(p, s.x), anchor = max(clamp((c - .52) / .22, 0., 1.) * s.y, clamp((c - .35) / .24, 0., 1.) * s.z);
+            float bits = floor(s.w * 3. + .5);
+            if (!cut) sum += vec3(anchor, bits == 1. || bits == 3. ? 1. : 0., bits >= 2. ? 1. : 0.);
+        }
+        sum /= 9.;
+        imageStore(O0, g, vec4(sum.xy, 0., sum.z));
+    }
+    if (all(lessThan(g, halfOf(size)))) {
+        vec4 c;
+        for (int k = 0; k < 4; ++k) {
+            ivec2 p = min(2 * g + ivec2(k & 1, k >> 1), last);
+            c[k] = confidence(p, texelFetch(I2, p, 0).x);
+        }
+        imageStore(O1, g, c);
+    }
+    if (all(lessThan(g, grid))) {
+        ivec2 to = g + ivec2(0, cells.y);
+        imageStore(O0, to, texelFetch(I0, g + ivec2(0, grid.y), 0));
+        imageStore(O0, to + ivec2(grid.x, 0), texelFetch(I1, g + ivec2(halfOf(size).x, 0), 0));
+        imageStore(O0, to + ivec2(2 * grid.x, 0), texelFetch(I0, g + grid, 0));
     }
 }

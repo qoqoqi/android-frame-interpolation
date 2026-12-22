@@ -1,26 +1,39 @@
-// Text that changes between the two frames, as in motion/shaders/hud_text.comp. Leaves the mark.
+// Text that changes between the two frames, as in motion/shaders/hud_text.comp. O0 text, below it (+grid.y) the cells.
+// O1 what is kept for the next frame, and the mark.
 layout(local_size_x = 8, local_size_y = 8) in;
 void main() {
-    ivec2 g = ivec2(gl_GlobalInvocationID.xy), size = imageSize(O0), n = gridOf(size, PITCH);
-    if (g == size - ivec2(2, 1)) imageStore(O1, g, MARK_HUD);
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), size = imageSize(O0), n = gridOf(size, PITCH), last = size - 1, cells = cellsOf(size), h = halfOf(size);
+    if (same(g, last - ivec2(1, 0))) imageStore(O1, g, vec4(MARK_HUD));
 #ifdef HUD
-    vec4 time = texelFetch(I0, size - 1, 0);  // of this picture, and is it a later one of the same pair
-    if (g == size - ivec2(3, 1)) imageStore(O1, g, time);
-    if (any(greaterThanEqual(g, n)) || time.y > 0.5) return;
-    float line = 0.0, filled = 0.0, near = 0.0, ring = 0.0;
-    for (int y = -5; y <= 5; ++y)
-        for (int x = -4; x <= 4; ++x) {
-            ivec2 q = g + ivec2(x, y);
-            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, n))) continue;
-            float ink = min(64.0 * textureLod(sampler2D(I0, S0), (vec2(q) * 2.0 + 1.0) / vec2(size), 0.0).w, 20.0);
-            float change = ink * texelFetch(I1, q, 0).x;
-            if (y == 0) line += change, filled += step(1.9, ink);
-            if (abs(y) <= 1) near += change;
-            if (abs(y) >= 3) ring += change;
-        }
-    line /= 9.0, filled /= 9.0, near /= 27.0, ring /= 54.0;
-    float lately = 32.0 * imageLoad(O0, g).x;
-    bool text = line > 4.5 && filled > 0.7 && line > 3.0 * ring && line > 3.0 * lately;
-    imageStore(O0, g, vec4(max(near, 0.75 * lately) / 32.0, text ? 1.0 : 0.0, 0.0, 0.0));
+    vec4 time = texelFetch(I1, last, 0);  // of this picture, and is it a later one of the same pair
+    if (same(g, last - ivec2(2, 0))) imageStore(O1, g, time);
+    if (same(g, last)) imageStore(O0, g, texelFetch(I1, g - ivec2(1, 0), 0));
+    if (g.y == last.y) return;
+    if (all(lessThan(g, h))) imageStore(O1, g, texelFetch(I1, g, 0));
+    ivec2 kept = ivec2(g.x / 4, g.y - h.y);
+    if (kept.y >= 0 && all(lessThan(kept, n))) imageStore(O1, g, spread(texelFetch(I0, kept + ivec2(2 * n.x, cells.y), 0), g.x % 4));
+    if (all(lessThan(g, cells))) imageStore(O0, g + ivec2(0, n.y), texelFetch(I0, g, 0));
+    if (any(greaterThanEqual(g, n))) return;
+    ivec2 misses = ivec2(0, cells.y);
+    vec4 state = texelFetch(I0, g + misses + ivec2(n.x, 0), 0);
+    if (time.y < 0.5) {
+        float across = 0.0, filled = 0.0, near = 0.0, ring = 0.0;
+        for (int y = -5; y <= 5; ++y)
+            for (int x = -4; x <= 4; ++x) {
+                ivec2 q = g + ivec2(x, y);
+                if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, n))) continue;
+                float ink = min(64.0 * textureLod(sampler2D(I0, S0), (vec2(q) * 2.0 + 1.0) / vec2(size), 0.0).w, 20.0);
+                float change = ink * texelFetch(I0, q + misses, 0).x;
+                if (y == 0) { across += change; filled += ink >= 1.9 ? 1.0 : 0.0; }
+                if (abs(y) <= 1) near += change;
+                if (abs(y) >= 3) ring += change;
+            }
+        across /= 9.0; filled /= 9.0; near /= 27.0; ring /= 54.0;
+        float lately = 32.0 * state.x;
+        bool text = across > 4.5 && filled > 0.7 && across > 3.0 * ring && across > 3.0 * lately;
+        state = vec4(max(near, 0.75 * lately) / 32.0, text ? 1.0 : 0.0, 0.0, 0.0);
+    }
+    imageStore(O0, g, state);
+    imageStore(O1, g + ivec2(h.x, 0), state);
 #endif
 }

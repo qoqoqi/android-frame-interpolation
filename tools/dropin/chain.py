@@ -1,9 +1,18 @@
 """Desktop runner for a drop-in file: reads it by the rules of Eden's lossless_dll.cpp and runs the passes with the images, bindings,
-samplers, barriers and group counts of its lsfg_*.cpp (both GPL-3.0-or-later, https://git.eden-emu.dev/eden-emu/eden)."""
+samplers, barriers and group counts of its lsfg_*.cpp (both GPL-3.0-or-later, https://git.eden-emu.dev/eden-emu/eden).
+
+READ_AS=eden (default), rf or gamenative picks the set of shaders and how a program numbers their bindings. For gamenative
+DXBC_TRANSLATOR has to be a command that turns each given X.dxbc into X.spv as that program does, and GAMENATIVE_MIPMAPS may
+name the SPIR-V that it uses for slot 255 instead of ours. QUALITY=1 runs the graph of the quality setting."""
 from contextlib import ExitStack
+from functools import lru_cache
+import os
 from pathlib import Path
+import shlex
 import struct
+import subprocess
 import sys
+import tempfile
 
 import numpy as np
 import vulkan as vk
@@ -11,7 +20,9 @@ import vulkan as vk
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'npu'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'motion'))
 import oracle_vk
-from slots import OFFSET, QUALITY, SLOTS
+from slots import OFFSET, OFFSET_DXBC, OFFSET_RF, QUALITY, SLOTS
+
+READ_AS = {'eden': OFFSET, 'rf': OFFSET_RF, 'gamenative': OFFSET_DXBC}
 
 
 def read(data):
@@ -46,18 +57,32 @@ def read(data):
     return out
 
 
+@lru_cache(None)
+def translate(codes):
+    """DXBC to SPIR-V."""
+    with tempfile.TemporaryDirectory() as td:
+        files = [Path(td) / f'{i}.dxbc' for i in range(len(codes))]
+        for f, c in zip(files, codes): f.write_bytes(c)
+        subprocess.run([*shlex.split(os.environ['DXBC_TRANSLATOR']), *map(str, files)], check=True)
+        return [f.with_suffix('.spv').read_bytes() for f in files]
+
+
 def shaders(data, offset=OFFSET, slots=SLOTS):
     found = read(data)
+    codes = [found[id + offset] for id in slots]
+    if codes[0][:4] == b'DXBC': codes = translate(tuple(codes))
     out = {}
-    for id, (name, kinds) in slots.items():
-        code = found[id + offset]
+    for code, (name, kinds) in zip(codes, slots.values()):
+        if name == 'mipmaps' and offset == OFFSET_DXBC and 'GAMENATIVE_MIPMAPS' in os.environ:  # taken as it is
+            out[name] = Path(os.environ['GAMENATIVE_MIPMAPS']).read_bytes()
+            continue
         assert len(code) % 4 == 0 and code[:4] == b'\x03\x02\x23\x07', f'{name}: no SPIR-V'
-        out[name] = renumber(code, name, kinds)
+        out[name] = renumber(code, name, kinds, offset == OFFSET)
     return out
 
 
-def renumber(code, name, kinds):
-    """As the emulator does: the bindings get the numbers 0, 1, 2 in the order of their set and number."""
+def renumber(code, name, kinds, in_order=True):
+    """As the programs do: the bindings get the numbers 0, 1, 2 in the order of their set and number (Eden) or as they come (lsfg-vk)."""
     w, at, places, sets = list(struct.unpack(f'<{len(code) // 4}I', code)), 5, [], {}
     while at < len(w):
         n, op = w[at] >> 16, w[at] & 0xffff
@@ -66,13 +91,15 @@ def renumber(code, name, kinds):
         if op == 71 and w[at + 2] == 33: places.append((w[at + 1], w[at + 3], at + 3))
         at += n
     assert len(places) == len(kinds), f'{name}: {len(places)} bindings, {len(kinds)} expected'
-    for i, (_, _, at) in enumerate(sorted(places, key=lambda p: (sets.get(p[0], 0), p[1]))): w[at] = i
+    for i, (_, _, at) in enumerate(sorted(places, key=lambda p: (sets.get(p[0], 0), p[1])) if in_order else places): w[at] = i
     return struct.pack(f'<{len(w)}I', *w)
 
 
 class Chain(oracle_vk.Host):
     """run(a, b) gives the generated pictures between a and b. Consecutive calls share a frame, as in a game."""
-    def __init__(self, data, w=1920, h=1080, flow=1.0, generations=1, offset=OFFSET, quality=False):
+    def __init__(self, data, w=1920, h=1080, flow=1.0, generations=1, offset=None, quality=None):
+        if offset is None: offset = READ_AS[os.environ.get('READ_AS', 'eden')]
+        if quality is None: quality = 'QUALITY' in os.environ
         slots, self.m = (QUALITY, 2) if quality else (SLOTS, 1)
         self.kinds = dict(slots.values())
         self.resources, self.code = ExitStack(), shaders(data, offset, slots)
@@ -83,7 +110,7 @@ class Chain(oracle_vk.Host):
         self.reset()
 
     def device_(self):
-        app = vk.VkApplicationInfo(apiVersion=vk.VK_MAKE_VERSION(1, 1, 0))
+        app = vk.VkApplicationInfo(apiVersion=vk.VK_MAKE_VERSION(1, 3, 0))
         self.instance = vk.vkCreateInstance(vk.VkInstanceCreateInfo(pApplicationInfo=app), None)
         self.resources.callback(vk.vkDestroyInstance, self.instance, None)
         pd = max(vk.vkEnumeratePhysicalDevices(self.instance), key=lambda p: vk.vkGetPhysicalDeviceProperties(p).deviceType == vk.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)

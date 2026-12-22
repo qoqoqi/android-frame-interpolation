@@ -8,7 +8,8 @@ void main() {
     ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1;
     int step = int(texelFetch(I0, e, 0).x * 255.0 + 0.5);
     ivec2 grid = gridOf(e + 1, pitchOf(step));
-    if (step < FIRST || any(greaterThanEqual(g, grid))) return;
+    if (same(g, e)) imageStore(O0, g, vec4(float(step) / 255.0));
+    if (same(g, e) || step < FIRST || any(greaterThanEqual(g, grid))) return;
     vec4 mid = texelFetch(I0, g, 0);
     if (step >= MEDIAN_FROM) {
         vec2 v[9], t;
@@ -19,5 +20,5 @@ void main() {
         mid = packVector(v[4]);
     }
     imageStore(O0, g, mid);
-    imageStore(O1, g, texelFetch(I1, g, 0));
+    imageStore(O1, g, texelFetch(I0, g + ivec2(grid.x, 0), 0));
 }

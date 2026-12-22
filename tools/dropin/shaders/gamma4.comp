@@ -3,7 +3,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 void main() {
     ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1;
     int step = U.first_iter != 0u ? 0 : int(texelFetch(I2, textureSize(I2, 0) - 1, 0).x + 0.5);
-    if (g == e) imageStore(O0, e, vec4(float(step + 1), texelFetch(I1, e, 0).x, unpackCost(texelFetch(I0, e, 0))));
+    if (same(g, e)) imageStore(O0, e, vec4(float(step + 1), texelFetch(I1, e, 0).x, unpackCost(texelFetch(I0, e, 0))));
     else if (step >= FIRST && all(lessThan(g, gridOf(e + 1, pitchOf(step)))))
         imageStore(O0, g, vec4(unpackVector(texelFetch(I0, g, 0)), unpackCost(texelFetch(I1, g, 0))));
 }

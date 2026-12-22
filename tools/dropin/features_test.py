@@ -1,6 +1,7 @@
-"""python tools/dropin/features_test.py PLAIN.dll HUD.dll: what the drop-in files must do, on a desktop GPU (chain.py)."""
+"""python tools/dropin/features_test.py PLAIN.dll HUD.dll: what the drop-in files must do, on a desktop GPU (chain.py; READ_AS and QUALITY there)."""
 from functools import lru_cache
 from pathlib import Path
+import struct
 import sys
 import unittest
 
@@ -12,7 +13,8 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / 'tools'), str(R
 import chain
 import overlay_test as material
 from build import build  # noqa: F401  (fails early if the sources do not fit the table)
-from slots import OFFSET, SLOTS
+import hlsl
+from slots import OFFSET, OFFSET_DXBC, OFFSET_RF, QUALITY, SLOTS
 
 
 @lru_cache(None)
@@ -31,13 +33,41 @@ def error(x, y, margin=80):
     return float(np.abs(x[margin:-margin, margin:-margin, :3].astype(int) - y[margin:-margin, margin:-margin, :3]).mean())
 
 
+def bindings(code):
+    """Numbers of the bindings of a SPIR-V module as they come, after the checks of a careful reader."""
+    w = struct.unpack(f'<{len(code) // 4}I', code)
+    assert w[0] == 0x07230203 and 0x10000 <= w[1] <= 0x10300 and w[3] and not w[4]
+    at, entry, out = 5, False, []
+    while at < len(w):
+        n, op = w[at] >> 16, w[at] & 0xffff
+        assert n and at + n <= len(w)
+        entry |= op == 15 and w[at + 1] == 5
+        if op == 71 and w[at + 2] == 33: out.append(w[at + 3])
+        at += n
+    assert entry
+    return out
+
+
 class Files(unittest.TestCase):
     def test_every_shader_is_there(self):
+        every = {**SLOTS, **QUALITY}
+        self.assertEqual(set(every), set(range(255, 303)))
         for file in FILES:
             found = chain.read(file)
-            self.assertLessEqual({id + OFFSET for id in SLOTS}, set(found))
+            self.assertLessEqual(len(file), 32 << 20)
             self.assertIn(b'Android Frame Interpolation', found[1])
             self.assertIn(b'Not Lossless Scaling', found[1])
+            for id, (name, kinds) in every.items():
+                with self.subTest(name):
+                    for offset in (OFFSET, OFFSET_RF): self.assertEqual(bindings(found[id + offset]), list(range(len(kinds))))
+                    code = found[id + OFFSET_DXBC]
+                    self.assertEqual(code[4:20], hlsl.checksum(code[20:]))
+                    text = hlsl.disassemble(code)  # refuses a damaged file
+                    for kind, word in (('U', 'dcl_constantbuffer'), ('S', 'dcl_sampler'), ('I', 'dcl_resource_texture2d'), ('O', 'dcl_uav_typed_texture2d')):
+                        self.assertEqual(text.count(word), sum(k[0] == kind for k in kinds))
+                    # an image that is read gets another format there: only match reads one, its second, and never writes it
+                    self.assertEqual({x.split(',')[-1].strip()[:2] for x in text.splitlines() if 'ld_uav_typed' in x}, {'u1'} if name == 'match' else set())
+                    if name == 'match': self.assertNotIn('store_uav_typed u1', text)
 
 
 class Motion(unittest.TestCase):
@@ -60,7 +90,7 @@ class Motion(unittest.TestCase):
                 self.assertLess(e, .25 * blend)
 
     def test_sizes(self):
-        for w, h in ((1920, 1080), (1280, 720), (1280, 800), (2560, 1440), (960, 544)):
+        for w, h in ((1920, 1080), (1280, 720), (1280, 800), (2560, 1440), (960, 544), (800, 480)):
             with self.subTest((w, h)): self.moves(w=w, h=h)
 
     def test_flow_scale(self):

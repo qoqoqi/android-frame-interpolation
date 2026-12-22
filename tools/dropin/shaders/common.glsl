@@ -22,7 +22,18 @@ vec2 unpackVector(vec4 c) { return vec2(ivec2(unpack16(c)) - 32768) / 256.0; }
 vec4 packCost(vec2 c) { return pack16(uvec2(clamp(c * 0.5, 0.0, 1.0) * 65535.0 + 0.5)); }
 vec2 unpackCost(vec4 c) { return vec2(unpack16(c)) * (2.0 / 65535.0); }
 
+bool same(ivec2 a, ivec2 b) { return a.x == b.x && a.y == b.y; }
+bool zero(vec2 a) { return a.x == 0.0 && a.y == 0.0; }
+
 // Slot 280 runs in the search (gamma) and in the HUD part (delta) with the same inputs. Their images are not the same,
-// so each part leaves a mark in its own image for the next frame.
-const vec4 MARK_SEARCH = vec4(0.2, 0.6, 0.4, 0.8), MARK_HUD = vec4(0.8, 0.4, 0.6, 0.2);
-bool isMark(vec4 c, vec4 mark) { return all(lessThan(abs(c - mark), vec4(0.01))); }
+// so a later pass of each part leaves a mark there for the next frame. Without a mark the slot does both jobs.
+// One program declares every storage image that is read as r32f, so only match.comp reads one, only its first channel, and
+// never stores in that one (O1). What it reads there saves time or adds a candidate; a wrong value does no harm.
+const float MARK_SEARCH = 0.2, MARK_HUD = 0.8;
+
+// What the images of the two parts hold, with grid = gridOf(size, PITCH) and cells = cellsOf(size):
+//   O0 of match     vectors, beside them costs (+grid.x); below (+grid.y) the search's misses and beside those the vectors tried
+//   O1 of match     search: last pair's vectors twice, the second moved along (+grid.y). HUD: confidence, four texels in one, beside it
+//                   (+half.x) changes seen lately, below (+half.y) the vectors tried. A vector takes four texels: see spread()
+ivec2 halfOf(ivec2 size) { return (size + 1) / 2; }
+vec4 spread(vec4 v, int k) { return vec4(v[k], 0.0, 0.0, 0.0); }

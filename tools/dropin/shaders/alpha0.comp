@@ -1,8 +1,16 @@
 // The four 2x2 means of one feature texel, side by side.
+// PYRAMID: the image holds the whole level, not only those means (GameNative brings its own shader for slot 255).
 layout(local_size_x = 8, local_size_y = 8) in;
+#ifdef PYRAMID
+float mean(ivec2 p) {
+    vec2 s = vec2(textureSize(I0, 0));
+    return textureLod(sampler2D(I0, S0), min(vec2(2 * p + 1), s - 0.5) / s, 0.0).r;
+}
+#else
+float mean(ivec2 p) { return texelFetch(I0, p, 0).r; }
+#endif
 void main() {
     ivec2 g = ivec2(gl_GlobalInvocationID.xy), last = (textureSize(I0, 0) + 1) / 2 - 1;
     if (any(greaterThanEqual(g, (imageSize(O0) + 1) / 2))) return;
-    imageStore(O0, g, vec4(texelFetch(I0, min(2 * g, last), 0).r, texelFetch(I0, min(2 * g + ivec2(1, 0), last), 0).r,
-                           texelFetch(I0, min(2 * g + ivec2(0, 1), last), 0).r, texelFetch(I0, min(2 * g + 1, last), 0).r));
+    imageStore(O0, g, vec4(mean(min(2 * g, last)), mean(min(2 * g + ivec2(1, 0), last)), mean(min(2 * g + ivec2(0, 1), last)), mean(min(2 * g + 1, last))));
 }

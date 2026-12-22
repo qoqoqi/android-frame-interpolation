@@ -1,0 +1,15 @@
+// Brightness of the new picture, the whole of every level. For slot 255 of the files whose alpha0 is built with PYRAMID.
+layout(local_size_x = 32, local_size_y = 32) in;
+float bright(ivec2 p, vec2 n) {
+    vec2 q = 0.25 / n, c = (vec2(p) + 0.5) / n;
+    vec3 s = vec3(0.0);
+    for (int k = 0; k < 4; ++k) s += textureLod(sampler2D(I0, S0), c + q * vec2(2 * (k & 1) - 1, 2 * (k >> 1) - 1), 0.0).rgb;
+    return dot(s, 0.25 * LUMA);
+}
+#define LEVEL(O, i) if (all(equal(g & ((1 << i) - 1), ivec2(0))) && all(lessThan(g >> i, imageSize(O)))) imageStore(O, g >> i, vec4(bright(g >> i, vec2(imageSize(O)))));
+void main() {
+    for (int k = 0; k < 4; ++k) {
+        ivec2 g = 2 * ivec2(gl_GlobalInvocationID.xy) + ivec2(k & 1, k >> 1);
+        LEVEL(O0, 0) LEVEL(O1, 1) LEVEL(O2, 2) LEVEL(O3, 3)
+    }
+}

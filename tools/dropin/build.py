@@ -1,7 +1,8 @@
 """python build.py GLSLANG OUT_DLL [--hud | --blend] [--val SPIRV_VAL] [--define NAME=VALUE ...]
 
-Writes a file with our own shaders that takes the place of the LSFG file in programs that read its SPIR-V set (docs/DROPIN.md).
-It is a Windows library in form only: resources, no code.
+Writes a file with our own shaders that takes the place of the LSFG file in Eden, Skull RF and GameNative (docs/DROPIN.md).
+It is a Windows library in form only: resources, no code. The DXBC set needs the compiler that comes with Windows; --no-dxbc
+leaves it out.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -10,11 +11,12 @@ import struct
 import subprocess
 import tempfile
 
-from slots import EMPTY, IDS, OFFSET, SLOTS, header
+import hlsl
+from slots import EMPTY, IDS, IDS_QUALITY, OFFSET, OFFSET_DXBC, OFFSET_RF, QUALITY, SLOTS, header, names
 
 HERE = Path(__file__).resolve().parent
 MOTION = HERE.parents[1] / 'motion/shaders'
-ABOUT = 'Android Frame Interpolation, own shaders for the LSFG 3.1 performance slots. Not Lossless Scaling. GPL-3.0-or-later.'
+ABOUT = 'Android Frame Interpolation, own shaders for the LSFG 3.1 slots. Not Lossless Scaling. GPL-3.0-or-later.'
 
 
 def once(text, *pairs):
@@ -41,12 +43,17 @@ def generate():
 #define T1 sampler2D(I1, S1)
 layout(local_size_x = 16, local_size_y = 16) in;
 // i and f as in motion/shaders/synth.comp; the values are the defaults of motion/mplan.py
-struct Values { ivec4 i[2]; vec4 f[4]; } pc;
-vec2 flow;   // size of the picture the motion was searched in
-vec4 frame;  // steps done, cut, mean costs
+struct Values { ivec4 i[2]; vec4 f[4]; };
+GLOBAL Values pc;
+GLOBAL vec2 flow;   // size of the picture the motion was searched in
+GLOBAL vec4 frame;  // steps done, cut, mean costs
 vec4 part(texture2D t, vec2 at, ivec2 n) { return textureLod(sampler2D(t, S1), clamp(at, vec2(0.5), vec2(n) - 0.5) / vec2(textureSize(t, 0)), 0.0); }
 vec4 fieldAt(vec2 p) { return part(I2, p * flow / (4.0 * PITCH), gridOf(textureSize(I2, 0), PITCH)); }
+#ifdef HUD
 float captionAt(vec2 p) { return part(I4, p * flow / (4.0 * PITCH), gridOf(textureSize(I4, 0), PITCH)).x; }
+#else
+float captionAt(vec2 p) { return 0.0; }
+#endif
 vec4 maskAt(vec2 p) { return vec4(part(I3, p * flow / 12.0, cellsOf(textureSize(I3, 0))).xyz, captionAt(p)); }
 ''' + text + '''
 void main() {
@@ -107,20 +114,30 @@ def complete(code, kinds):
         types.append([4 << 16 | VARIABLE, pointer, v, storage])
         marks += [[4 << 16 | DECORATE, v, 34, 0], [4 << 16 | DECORATE, v, 33, b]]
         if kind == 'O:any': marks.append([3 << 16 | DECORATE, v, 25])  # never read
+    marks += [o for o in ops if op(o) == 71 and o[2] == 33]
+    ops = [o for o in ops if not (op(o) == 71 and o[2] == 33)]
+    marks.sort(key=lambda o: o[3] if o[0] & 0xffff == DECORATE and o[2] == 33 else -1)  # readers may number them as they come
+    first_type = next(i for i, o in enumerate(ops) if 19 <= op(o) <= 39)
+    first_function = next(i for i, o in enumerate(ops) if op(o) == 54)
     ops = ops[:first_type] + marks + ops[first_type:first_function] + types + ops[first_function:]
     out = w[:3] + bound + w[4:5] + [x for o in ops for x in o]
+    assert out[1] <= 0x10300
     return struct.pack(f'<{len(out)}I', *out)
 
 
-def compile_slot(glslang, val, work, name, hud, blend, defines):
-    bindings = SLOTS[IDS[name]][1]
-    empty = name in EMPTY or blend and name != 'generate' or not hud and name in ('delta1', 'delta3', 'delta4')
-    body = (generate() if name == 'generate' and not blend else
-            (HERE / 'shaders' / ('nothing.comp' if empty else 'blend.comp' if name == 'generate' else name + '.comp')).read_text('utf-8'))
-    flags = ''.join(f'#define {d.replace("=", " ")}\n' for d in ['HUD'] * hud + defines)
-    text = ('#version 450\n#extension GL_EXT_samplerless_texture_functions : require\n' + flags + header(bindings)
-            + (HERE / 'shaders/common.glsl').read_text('utf-8') + body)
-    src, spv = work / f'{name}.comp', work / f'{name}.spv'
+def source(name, quality, hud, blend, defines, dxbc=False):
+    empty = name in EMPTY or blend and name != 'generate' or not hud and name in ('delta1', 'delta3', 'delta4', 'delta5', 'delta6', 'delta9')
+    file = 'nothing' if empty else 'blend' if name == 'generate' else 'pyramid' if name == 'mipmaps' and dxbc else name
+    body = generate() if name == 'generate' and not blend else (HERE / f'shaders/{file}.comp').read_text('utf-8')
+    flags = ''.join(f'#define {d.replace("=", " ")}\n' for d in ['HUD'] * hud + ['PYRAMID'] * dxbc + defines)
+    bindings = (QUALITY if quality else SLOTS)[(IDS_QUALITY if quality else IDS)[name]][1]
+    return flags, bindings, names(name, bindings, quality), (HERE / 'shaders/common.glsl').read_text('utf-8') + body
+
+
+def compile_slot(glslang, val, work, name, quality, *how):
+    flags, bindings, called, body = source(name, quality, *how)
+    text = '#version 450\n#extension GL_EXT_samplerless_texture_functions : require\n' + flags + header(bindings, called) + body
+    src, spv = work / f'{name}{quality:d}.comp', work / f'{name}{quality:d}.spv'
     src.write_text(text, 'utf-8')
     r = subprocess.run([glslang, '-V', '--target-env', 'vulkan1.1', '-S', 'comp', '-Os', '-o', str(spv), str(src)], capture_output=True, text=True)
     if r.returncode:
@@ -130,7 +147,7 @@ def compile_slot(glslang, val, work, name, hud, blend, defines):
         r = subprocess.run([val, '--target-env', 'vulkan1.1', str(spv)], capture_output=True, text=True)
         if r.returncode:
             raise SystemExit(name + '\n' + r.stdout + r.stderr)
-    return IDS[name], spv.read_bytes()
+    return spv.read_bytes()
 
 
 def library(resources):
@@ -145,10 +162,14 @@ def library(resources):
         out += struct.pack('<II', i, 0x80000000 | names + 24 * k)
     for k in range(len(ids)):
         out += head(1) + struct.pack('<II', 1033, leaves + 16 * k)
+    places = {}  # the same bytes under several numbers are stored once
     for i in ids:
-        blobs += bytes(-(data + len(blobs)) % 16)
-        out += struct.pack('<IIII', base + data + len(blobs), len(resources[i]), 0, 0)
-        blobs += resources[i]
+        code = resources[i]
+        if code not in places:
+            blobs += bytes(-(data + len(blobs)) % 16)
+            places[code] = base + data + len(blobs)
+            blobs += code
+        out += struct.pack('<IIII', places[code], len(code), 0, 0)
     section = out + blobs
     raw = section + bytes(-len(section) % 512)
     virtual = (len(section) + 4095) // 4096 * 4096
@@ -161,12 +182,19 @@ def library(resources):
     return (dos + coff + optional + table).ljust(512, b'\0') + raw
 
 
-def build(glslang, hud=True, blend=False, val=None, defines=()):
+def build(glslang, hud=True, blend=False, val=None, defines=(), dxbc=True):
     defines = list(defines)
     if not any(d.startswith('STROKE_GAIN') for d in defines): defines.append('STROKE_GAIN=1.0')
-    with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(6) as pool:
-        shaders = dict(pool.map(lambda n: compile_slot(glslang, val, Path(td), n, hud, blend, defines), IDS))
-    return library({**{i + OFFSET: c for i, c in shaders.items()}, 1: ABOUT.encode()})
+    every = [(name, quality) for quality in (False, True) for name in IDS]
+    id_of = lambda name, quality: (IDS_QUALITY if quality else IDS)[name]
+    out = {1: ABOUT.encode()}
+    with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(8) as pool:
+        for (name, quality), code in zip(every, pool.map(lambda x: compile_slot(glslang, val, Path(td), *x, hud, blend, defines), every)):
+            out[id_of(name, quality) + OFFSET] = out[id_of(name, quality) + OFFSET_RF] = code
+        if dxbc:
+            for (name, quality), code in zip(every, pool.map(lambda x: hlsl.compile_slot(*x, *source(*x, hud, blend, defines, True)), every)):
+                out[id_of(name, quality) + OFFSET_DXBC] = code
+    return library(out)
 
 
 if __name__ == '__main__':
@@ -176,7 +204,8 @@ if __name__ == '__main__':
     ap.add_argument('--hud', action='store_true')
     ap.add_argument('--blend', action='store_true')
     ap.add_argument('--val')
+    ap.add_argument('--no-dxbc', action='store_true')
     ap.add_argument('--define', action='append', default=[])
     a = ap.parse_args()
-    a.out.write_bytes(build(a.glslang, a.hud, a.blend, a.val, a.define))
+    a.out.write_bytes(build(a.glslang, a.hud, a.blend, a.val, a.define, not a.no_dxbc))
     print(a.out, a.out.stat().st_size, 'bytes')

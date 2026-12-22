@@ -7,7 +7,7 @@ void main() {
     for (int y = -2; y <= 2; y++) {
         float column[3];
         for (int x = -4; x <= 4; x++) {
-            vec2 v = imageLoad(O0, clamp(g + ivec2(x, y), ivec2(0), n - 1)).rg;
+            vec2 v = texelFetch(I0, clamp(g + ivec2(x, y), ivec2(0), n - 1) + ivec2(0, cells.y), 0).rg;
             activity += v.g;
             column[(x + 4) % 3] = v.r;
             if (x >= -2) density = max(density, (column[0] + column[1] + column[2]) / 3.);
@@ -24,7 +24,7 @@ void main() {
         }
     }
     mask.y = clamp((density - .08) / .14, 0., 1.) * clamp((activity / 45. - .08) / .14, 0., 1.);
-    mask.z = smoothstep(.005, .065, imageLoad(O0, g).r);
-    mask.z = smoothstep(.004, .018, texelFetch(I1, size - 1, 0).z) * (.1 + .9 * mask.z);
+    mask.z = smoothstep(.005, .065, texelFetch(I0, g + ivec2(0, cells.y), 0).r);
+    mask.z = smoothstep(.004, .018, texelFetch(I0, size - 1, 0).z) * (.1 + .9 * mask.z);
     imageStore(O1, g + ivec2(0, n.y), vec4(mask, 0.));
 }
