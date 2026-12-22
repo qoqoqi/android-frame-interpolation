@@ -50,7 +50,7 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     String lead = "auto";
-    boolean marks, fps, hold, light, protectHud, even, bar = true;
+    boolean marks, fps, hold, light, protectHud, save, even, bar = true;
     final Rate screen = new Rate();
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
@@ -260,7 +260,7 @@ public class Broker extends Binder {
         final String requested = b.getString("lead");
         final String l = "3".equals(requested) || "low".equals(requested) ? requested : "auto";
         final boolean restart = !lead.equals(l) || marks != b.getBoolean("marks") ||
-                protectHud != b.getBoolean("hud") || light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
+                protectHud != b.getBoolean("hud") || save != b.getBoolean("save") || light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
         mode = b.getInt("mode");
         lead = l;
         marks = b.getBoolean("marks");
@@ -269,6 +269,7 @@ public class Broker extends Binder {
         hold = b.getBoolean("hold");
         protectHud = b.getBoolean("hud");
         light = b.getBoolean("light");
+        save = b.getBoolean("save");
         even = b.getBoolean("even");
         bar = b.getBoolean("bar", true);
         final IBinder h = b.getBinder("handle");
@@ -461,7 +462,7 @@ public class Broker extends Binder {
         if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
         try {
-            Files.write(new File(DIR, "plan.bin").toPath(), Plan.build(w, h, light, protectHud));
+            Files.write(new File(DIR, "plan.bin").toPath(), Plan.build(w, h, light, protectHud, save));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
             final File other = new File(DIR, "light.bin");
             if (light) Files.deleteIfExists(other.toPath());
@@ -482,6 +483,7 @@ public class Broker extends Binder {
         if ("low".equals(lead)) p.environment().put("FG_LOW_LATENCY", "1");
         if (!marks) p.environment().put("FG_NOMARKS", "1");
         if (!even) p.environment().put("FG_UNEVEN", "1");
+        if (save && !light && !protectHud) p.environment().put("FG_COARSE", "1");  // the search of the plan is the other half
         if (!bar) p.environment().put("FG_KEEPBAR", "1");
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
         // ("1,FG_SPLIT": also this setting of Live)

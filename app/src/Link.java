@@ -180,6 +180,11 @@ final class Link {
         return prefs.getBoolean("light", false);
     }
 
+    /** A cheaper search and coarser drawing where there is no fine detail; the light mode goes before it. */
+    static boolean save() {
+        return prefs.getBoolean("save", false);
+    }
+
     static boolean fps() {
         return prefs.getBoolean("fps", true);
     }
@@ -221,6 +226,7 @@ final class Link {
         b.putBoolean("hold", hold());
         b.putBoolean("hud", hud());
         b.putBoolean("light", light());
+        b.putBoolean("save", save());
         b.putBoolean("even", even());
         b.putBoolean("bar", bar());
         b.putBinder("handle", handle);

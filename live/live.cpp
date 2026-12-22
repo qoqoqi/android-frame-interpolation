@@ -108,19 +108,20 @@ struct Live : Engine {
 
     // What the window would show, as RGBA in a buffer.
     Img offImg{0, 0, 0};
-    VkFramebuffer offFb = VK_NULL_HANDLE;
+    VkFramebuffer offFb = VK_NULL_HANDLE, offCoarse = VK_NULL_HANDLE;
     void picture(bool interp, VkBuffer to, VkDeviceSize at) {
         if (!offFb) {
             offImg.w = W, offImg.h = H;
             image(offImg, true);
             offFb = framebuffer(offImg.im, uint32_t(W), uint32_t(H));
+            if (coarse) offCoarse = framebuffer(offImg.im, uint32_t(W), uint32_t(H), true);
         }
         Frame& f = ring[head];
         reap(f);
         marks = 0;
         motion(f, nullptr, false);
         f.timed = interp;
-        draw(f, 0, offFb);
+        draw(f, 0, offFb, offCoarse);
         const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         VK(vkBeginCommandBuffer(ccb, &bi));
         const VkBufferImageCopy c{at, 0, 0, LAY, {0, 0, 0}, {uint32_t(W), uint32_t(H), 1}};
@@ -196,7 +197,7 @@ struct Live : Engine {
         li.bindingCount = 4;
         li.pBindings = b;
         VK(vkCreateDescriptorSetLayout(dev, &li, nullptr, &cdsl));
-        const VkPushConstantRange r{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+        const VkPushConstantRange r{VK_SHADER_STAGE_COMPUTE_BIT, 0, 32};
         VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pi.setLayoutCount = pi.pushConstantRangeCount = 1;
         pi.pSetLayouts = &cdsl;
@@ -299,7 +300,7 @@ struct Live : Engine {
         const auto shrink = [&](Ext& x, size_t s) {
             const VkDescriptorSet ds = setFor(x, s);
             vkCmdBindDescriptorSets(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, cpl, 0, 1, &ds, 0, nullptr);
-            vkCmdPushConstants(ccb, cpl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, first[s]->pc);
+            vkCmdPushConstants(ccb, cpl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 32, first[s]->pc);
             vkCmdDispatch(ccb, uint32_t(first[s]->gx), uint32_t(first[s]->gy), 1);
         };
         if (seed && behind[slot ^ 1]) {  // the frame before this one was made with the other plan
@@ -480,10 +481,10 @@ struct Live : Engine {
         const double el = double(now() - windowStart) / 1e9;
         if (el < 5) return;
         std::printf("STAT rest=%d light=%d eased=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
-                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d\n",
+                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d coarse=%d\n",
                     int(rest.state != Rest::WORK), id, eased, pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
                     pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp), worse,
-                    int(immediate), fifoFrames, fifoGaps, fifoMisses);
+                    int(immediate), fifoFrames, fifoGaps, fifoMisses, int(!fbCoarse.empty() && fits(*synth)));
         std::fflush(stdout);
         clear();
     }
@@ -747,6 +748,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     if (const char* e = std::getenv("FG_RECORD")) live.record = e;
     live.direct = true;
     live.even.on = !std::getenv("FG_UNEVEN");
+    live.coarse = std::getenv("FG_COARSE") && !std::getenv("FG_NOCOARSE");
     live.images = 6;  // a frame can be sent five refreshes ahead
     live.init();
     if (access((folder + "light.bin").c_str(), R_OK) == 0) {
