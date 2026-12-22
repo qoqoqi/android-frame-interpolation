@@ -293,10 +293,14 @@ struct Live : Engine {
             u = hud;
             hudNew = false;
         }
-        const int x0 = std::max(u.x, 0), y0 = std::max(u.y, 0), x1 = std::min(u.x + u.w, int(ex.width)), y1 = std::min(u.y + u.h, int(ex.height));
+        const VkExtent2D full = upright();
+        const int fw = int(full.width), fh = int(full.height), x0 = std::max(u.x, 0), y0 = std::max(u.y, 0), x1 = std::min(u.x + u.w, fw), y1 = std::min(u.y + u.h, fh);
         if (u.w <= 0 || x1 <= x0 || y1 <= y0) return;
-        const VkRect2D cut{{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}};
-        const int32_t pc[4] = {u.x, u.y, u.w, u.slot * HUD_MAX};
+        const VkRect2D cut = turned({{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}}, full, turn);
+        // Which pixel of the frame rate window belongs to the first one of the image, and how that changes to the right and down.
+        const int px = turn >= 2 ? fw - 1 : 0, py = turn == 1 || turn == 2 ? fh - 1 : 0;
+        const int right = turn == 1 ? -u.w : turn == 2 ? -1 : turn == 3 ? u.w : 1, down = turn == 1 ? 1 : turn == 2 ? -u.w : turn == 3 ? -1 : u.w;
+        const int32_t pc[4] = {u.slot * HUD_MAX + (py - u.y) * u.w + px - u.x, right, down, 0};
         vkCmdSetScissor(cb, 0, 1, &cut);
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe[tiles]);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPl, 0, 1, &hudSet, 0, nullptr);
@@ -837,6 +841,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     live.even.on = !std::getenv("FG_UNEVEN");
     live.coarse = std::getenv("FG_COARSE") && !std::getenv("FG_NOCOARSE");
     live.images = 6;  // a frame can be sent five refreshes ahead
+    live.turns = !std::getenv("FG_NOTURN");
     live.init();
     if (access((folder + "light.bin").c_str(), R_OK) == 0) {
         live.spare.id = 1;

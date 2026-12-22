@@ -641,6 +641,7 @@ public class Starter extends JobService {
                 + (problem.isEmpty() ? "" : "\n문제: " + problem)
                 + (s == null || s.getString("message", "").isEmpty() ? "" : "\n보간: " + s.getString("message"))
                 + (s == null || s.getString("stat", "").isEmpty() ? "" : "\n" + s.getString("stat"))
+                + (s == null || s.getString("session", "").isEmpty() ? "" : "\n" + s.getString("session"))
                 + "\n열쇠: " + (enrolled() ? Adb.tryKey(c) : "-")
                 + LAST + (log.isEmpty() ? "" : "[연결 프로그램]\n" + log + (log.endsWith("\n") ? "" : "\n")) + "[연결 시도]\n" + Link.prefs.getString("trace", "없음");
     }

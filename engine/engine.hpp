@@ -108,7 +108,9 @@ struct Engine : Work {
 
     VkSurfaceKHR surf = VK_NULL_HANDLE;
     VkSwapchainKHR sc = VK_NULL_HANDLE;
-    VkExtent2D ex{};
+    VkExtent2D ex{};       // of its images
+    bool turns = false;    // draw the picture the way the panel lies, where the system says how; set before openWindow()
+    int turn = 0;          // quarter turns to the right in the images of the window
     std::vector<VkImageView> fbViews;
     std::vector<VkImage> si;
     std::vector<VkSemaphore> done;
@@ -129,7 +131,16 @@ struct Engine : Work {
 
     virtual ~Engine() = default;
     virtual int64_t plan() = 0;  // wanted display time (ns) of the frame being presented
-    virtual void above(VkCommandBuffer, bool /*coarse pass*/) {}  // draw over the finished picture of the window
+    virtual void above(VkCommandBuffer, bool /*coarse pass*/) {}  // draw over the finished picture of the window; its images are turned
+
+    VkExtent2D upright() const { return turn & 1 ? VkExtent2D{ex.height, ex.width} : ex; }  // the window as one sees it
+
+    // Where a rectangle of an upright window of size `full` lies after t quarter turns to the right.
+    static VkRect2D turned(const VkRect2D& r, const VkExtent2D& full, int t) {
+        const int32_t x = r.offset.x, y = r.offset.y, w = int32_t(r.extent.width), h = int32_t(r.extent.height), W = int32_t(full.width), H = int32_t(full.height);
+        const VkOffset2D o = t == 1 ? VkOffset2D{H - y - h, x} : t == 2 ? VkOffset2D{W - x - w, H - y - h} : t == 3 ? VkOffset2D{y, W - x - w} : r.offset;
+        return {o, t & 1 ? VkExtent2D{r.extent.height, r.extent.width} : r.extent};
+    }
     virtual void shown(uint32_t id, int64_t at) = 0;
 
     uint32_t pid = 1;
@@ -503,7 +514,8 @@ struct Engine : Work {
         if (coarse) std::printf("VRS: %s\n", fits(*synth) ? "on" : "off with this plan");
         coarse = coarse && fits(*synth);
         if (coarse) {
-            rate = {3, int32_t((uint32_t(W) + TILE - 1) / TILE), int32_t((uint32_t(H) + TILE - 1) / TILE)};
+            const int32_t side = int32_t((uint32_t(std::max(W, H)) + TILE - 1) / TILE);  // square: for the window either way up
+            rate = {3, side, side};
             image(rate);
             passCoarse = coarsePass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             passCoarseOff = coarsePass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -734,12 +746,19 @@ struct Engine : Work {
         if (c.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, c.maxImageCount);
         ci.imageFormat = VK_FORMAT_R8G8B8A8_UNORM;
         ci.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        // The panel of most devices stands upright. Drawn lying, every picture has to be turned by the display hardware, which has a
+        // limit; past it the GPU puts the screen together. The system's own windows come turned already, and so do ours.
+        const VkSurfaceTransformFlagBitsKHR way = turns ? c.currentTransform : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        turn = way == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ? 1 : way == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ? 2 : way == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR ? 3 : 0;
+        // Opened a second time the window may still say the turned size of the first (low latency mode goes back and forth).
+        if (W != H && ex.width == uint32_t(H) && ex.height == uint32_t(W)) std::swap(ex.width, ex.height);
+        if (turn & 1) std::swap(ex.width, ex.height);
         ci.imageExtent = ex;
         ci.imageArrayLayers = 1;
         // Drawn by a render pass. With STORAGE, to write it from a compute shader, the display hardware refuses the buffer
         // (seen on the Duo), and then the whole screen is composed on the GPU.
         ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;  // the compositor rotates the portrait panel
+        ci.preTransform = turn ? way : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;  // a mirrored screen, which nothing has: left to the system
         ci.compositeAlpha = c.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
         ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         ci.clipped = VK_TRUE;
@@ -754,13 +773,14 @@ struct Engine : Work {
         for (auto im : si) {
             fb.push_back(framebuffer(im, ex.width, ex.height));
             // the tiles of the rate are those of the picture: only without scaling
-            if (coarse && ex.width == uint32_t(W) && ex.height == uint32_t(H)) fbCoarse.push_back(framebuffer(im, ex.width, ex.height, true));
+            if (coarse && upright().width == uint32_t(W) && upright().height == uint32_t(H)) fbCoarse.push_back(framebuffer(im, ex.width, ex.height, true));
         }
         const VkSemaphoreCreateInfo sm{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         for (auto& s : done) VK(vkCreateSemaphore(dev, &sm, nullptr, &s));
         VkRefreshCycleDurationGOOGLE rc{};
         if (cycle(dev, sc, &rc) == VK_SUCCESS && rc.refreshDuration) refresh = rc.refreshDuration;
-        LOG("window %ux%u, %u images, refresh %.3f ms", ex.width, ex.height, n, double(refresh) / 1e6);
+        std::printf("window: %ux%u, turned %d of %d\n", ex.width, ex.height, turn * 90, int(c.currentTransform));
+        LOG("window %ux%u, turned %d, %u images, refresh %.3f ms", ex.width, ex.height, turn * 90, n, double(refresh) / 1e6);
     }
 
     void closeWindow() {
@@ -952,6 +972,8 @@ struct Engine : Work {
         const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
         VK(vkBeginCommandBuffer(f.render, &bi));
         sync(f.render, true);
+        const int t = off ? 0 : turn;
+        const VkExtent2D ext = off ? VkExtent2D{uint32_t(W), uint32_t(H)} : ex, full = off ? ext : upright();  // off is plan-sized, not window-sized
         const VkFramebuffer tiles = !f.timed || !fits(*synth) ? VK_NULL_HANDLE : off ? offCoarse : idx < fbCoarse.size() ? fbCoarse[idx] : VK_NULL_HANDLE;
         if (tiles) {
             const VkDescriptorImageInfo ri{VK_NULL_HANDLE, rate.view, VK_IMAGE_LAYOUT_GENERAL};
@@ -963,13 +985,15 @@ struct Engine : Work {
             barrier(f.render, rate.im, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_COMPUTE, ratePipe);
             vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &f.ds, 0, nullptr);
-            vkCmdPushConstants(f.render, pl, STAGES, 0, 128, synth->pc);
-            vkCmdDispatch(f.render, uint32_t(rate.w + 7) / 8, uint32_t(rate.h + 7) / 8, 1);
+            int32_t pc[32];
+            std::copy(synth->pc, synth->pc + 32, pc);
+            pc[12] = t;
+            vkCmdPushConstants(f.render, pl, STAGES, 0, 128, pc);
+            vkCmdDispatch(f.render, (ext.width + 8 * TILE - 1) / (8 * TILE), (ext.height + 8 * TILE - 1) / (8 * TILE), 1);
             barrier(f.render, rate.im, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR);
         }
-        const VkExtent2D ext = off ? VkExtent2D{uint32_t(W), uint32_t(H)} : ex;  // off is plan-sized, not window-sized
-        const double s = std::min(double(ext.width) / W, double(ext.height) / H);
-        const int32_t vw = int32_t(W * s + .5), vh = int32_t(H * s + .5), x = (int32_t(ext.width) - vw) / 2, y = (int32_t(ext.height) - vh) / 2;
+        const double s = std::min(double(full.width) / W, double(full.height) / H);
+        const int32_t vw = int32_t(W * s + .5), vh = int32_t(H * s + .5), x = (int32_t(full.width) - vw) / 2, y = (int32_t(full.height) - vh) / 2;
         VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         ri.renderPass = tiles ? off ? passCoarseOff : passCoarse : off ? passOff : pass;
         ri.framebuffer = tiles ? tiles : off ? off : fb[idx];
@@ -983,16 +1007,16 @@ struct Engine : Work {
         };
         if (x || y) rect.push_back({{{0, 0}, ext}, 0, 1});
         clear(0);
-        const VkViewport vp{float(x), float(y), float(vw), float(vh), 0, 1};
-        const VkRect2D sc2{{x, y}, {uint32_t(vw), uint32_t(vh)}};
+        const VkRect2D sc2 = turned({{x, y}, {uint32_t(vw), uint32_t(vh)}}, full, t);
+        const VkViewport vp{float(sc2.offset.x), float(sc2.offset.y), float(sc2.extent.width), float(sc2.extent.height), 0, 1};
         vkCmdSetViewport(f.render, 0, 1, &vp);
         vkCmdSetScissor(f.render, 0, 1, &sc2);
         vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, tiles ? drawCoarse : f.timed ? (drawOwn && kernels[size_t(synth->kernel)] != "synth" ? drawOwn : drawMid) : drawReal);
         vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
         vkCmdPushConstants(f.render, pl, STAGES, 0, 128, synth->pc);
-        vkCmdDraw(f.render, 3, 1, 0, 0);
-        for (int k = 0; k < marks; ++k) rect.push_back({{{32 + 36 * k, 32}, {24, 24}}, 0, 1});
-        if (bar) rect.push_back({{{32, 68}, {24, 8}}, 0, 1});
+        vkCmdDraw(f.render, 3, 1, 0, uint32_t(t));
+        for (int k = 0; k < marks; ++k) rect.push_back({turned({{32 + 36 * k, 32}, {24, 24}}, full, t), 0, 1});
+        if (bar) rect.push_back({turned({{32, 68}, {24, 8}}, full, t), 0, 1});
         clear(1);
         if (!off) above(f.render, tiles);
         vkCmdEndRenderPass(f.render);
