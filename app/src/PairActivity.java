@@ -1,12 +1,6 @@
 package local.fg.control;
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
-import android.content.res.ColorStateList;
-import android.graphics.Typeface;
-import android.net.nsd.NsdManager;
-import android.net.nsd.NsdServiceInfo;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,101 +16,99 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.net.InetAddress;
-import java.net.NetworkInterface;
-import java.util.Collections;
-
 /**
  * Registration without a PC, by wireless debugging's "pair device with pairing code". Not exported: no other app can
- * open this screen or hand it a code, and the code is read only from the field below, never from an intent or a
- * notification. The system's pairing dialog has to stay open while the code is typed here, so the settings open next
- * to this screen when the device can split it.
+ * open this screen or hand it a code; the code is read only from the field below and from the field in this app's own
+ * notification (PairNotice), never from an intent.
+ *
+ * Made for one screen: first everything that can be settled before, each line checking itself off, then a single trip to
+ * the settings, from which nobody has to come back to finish.
  */
 public class PairActivity extends Activity {
+    private static final Health.Need[] FIRST = {Health.Need.DEVELOPER, Health.Need.USB, Health.Need.WIFI, Health.Need.NOTICE};
+
     private final Handler main = new Handler(Looper.getMainLooper());
-    private TextView state, found;
+    private final Ui.Row[] rows = new Ui.Row[FIRST.length];
+    private LinearLayout before, after;
+    private TextView state, found, last, doneTitle;
     private EditText code, port;
-    private Button go, off, notice;
-    private NsdManager nsd;
-    private NsdManager.DiscoveryListener listening;
-    private volatile int heard;  // the pairing port announced by this device, 0 while none
+    private Button go, open, off;
+    private Ui.Row key, battery;
+    private PairFinder finder;
+    private int heard;      // the port of this device's open pairing dialog, 0 while none
     private boolean tried;  // a problem from before this screen is not about pairing
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Ui.window(this);
-        ScrollView scroll = new ScrollView(this);
+        tried = PairNotice.waiting;
+        if (!PairNotice.waiting && !Starter.busy) Starter.paired = false;
+        finder = new PairFinder(this, p -> heard = p);
+
+        final boolean roomy = getResources().getConfiguration().screenWidthDp >= 560;
+        final ScrollView scroll = new ScrollView(this);
+        scroll.setDefaultFocusHighlightEnabled(false);
         scroll.setFillViewport(true);
         scroll.setFitsSystemWindows(true);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        final int p = Ui.dp(scroll, 20);
-        col.setPadding(p, p, p, p);
-        scroll.addView(col);
+        final LinearLayout all = new LinearLayout(this);
+        all.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        final LinearLayout col = Ui.column(this);
+        final int p = Ui.dp(this, 20);
+        col.setPadding(p, p, p, Ui.dp(this, 32));
+        all.addView(col, new LinearLayout.LayoutParams(Math.min(getResources().getDisplayMetrics().widthPixels, Ui.dp(this, 680)), ViewGroup.LayoutParams.WRAP_CONTENT));
+        scroll.addView(all);
         setContentView(scroll);
 
-        TextView name = Ui.text(this, "PC 없이 등록", 24, Ui.TEXT);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
-        col.addView(name);
+        Ui.heading(this, col, "이 기기에서 등록하기");
+        state = Ui.text(this, "", 15, Ui.WARN);
+        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        col.addView(state);
+        Ui.gap(state, 6);
 
-        LinearLayout how = Ui.card(this, col);
-        how.addView(Ui.title(this, "순서"));
-        TextView steps = Ui.text(this, "1. 개발자 옵션에서 USB 디버깅을 켭니다. 꺼져 있으면 연결이 유지되지 않습니다.\n"
-                + "2. 와이파이에 연결하고 무선 디버깅을 켭니다. 묻는 창에서 '이 네트워크에서 항상 허용'을 선택하세요.\n"
-                + "3. 아래 '알림으로 코드 입력'을 누릅니다.\n"
-                + "4. 무선 디버깅 화면에서 '페어링 코드로 기기 페어링'을 눌러 창을 띄웁니다. 그 창은 코드를 넣을 때까지 화면에 있어야 하므로, 이 앱으로 돌아오지 말고 알림 패널을 내려 알림의 '코드 입력' 칸에 창에 보이는 6자리 코드를 넣으세요.\n"
-                + "분할 화면이나 팝업 창으로 이 화면과 함께 띄울 수 있는 기기에서는 아래 입력칸에 넣어도 됩니다.", 14, Ui.TEXT);
-        how.addView(steps);
-        Ui.gap(steps, 6);
-        Button open = button(how, "개발자 옵션 열기");
-        Ui.gap(open, 10);
-        open.setOnClickListener(v -> {
-            // next to this screen when it is split; a full-screen switch otherwise
-            final Intent i = new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT | Intent.FLAG_ACTIVITY_NEW_TASK);
-            try {
-                startActivity(i);
-            } catch (ActivityNotFoundException e) {
-                Toast.makeText(this, "개발자 옵션을 열지 못했습니다. 설정에서 직접 여세요.", Toast.LENGTH_LONG).show();
-            }
-        });
+        before = Ui.column(this);
+        col.addView(before);
+        Ui.note(this, before, "아래 네 가지가 모두 체크되면 설정에 한 번 다녀오면 끝납니다.", 4);
+        for (int i = 0; i < FIRST.length; ++i) rows[i] = new Ui.Row(this, before, FIRST[i], String.valueOf(i + 1), roomy);
 
-        LinearLayout enter = Ui.card(this, col);
-        enter.addView(Ui.title(this, "페어링 코드"));
-        found = Ui.text(this, "", 14, Ui.DIM);
-        enter.addView(found);
-        notice = button(enter, "알림으로 코드 입력 (권장)");
-        Ui.gap(notice, 10);
-        notice.setOnClickListener(v -> askByNotice());
-        code = field(enter, "6자리 코드", 6);
-        port = field(enter, "포트 (찾지 못할 때만: 창의 'IP 주소 및 포트'에서 : 뒤 숫자)", 5);
-        go = button(enter, "등록");
-        Ui.gap(go, 10);
+        Ui.section(this, before, "5  설정에서 코드 넣기");
+        last = Ui.text(this, "① 아래 버튼을 누르면 개발자 옵션이 열립니다. 목록에서 '무선 디버깅' 글자를 눌러 들어가세요.\n"
+                + "② 무선 디버깅을 켭니다. 묻는 창이 뜨면 '이 네트워크에서 항상 허용'을 체크하고 허용하세요.\n"
+                + "③ '페어링 코드로 기기 페어링'을 누르세요. 6자리 코드가 나옵니다.\n"
+                + "④ 그 화면 그대로, 위에 뜨는 이 앱의 알림에서 '코드 입력'을 눌러 코드를 넣으세요. 알림이 안 보이면 화면 위쪽을 쓸어내리세요.", 15, Ui.TEXT);
+        last.setLineSpacing(Ui.dp(this, 4), 1.1f);
+        before.addView(last);
+        Ui.gap(last, 6);
+        Ui.note(this, before, "이 앱으로 돌아오지 마세요. 설정 화면을 벗어나면 코드 창이 닫히고 코드도 바뀝니다.", 10);
+        open = Ui.button(this, before, "설정 열고 코드 넣기", true);
+        open.setOnClickListener(v -> begin());
+
+        final LinearLayout by = Ui.fold(this, before, "알림으로 안 될 때");
+        found = Ui.note(this, by, "", 10);
+        code = field(by, "6자리 코드", 6);
+        port = field(by, "포트 (코드 창의 'IP 주소 및 포트'에서 : 뒤 숫자)", 5);
+        go = Ui.button(this, by, "등록", false);
         go.setOnClickListener(v -> start());
-        state = Ui.text(this, "", 14, Ui.TEXT);
-        enter.addView(state);
-        Ui.gap(state, 8);
 
-        LinearLayout after = Ui.card(this, col);
-        after.addView(Ui.title(this, "등록한 뒤"));
-        TextView afterText = Ui.text(this, "등록이 끝나면 무선 디버깅은 꺼도 됩니다. 보간 프로그램은 USB 디버깅으로 계속 돌고, 기기를 다시 켠 뒤에는 앱이 무선 디버깅을 잠깐 켰다가 끕니다."
-                + " 켜 둔 동안에는 같은 와이파이의 기기가 접속을 시도할 수 있는 포트가 열려 있습니다(페어링된 기기만 들어올 수 있습니다).", 14, Ui.TEXT);
-        after.addView(afterText);
-        Ui.gap(afterText, 6);
-        off = button(after, "무선 디버깅 끄기");
-        Ui.gap(off, 10);
+        after = Ui.panel(this, col);
+        doneTitle = Ui.bold(this, "", 18, Ui.ACCENT);
+        doneTitle.setAccessibilityHeading(true);
+        after.addView(doneTitle);
+        Ui.note(this, after, "기기를 다시 켜거나 연결이 끊겨도 와이파이에서 앱이 스스로 연결합니다. 아래 두 가지를 해 두면 더 안정적입니다.", 4);
+        key = new Ui.Row(this, after, Health.Need.KEY, "!", roomy);
+        battery = new Ui.Row(this, after, Health.Need.BATTERY, "!", roomy);
+        off = Ui.button(this, after, "무선 디버깅 끄기", false);
         off.setOnClickListener(v -> new Thread(() -> Starter.wirelessOff(getApplicationContext())).start());
-        TextView undo = Ui.text(this, "이상하면 앱의 '권한과 등록'에서 '자동 연결 등록 해제'를 누르세요. 권한을 돌려주고 자동 연결을 끕니다. 열쇠는 남겨 두어 다시 등록해도 '페어링된 기기' 목록이 늘지 않으며, 열쇠까지 지우려면 이어서 '신뢰 지우기'를 누르세요.", 13, Ui.DIM);
-        after.addView(undo);
-        Ui.gap(undo, 8);
+        Ui.button(this, after, "완료", true).setOnClickListener(v -> finish());
     }
 
     private EditText field(LinearLayout into, String hint, int max) {
-        EditText e = new EditText(this);
+        final EditText e = new EditText(this);
         e.setHint(hint);
         e.setHintTextColor(Ui.DIM);
         e.setTextColor(Ui.TEXT);
         e.setTextSize(18);
+        e.setMinHeight(Ui.dp(this, 48));
         e.setInputType(InputType.TYPE_CLASS_NUMBER);
         e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
         e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -125,21 +117,22 @@ public class PairActivity extends Activity {
         return e;
     }
 
-    private Button button(LinearLayout into, String s) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setTextColor(Ui.TEXT);
-        b.setTextSize(16);
-        b.setMinHeight(Ui.dp(into, 48));
-        b.setBackgroundTintList(ColorStateList.valueOf(0xFF2B3B38));
-        into.addView(b);
-        return b;
+    /** The one trip to the settings. The code comes back through the notification. */
+    private void begin() {
+        for (Health.Need n : FIRST) {
+            if (Health.of(this, n).ok) continue;
+            Toast.makeText(this, "먼저 할 일: " + Health.of(this, n).name, Toast.LENGTH_LONG).show();
+            return;
+        }
+        tried = true;
+        Starter.problem = "";
+        PairNotice.begin(this);
+        Health.developer(this, "toggle_adb_wireless");
     }
 
     private void start() {
-        final String c = code.getText().toString().trim();
-        if (!c.matches("[0-9]{6}")) {
+        final String[] c = Policy.typed(code.getText().toString());
+        if (c == null) {
             Toast.makeText(this, "창에 보이는 6자리 숫자를 넣으세요.", Toast.LENGTH_LONG).show();
             return;
         }
@@ -152,30 +145,21 @@ public class PairActivity extends Activity {
         code.setText("");  // used once; a new dialog shows a new code
         tried = true;
         go.setEnabled(false);
-        new Thread(() -> Starter.pair(getApplicationContext(), p, c)).start();
-    }
-
-    /** The code is typed in a notification, so the system's pairing dialog can stay on screen while it is. */
-    private void askByNotice() {
-        if (!PairNotice.allowed(this)) {
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
-            return;
-        }
-        PairNotice.ask(this);
-        Toast.makeText(this, "이제 설정에서 페어링 코드 창을 연 뒤, 알림 패널을 내려 코드를 넣으세요.", Toast.LENGTH_LONG).show();
+        new Thread(() -> {
+            Starter.pair(getApplicationContext(), p, c[0]);
+            if (Starter.paired) PairNotice.end(getApplicationContext());
+        }).start();
     }
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
-        if (request != 1) return;
-        if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) askByNotice();
-        else Toast.makeText(this, "알림을 허용하지 않으면 알림으로 코드를 넣을 수 없습니다. 아래 입력칸을 쓰세요.", Toast.LENGTH_LONG).show();
+        refresh();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        listen();
+        finder.start();
         poll.run();
     }
 
@@ -184,13 +168,14 @@ public class PairActivity extends Activity {
         super.onPause();
         main.removeCallbacks(poll);
         // In a split screen this side may pause while the user types in the other one: keep listening then.
-        if (!isInMultiWindowMode()) quiet();
+        if (!isInMultiWindowMode()) finder.stop();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        quiet();
+        finder.stop();
+        if (isFinishing() && PairNotice.waiting) PairNotice.end(this);
     }
 
     private final Runnable poll = new Runnable() {
@@ -202,66 +187,23 @@ public class PairActivity extends Activity {
     };
 
     private void refresh() {
-        found.setText(heard > 0 ? "열려 있는 페어링 창을 찾았습니다." : "열려 있는 페어링 창을 찾는 중입니다.");
-        go.setEnabled(!Starter.busy);
-        off.setVisibility(Starter.paired && Settings.Global.getInt(getContentResolver(), "adb_wifi_enabled", 0) == 1 ? View.VISIBLE : View.GONE);
-        if (Starter.busy) say(Starter.step.isEmpty() ? "등록하는 중입니다." : Starter.step, Ui.TEXT);
-        else if (tried && !Starter.problem.isEmpty()) say(Starter.problem, Ui.WARN);
-        else if (Starter.enrolled()) say(Link.alive() ? "등록했습니다. 보간 프로그램이 돌고 있습니다." : "등록되어 있습니다.", Ui.ACCENT);
-        else say("", Ui.TEXT);
-    }
-
-    private void say(String s, int color) {
-        state.setText(s);
-        state.setTextColor(color);
-    }
-
-    /**
-     * Listens for the pairing service this device announces while its dialog is open. Only an announcement whose
-     * address is one of this device's own counts: another device on the Wi-Fi may announce one too. Even a false one
-     * would learn nothing, since the code itself never crosses the connection.
-     */
-    private void listen() {
-        if (listening != null) return;
-        nsd = getSystemService(NsdManager.class);
-        listening = new NsdManager.DiscoveryListener() {
-            @Override public void onServiceFound(NsdServiceInfo i) {
-                nsd.resolveService(i, new NsdManager.ResolveListener() {
-                    @Override public void onResolveFailed(NsdServiceInfo x, int e) { }
-                    @Override public void onServiceResolved(NsdServiceInfo x) {
-                        if (own(x.getHost())) heard = x.getPort();
-                    }
-                });
-            }
-            @Override public void onServiceLost(NsdServiceInfo i) { heard = 0; }
-            @Override public void onDiscoveryStarted(String t) { }
-            @Override public void onDiscoveryStopped(String t) { }
-            @Override public void onStartDiscoveryFailed(String t, int e) { }
-            @Override public void onStopDiscoveryFailed(String t, int e) { }
-        };
-        try {
-            nsd.discoverServices("_adb-tls-pairing._tcp", NsdManager.PROTOCOL_DNS_SD, listening);
-        } catch (RuntimeException e) {
-            listening = null;
+        final boolean done = Starter.paired;
+        Ui.show(before, !done);
+        Ui.show(after, done);
+        if (done) {
+            Ui.say(doneTitle, Link.alive() ? "등록했습니다. 연결되어 있습니다." : "등록했습니다.");
+            key.set(Health.of(this, Health.Need.KEY), "!");
+            battery.set(Health.of(this, Health.Need.BATTERY), "!");
+            Ui.show(off, Settings.Global.getInt(getContentResolver(), "adb_wifi_enabled", 0) == 1);
+        } else {
+            for (int i = 0; i < rows.length; ++i) rows[i].set(Health.of(this, FIRST[i]), String.valueOf(i + 1));
+            Ui.say(found, "분할 화면이나 팝업으로 설정과 이 화면을 함께 띄울 수 있을 때 쓰세요. " + (heard > 0 ? "열려 있는 페어링 창을 찾았습니다." : "열려 있는 페어링 창을 찾는 중입니다."));
+            go.setEnabled(!Starter.busy);
+            open.setEnabled(!Starter.busy);
         }
-    }
-
-    private void quiet() {
-        if (listening == null) return;
-        try {
-            nsd.stopServiceDiscovery(listening);
-        } catch (RuntimeException ignored) {  // it never started
-        }
-        listening = null;
-    }
-
-    static boolean own(InetAddress a) {
-        if (a == null) return false;
-        try {
-            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces()))
-                for (InetAddress x : Collections.list(n.getInetAddresses())) if (x.equals(a)) return true;
-        } catch (Exception ignored) {
-        }
-        return false;
+        final String s = Starter.busy ? Starter.step.isEmpty() ? "등록하는 중입니다." : Starter.step : tried && !Starter.problem.isEmpty() ? Starter.problem : "";
+        Ui.say(state, s);
+        state.setTextColor(Starter.busy ? Ui.TEXT : Ui.WARN);
+        Ui.show(state, !s.isEmpty());
     }
 }

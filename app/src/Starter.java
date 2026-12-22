@@ -3,6 +3,10 @@ package local.fg.control;
 import android.Manifest;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
@@ -11,6 +15,7 @@ import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
 import android.net.ConnectivityManager;
@@ -50,11 +55,39 @@ public class Starter extends JobService {
 
     /** After a boot, and whenever the broker is gone. Waits for Wi-Fi by itself. */
     static void schedule(Context c) {
+        later(c, 0);
+    }
+
+    /** The same, but not before `wait` ms have passed. */
+    static void later(Context c, long wait) {
         tidyWireless(c);
-        if (!enrolled() || !Link.auto()) return;
-        c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(1, new ComponentName(c, Starter.class))
+        if (!enrolled() || !Link.auto() || forgotten()) return;
+        final JobInfo.Builder b = new JobInfo.Builder(1, new ComponentName(c, Starter.class))
                 .setRequiredNetwork(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build())
-                .setBackoffCriteria(30000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build());
+                .setBackoffCriteria(30000, JobInfo.BACKOFF_POLICY_EXPONENTIAL);
+        // Expedited: an app that was not opened for some days is in a standby bucket whose ordinary jobs may wait for hours.
+        if (wait > 0) b.setMinimumLatency(wait);
+        else b.setExpedited(true);
+        c.getSystemService(JobScheduler.class).schedule(b.build());
+    }
+
+    /** The device refused our key more than once: only a new registration helps, so nothing tries by itself any more. */
+    static boolean forgotten() {
+        return Link.prefs.getInt("refused", 0) >= Policy.REFUSALS;
+    }
+
+    /** When the device drops our key, 0 for never, -1 when it cannot be known (registered before we wrote it down). */
+    static long expires(Context c) {
+        final long at = Link.prefs.getLong("enrolledAt", 0), allowed = allowedTime(c);
+        return allowed == 0 ? 0 : at == 0 ? -1 : Policy.expires(at, allowed);
+    }
+
+    private static long allowedTime(Context c) {
+        try {
+            return Settings.Global.getLong(c.getContentResolver(), "adb_allowed_connection_time", Policy.KEY_DAYS * Policy.DAY);
+        } catch (RuntimeException e) {  // a system that does not let apps read it
+            return Policy.KEY_DAYS * Policy.DAY;
+        }
     }
 
     static boolean enrolled() {
@@ -81,12 +114,18 @@ public class Starter extends JobService {
         @Override
         public void onReceive(Context c, Intent i) {
             if (Intent.ACTION_BOOT_COMPLETED.equals(i.getAction()) && !Link.alive()) schedule(c);
+            // A new version ended the old broker, which starts its successor by itself. Look after it once it had the time.
+            if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())) later(c, 20000);
         }
     }
 
     @Override
     public boolean onStartJob(JobParameters p) {
-        new Thread(() -> jobFinished(p, !start(this))).start();
+        new Thread(() -> {
+            final boolean ok = start(this);
+            if (!ok) tellDropped(this);
+            jobFinished(p, !ok && !forgotten());
+        }).start();
         return true;
     }
 
@@ -102,10 +141,14 @@ public class Starter extends JobService {
             if (enrolling) return false;
             tidyWireless(c);  // left on by an attempt that died long ago: that one is not ours to keep
             busy = true;
+            if (Link.comesBack()) {
+                busy = false;
+                return true;
+            }
             begin("연결 시작");
             boolean mine = Link.prefs.getBoolean("wireless", false);  // left on when the app was ended in the middle
             try {
-                if (!enrolled() || !allowed(c)) throw new IllegalStateException("처음 등록을 다시 해야 합니다.");
+                if (!enrolled() || !allowed(c)) throw new IllegalStateException("등록이 온전하지 않습니다. 다시 등록해 주세요.");
                 // The broker ends together with the adb daemon, which without this would stop as soon as wireless debugging goes off.
                 if (setting(c, Settings.Global.ADB_ENABLED) != 1) throw new IllegalStateException("개발자 옵션에서 USB 디버깅을 켜 두세요. 꺼져 있으면 연결이 유지되지 않습니다.");
                 if (!wifi(c)) throw new IllegalStateException("와이파이에 연결되어 있지 않습니다.");
@@ -119,6 +162,7 @@ public class Starter extends JobService {
                 final int port = port(c, false);
                 try (Adb a = new Adb(c, port, false)) {
                     note("adb 접속됨");
+                    if (Link.prefs.contains("refused")) Link.prefs.edit().remove("refused").apply();
                     if (died) note("끝난 연결 프로그램의 기록: " + last(c, a));
                     died = false;
                     final String said = a.run(c, Adb.Cmd.START_BROKER).trim();
@@ -133,7 +177,8 @@ public class Starter extends JobService {
             } catch (Exception e) {
                 Log.w(TAG, "start", e);
                 note("실패: " + chain(e));
-                problem = e instanceof IllegalStateException ? e.getMessage() : e instanceof Adb.Refused ? "이 기기가 앱의 등록을 기억하지 못합니다. 처음 등록을 다시 해 주세요." : "연결하지 못했습니다: " + e.getMessage();
+                if (e instanceof Adb.Refused) Link.prefs.edit().putInt("refused", Link.prefs.getInt("refused", 0) + 1).apply();
+                problem = e instanceof IllegalStateException ? e.getMessage() : e instanceof Adb.Refused ? refused(c) : "연결하지 못했습니다: " + e.getMessage();
                 return false;
             } finally {
                 if (mine && allowed(c)) {
@@ -275,7 +320,7 @@ public class Starter extends JobService {
             if (pc) a.run(c, Adb.Cmd.MARK_REFUSED);
             throw new IllegalStateException("기기가 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요.");
         }
-        Link.prefs.edit().putBoolean("enrolled", true).remove("revokePending").commit();
+        Link.prefs.edit().putBoolean("enrolled", true).putLong("enrolledAt", System.currentTimeMillis()).remove("refused").remove("revokePending").commit();
         if (pc) a.run(c, Adb.Cmd.MARK_ENROLLED);
     }
 
@@ -348,11 +393,51 @@ public class Starter extends JobService {
         return s.substring(Math.max(0, s.length() - 900));
     }
 
-    /** The broker ended by itself. With some systems that may be our switching off of wireless debugging. */
-    static void ended(long lived) {
+    private static String refused(Context c) {
+        final long until = expires(c);
+        return "기기가 이 앱의 등록을 지웠습니다. " + (until > 0 && until <= System.currentTimeMillis() ? "안드로이드는 등록한 지 7일이 지나면 스스로 지웁니다. 다시 등록한 뒤 개발자 옵션에서 'adb 승인 시간 제한 사용 중지'를 켜 두세요."
+                : "다시 등록해 주세요.");
+    }
+
+    /** The broker ended by itself. True when it was right after we switched wireless debugging off: some systems may end it with that. */
+    static boolean ended(Context c, long lived) {
         died = true;
         if (!enrolled()) problem = LOST;
-        note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (off != 0 && now() - off < 5000 ? ", 무선 디버깅을 끈 직후" : ""));
+        final boolean ours = off != 0 && now() - off < 5000;
+        Link.prefs.edit().putLong("droppedAt", System.currentTimeMillis()).putLong("droppedAfter", lived).apply();
+        note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (ours ? ", 무선 디버깅을 끈 직후" : "") + ", " + usb(c));
+        return ours;
+    }
+
+    /** The adb daemon restarts, and the broker ends with it, when the USB mode changes: worth knowing after a drop. */
+    private static String usb(Context c) {
+        final Intent i = c.registerReceiver(null, new IntentFilter("android.hardware.usb.action.USB_STATE"));
+        if (i == null) return "USB 상태 모름";
+        final StringBuilder b = new StringBuilder(i.getBooleanExtra("connected", false) ? "USB 연결됨" : "USB 안 꽂힘");
+        for (String f : new String[]{"adb", "mtp", "ptp", "rndis", "midi", "accessory", "ncm"}) if (i.getBooleanExtra(f, false)) b.append(' ').append(f);
+        return b.toString();
+    }
+
+    // ---- telling the user, who is in a game and not in this app ----
+
+    private static final String DROP_CHANNEL = "link";
+    private static final int DROP_ID = 37;
+
+    /** The connection is gone and does not come back by itself (now). Only for someone who has the interpolation on. */
+    static void tellDropped(Context c) {
+        if (Link.alive() || busy || Link.mode() == Broker.OFF || !PairNotice.allowed(c)) return;
+        final NotificationManager m = c.getSystemService(NotificationManager.class);
+        final NotificationChannel h = new NotificationChannel(DROP_CHANNEL, "연결 끊김", NotificationManager.IMPORTANCE_DEFAULT);
+        h.setSound(null, null);
+        m.createNotificationChannel(h);
+        final String why = problem.isEmpty() ? "앱을 열어 다시 연결하세요." : problem;
+        m.notify(DROP_ID, new Notification.Builder(c, DROP_CHANNEL).setSmallIcon(PairNotice.icon(c)).setContentTitle("보간 연결이 끊겼습니다").setContentText(why)
+                .setStyle(new Notification.BigTextStyle().bigText(why)).setAutoCancel(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_STATUS)
+                .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build());
+    }
+
+    static void tellConnected(Context c) {
+        c.getSystemService(NotificationManager.class).cancel(DROP_ID);
     }
 
     static boolean allowed(Context c) {
@@ -367,7 +452,7 @@ public class Starter extends JobService {
                 // The key stays: registering again then uses the same entry in the device's list of paired devices
                 // instead of adding another one each time. Nothing uses it while not registered; forgetKey() deletes it.
                 if (Link.prefs.getBoolean("wireless", false) && allowed(c)) Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
-                Link.prefs.edit().remove("wireless").remove("wirelessAt").remove("enrolled").commit();
+                Link.prefs.edit().remove("wireless").remove("wirelessAt").remove("enrolled").remove("enrolledAt").remove("refused").commit();
                 problem = "";
                 // Only the broker can take the permissions back. If it is not running now, the mark stays and the
                 // next broker to connect is asked (Link.tidy), instead of the permissions staying for good.
@@ -427,7 +512,7 @@ public class Starter extends JobService {
         return "'" + path.replace("'", "'\\''") + "'";
     }
 
-    private static boolean wifi(Context c) {
+    static boolean wifi(Context c) {
         ConnectivityManager m = c.getSystemService(ConnectivityManager.class);
         for (Network n : m.getAllNetworks()) {
             NetworkCapabilities k = m.getNetworkCapabilities(n);
@@ -504,7 +589,7 @@ public class Starter extends JobService {
         return SystemClock.elapsedRealtime();
     }
 
-    private static int setting(Context c, String name) {
+    static int setting(Context c, String name) {
         return Settings.Global.getInt(c.getContentResolver(), name, 0);
     }
 
@@ -547,6 +632,7 @@ public class Starter extends JobService {
                 + "\nAndroid " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n연결: " + (s != null ? "됨" : "안 됨") + ", 등록: " + (enrolled() ? "함" : "안 함") + ", 설정 변경 권한: " + (allowed(c) ? "있음" : "없음")
                 + "\nUSB 디버깅: " + setting(c, Settings.Global.ADB_ENABLED) + ", 무선 디버깅: " + setting(c, WIRELESS) + ", 와이파이: " + (wifi(c) ? "연결됨" : "없음")
+                + "\n등록 만료: " + expiry(c) + ", 마지막 끊김: " + dropped() + ", " + usb(c)
                 + "\n화면: " + screens(c)
                 + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light())
                 + on("간격 고르게", Link.even()) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("제스처 바 숨기기", Link.bar())
@@ -557,6 +643,18 @@ public class Starter extends JobService {
                 + (s == null || s.getString("stat", "").isEmpty() ? "" : "\n" + s.getString("stat"))
                 + "\n열쇠: " + (enrolled() ? Adb.tryKey(c) : "-")
                 + LAST + (log.isEmpty() ? "" : "[연결 프로그램]\n" + log + (log.endsWith("\n") ? "" : "\n")) + "[연결 시도]\n" + Link.prefs.getString("trace", "없음");
+    }
+
+    static String expiry(Context c) {
+        if (!enrolled()) return "-";
+        final long until = expires(c);
+        return until == 0 ? "없음" : until < 0 ? "모름" : Policy.daysLeft(until, System.currentTimeMillis()) + "일 남음";
+    }
+
+    /** When the connection was last lost, and how long it had held. */
+    static String dropped() {
+        final long at = Link.prefs.getLong("droppedAt", 0), lived = Link.prefs.getLong("droppedAfter", 0), after = lived / 60000;
+        return at == 0 ? "없음" : new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(at)) + " (" + (after >= 60 ? after / 60 + "시간 " : "") + (after == 0 ? lived / 1000 + "초" : after % 60 + "분") + " 만에)";
     }
 
     private static String on(String name, boolean v) {

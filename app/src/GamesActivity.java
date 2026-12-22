@@ -2,6 +2,7 @@ package local.fg.control;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.drawable.Drawable;
@@ -9,6 +10,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.Button;
 import android.widget.CheckedTextView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -24,6 +26,7 @@ import java.util.TreeMap;
 public class GamesActivity extends Activity {
     private static final class App {
         String pkg, name;
+        boolean game;  // what its maker says it is
         Drawable icon;  // loaded when the row is first shown, not for every launcher app up front
     }
 
@@ -42,20 +45,29 @@ public class GamesActivity extends Activity {
             a.pkg = r.activityInfo.packageName;
             if (a.pkg.equals(getPackageName()) || all.containsKey(a.pkg)) continue;
             a.name = r.activityInfo.applicationInfo.loadLabel(pm).toString();
+            a.game = r.activityInfo.applicationInfo.category == ApplicationInfo.CATEGORY_GAME;
             all.put(a.pkg, a);
         }
         apps.addAll(all.values());
         final Collator c = Collator.getInstance(Locale.KOREAN);
         final Set<String> first = Link.games();  // the order stays while the screen is open
-        apps.sort((x, y) -> first.contains(x.pkg) != first.contains(y.pkg) ? (first.contains(x.pkg) ? -1 : 1) : c.compare(x.name, y.name));
+        apps.sort((x, y) -> first.contains(x.pkg) != first.contains(y.pkg) ? (first.contains(x.pkg) ? -1 : 1) : x.game != y.game ? (x.game ? -1 : 1) : c.compare(x.name, y.name));
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setFitsSystemWindows(true);
-        View t = Ui.text(this, "보간을 켤 게임", 20, Ui.TEXT);
         final int p = Ui.dp(col, 20);
-        t.setPadding(p, p, p, p / 2);
-        col.addView(t);
+        final LinearLayout top = Ui.line(this);
+        top.setPadding(p, p / 2, p, p / 2);
+        final LinearLayout words = Ui.column(this);
+        Ui.heading(this, words, "보간을 켤 게임");
+        Ui.note(this, words, "고른 앱과 게임이 위에 있습니다. 에뮬레이터 게임은 에뮬레이터 앱을 고르세요.", 2);
+        top.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final Button done = Ui.button(this, top, "완료", true);
+        ((LinearLayout.LayoutParams) done.getLayoutParams()).leftMargin = p;
+        Ui.gap(done, 0);
+        done.setOnClickListener(v -> finish());
+        col.addView(top);
         ListView list = new ListView(this);
         list.setDividerHeight(0);
         list.setAdapter(new Rows());
@@ -94,7 +106,7 @@ public class GamesActivity extends Activity {
             v.setTextColor(Ui.TEXT);
             v.setTextSize(16);
             v.setCheckMarkTintList(Ui.tint());
-            v.setText(a.name);
+            v.setText(Ui.two(a.name, a.game ? "게임" : ""));
             v.setChecked(chosen.contains(a.pkg));
             return v;
         }

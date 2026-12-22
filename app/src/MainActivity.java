@@ -6,8 +6,9 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
-import android.content.res.ColorStateList;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -18,10 +19,11 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -29,64 +31,214 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.Locale;
+import java.util.Set;
+import java.util.TreeSet;
 
+/**
+ * Four pages beside (or, on a narrow screen, above) one place that always says how things stand. Handhelds are wide and
+ * low, so the state and the way around stay in view on the left while a page scrolls on the right.
+ */
 public class MainActivity extends Activity {
+    private static final int HOME = 0, PICTURE = 1, CONNECTION = 2, APP = 3;
+    private static final String[] PAGES = {"홈", "화질", "연결", "앱 정보"};
+    private static final int MODE = 100, PACE = 200;
+    private static final int[] MODES = {Broker.OFF, Broker.GAMES, Broker.ON};  // the order on the screen
+
     private final Handler main = new Handler(Looper.getMainLooper());
-    private TextView state, detail, how;
-    private Button connect, pair;
-    private LinearLayout col, help, fresh;
-    private RadioGroup mode;
-    private Button games, withdraw, trust;
     private volatile boolean keyed;  // the app still holds its adb key
-    private Switch auto, stable, lowLatency;
-    private TextView updNow, rights, rightsNow, autoAbout, freshTitle, freshHow;
-    private Button check, update;
-    private boolean filling;
+    private boolean wide, filling;
+    private int page = HOME;
+
+    private Ui.Frames frames;
+    private TextView state, detail;
+    private ScrollView scroll;
+    private final Button[] tabs = new Button[PAGES.length];
+    private final LinearLayout[] pages = new LinearLayout[PAGES.length];
+
+    // home
+    private LinearLayout fresh, help, helpRows, viaPc, advice;
+    private TextView freshTitle, freshHow, helpTitle, helpHow, adviceTitle, adviceHow, modeAbout;
+    private Button update, connect, pair, adviceFix;
+    private Ui.Row helpUsb, helpWifi;
+    private RadioGroup mode, pace;
+    private Button games;
+    private LinearLayout icons;
+    private Set<String> shown;
+    // connection
+    private Ui.Row[] rows;
+    private static final Health.Need[] NEEDS = {Health.Need.REGISTERED, Health.Need.USB, Health.Need.WIFI, Health.Need.KEY, Health.Need.NOTICE, Health.Need.BATTERY};
+    private Switch auto;
+    private TextView dropped, rights, paceAbout, updNow;
+    private Button reconnect, withdraw, trust, check;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Starter.prepareFolder(this);
         Ui.window(this);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setFitsSystemWindows(true);
-        FrameLayout center = new FrameLayout(this);
-        col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        final int p = Ui.dp(scroll, 20);
-        col.setPadding(p, p, p, p);
-        center.addView(col, new FrameLayout.LayoutParams(wide(), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
-        scroll.addView(center);
-        setContentView(scroll);
+        getWindow().setDecorFitsSystemWindows(false);
+        getWindow().setStatusBarColor(0);
+        getWindow().setNavigationBarColor(0);
+        if (b != null) page = b.getInt("page");
+        build();
+        wake(getIntent());
+    }
 
-        TextView name = Ui.text(this, "프레임 보간", 24, Ui.TEXT);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
-        col.addView(name);
+    @Override
+    protected void onSaveInstanceState(Bundle b) {
+        super.onSaveInstanceState(b);
+        b.putInt("page", page);
+    }
 
-        LinearLayout now = Ui.card(this, col);
-        state = Ui.text(this, "", 20, Ui.TEXT);
-        state.setTypeface(Typeface.DEFAULT_BOLD);
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if (Ui.wide(this) != wide) {
+            build();
+            refresh();
+        }
+    }
+
+    // ---- the frame around the pages ----
+
+    private void build() {
+        wide = Ui.wide(this);
+        shown = null;
+        frames = new Ui.Frames(this);
+        state = Ui.bold(this, "", wide ? 22 : 20, Ui.TEXT);
+        state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         detail = Ui.text(this, "", 14, Ui.DIM);
+
+        final LinearLayout body = Ui.column(this);
+        for (int i = 0; i < pages.length; ++i) body.addView(pages[i] = Ui.column(this));
+        home(pages[HOME]);
+        picture(pages[PICTURE]);
+        connection(pages[CONNECTION]);
+        app(pages[APP]);
+        scroll = new ScrollView(this);
+        scroll.setDefaultFocusHighlightEnabled(false);  // with a gamepad the whole page would turn grey
+        scroll.setFillViewport(true);
+        final int p = Ui.dp(this, wide ? 28 : 20);
+        body.setPadding(p, Ui.dp(this, 20), p, Ui.dp(this, 32));
+        final FrameLayout left = new FrameLayout(this);
+        left.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        scroll.addView(left);
+
+        final LinearLayout all = new LinearLayout(this);
+        final LinearLayout now = Ui.column(this), ways = new LinearLayout(this);
+        now.addView(frames, new LinearLayout.LayoutParams(Ui.dp(this, 132), Ui.dp(this, wide ? 34 : 26)));
         now.addView(state);
         now.addView(detail);
-        Ui.gap(detail, 4);
+        Ui.gap(state, wide ? 14 : 10);
+        Ui.gap(detail, 2);
+        for (int i = 0; i < tabs.length; ++i) {
+            final int k = i;
+            final Button t = tabs[i] = Ui.button(this, ways, PAGES[i], false);
+            t.setBackground(Ui.press(this, 0, Ui.FIELD, 10));
+            t.setMinWidth(0);
+            t.setMinimumWidth(0);
+            t.setOnClickListener(v -> go(k));
+            final LinearLayout.LayoutParams l = (LinearLayout.LayoutParams) t.getLayoutParams();
+            l.topMargin = wide ? Ui.dp(this, 2) : 0;
+            if (wide) {
+                l.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                t.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                t.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+            } else {
+                l.width = 0;
+                l.weight = 1;
+                t.setPadding(0, 0, 0, 0);
+            }
+        }
+        if (wide) {
+            ways.setOrientation(LinearLayout.VERTICAL);
+            final LinearLayout rail = Ui.column(this);
+            final int r = Ui.dp(this, 16);
+            rail.setPadding(r, Ui.dp(this, 20), r, r);
+            now.setPadding(Ui.dp(this, 14), 0, 0, 0);
+            rail.addView(now);
+            rail.addView(ways);
+            Ui.gap(ways, 18);
+            final ScrollView s = new ScrollView(this);  // for large text on a low screen
+            s.setDefaultFocusHighlightEnabled(false);
+            s.setFillViewport(true);
+            s.setBackgroundColor(Ui.RAIL);
+            s.addView(rail);
+            all.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            rail.setMinimumWidth(Ui.dp(this, 232));
+            now.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 200), ViewGroup.LayoutParams.WRAP_CONTENT));
+            all.addView(scroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            around(all, i -> {
+                s.setPadding(i.left, i.top, 0, i.bottom);
+                scroll.setPadding(0, i.top, i.right, i.bottom);
+            });
+        } else {
+            all.setOrientation(LinearLayout.VERTICAL);
+            now.setPadding(p, Ui.dp(this, 16), p, Ui.dp(this, 14));
+            now.setBackgroundColor(Ui.RAIL);
+            all.addView(now, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            all.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            final int r = Ui.dp(this, 8);
+            ways.setPadding(r, r, r, r);
+            ways.setBackgroundColor(Ui.RAIL);
+            around(all, i -> {
+                now.setPadding(p + i.left, Ui.dp(this, 16) + i.top, p + i.right, Ui.dp(this, 14));
+                scroll.setPadding(i.left, 0, i.right, 0);
+                ways.setPadding(r + i.left, r, r + i.right, r + i.bottom);
+            });
+            all.addView(ways, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        setContentView(all);
+        go(page);
+    }
 
-        fresh = Ui.card(this, col);
-        freshTitle = Ui.text(this, "", 17, Ui.ACCENT);
-        freshTitle.setTypeface(Typeface.DEFAULT_BOLD);
+    /** Whether a page has the width for a button beside its explanation. */
+    private boolean roomy() {
+        return wide && getResources().getConfiguration().screenWidthDp >= 760;
+    }
+
+    /** The rail reaches the edges of the screen; what is in it keeps clear of the system's bars and of a camera hole. */
+    private static void around(View all, java.util.function.Consumer<Insets> set) {
+        all.setOnApplyWindowInsetsListener((v, w) -> {
+            set.accept(w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()));
+            return WindowInsets.CONSUMED;
+        });
+    }
+
+    private void go(int to) {
+        if (page != to) scroll.scrollTo(0, 0);
+        page = to;
+        for (int i = 0; i < tabs.length; ++i) {
+            Ui.show(pages[i], i == to);
+            tabs[i].setSelected(i == to);
+            tabs[i].setTypeface(i == to ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (page != HOME) go(HOME);
+        else super.onBackPressed();
+    }
+
+    // ---- home: what to do next, and when it runs ----
+
+    private void home(LinearLayout in) {
+        fresh = Ui.panel(this, in);
+        freshTitle = Ui.bold(this, "", 17, Ui.TEXT);
         freshTitle.setAccessibilityHeading(true);
         fresh.addView(freshTitle);
-        freshHow = Ui.text(this, "", 14, Ui.TEXT);
-        fresh.addView(freshHow);
-        Ui.gap(freshHow, 6);
-        update = button(fresh, "");
-        Ui.gap(update, 10);
+        freshHow = Ui.note(this, fresh, "", 4);
+        final LinearLayout both = Ui.line(this);
+        fresh.addView(both);
+        Ui.gap(both, 14);
+        update = Ui.button(this, both, "", true);
         update.setOnClickListener(v -> {
             new Thread(() -> Update.install(getApplicationContext())).start();
             update.setEnabled(false);
         });
-        Button page = button(fresh, "달라진 점 보기");
+        final Button page = Ui.button(this, both, "달라진 점 보기", false);
+        ((LinearLayout.LayoutParams) page.getLayoutParams()).leftMargin = Ui.dp(this, 10);
         page.setOnClickListener(v -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Update.PAGE)));
@@ -95,94 +247,123 @@ public class MainActivity extends Activity {
             }
         });
 
-        help = Ui.card(this, col);
-        help.addView(Ui.title(this, "연결하는 방법"));
-        how = Ui.text(this, "", 14, Ui.TEXT);
-        help.addView(how);
-        Ui.gap(how, 6);
-        pair = button(help, "PC 없이 등록");
-        Ui.gap(pair, 10);
+        help = Ui.panel(this, in);
+        helpTitle = Ui.bold(this, "", 18, Ui.TEXT);
+        helpTitle.setAccessibilityHeading(true);
+        help.addView(helpTitle);
+        helpHow = Ui.note(this, help, "", 4);
+        helpRows = Ui.column(this);
+        help.addView(helpRows);
+        Ui.gap(helpRows, 6);
+        helpUsb = new Ui.Row(this, helpRows, Health.Need.USB, "!", roomy());
+        helpWifi = new Ui.Row(this, helpRows, Health.Need.WIFI, "!", roomy());
+        pair = Ui.button(this, help, "이 기기에서 등록하기", true);
         pair.setOnClickListener(v -> startActivity(new Intent(this, PairActivity.class)));
-        connect = button(help, "지금 연결");
-        connect.setOnClickListener(v -> {
-            Link.again();
-            if (!Starter.busy) new Thread(() -> Starter.start(getApplicationContext())).start();
+        connect = Ui.button(this, help, "지금 연결", true);
+        connect.setOnClickListener(v -> connect());
+        viaPc = Ui.column(this);
+        help.addView(viaPc);
+        Ui.gap(viaPc, 18);
+        viaPc.addView(Ui.bold(this, "Windows PC로 하기", 15, Ui.TEXT));
+        Ui.note(this, viaPc, "GitHub 릴리스의 zip을 PC에 풀고 '프레임보간 설치도구'를 실행하세요. 와이파이가 없거나 위 방법이 안 될 때 쓰세요.", 2);
+
+        advice = Ui.panel(this, in);
+        adviceTitle = Ui.bold(this, "", 16, Ui.TEXT);
+        advice.addView(adviceTitle);
+        adviceHow = Ui.note(this, advice, "", 4);
+        final LinearLayout two = Ui.line(this);
+        advice.addView(two);
+        Ui.gap(two, 14);
+        adviceFix = Ui.button(this, two, "", false);
+        final Button later = Ui.button(this, two, "닫기", false);
+        ((LinearLayout.LayoutParams) later.getLayoutParams()).leftMargin = Ui.dp(this, 10);
+        later.setOnClickListener(v -> {
+            Link.prefs.edit().putLong("adviceHidden", System.currentTimeMillis()).apply();
+            refresh();
         });
 
-        LinearLayout when = Ui.card(this, col);
-        when.addView(Ui.title(this, "언제 켤까요"));
-        mode = new RadioGroup(this);
-        radio("끄기", Broker.OFF);
-        radio("항상 켜기", Broker.ON);
-        radio("선택한 게임에서만 켜기", Broker.GAMES);
-        when.addView(mode);
-        Ui.gap(mode, 4);
-        games = button(when, "게임 고르기");
-        games.setOnClickListener(v -> startActivity(new Intent(this, GamesActivity.class)));
+        final TextView when = Ui.bold(this, "언제 켤까요", 18, Ui.TEXT);
+        when.setAccessibilityHeading(true);
+        in.addView(when);
+        Ui.gap(when, 18);
+        mode = Ui.choice(this, in, MODE, "끄기", "고른 게임만", "항상 켜기");
+        modeAbout = Ui.note(this, in, "", 8);
         mode.setOnCheckedChangeListener((g, id) -> {
-            if (filling) return;
-            Link.mode(id - 100);
+            if (filling || id < MODE) return;
+            Link.mode(MODES[id - MODE]);
             refresh();
         });
+        final LinearLayout line = Ui.line(this);
+        in.addView(line);
+        Ui.gap(line, 16);
+        games = Ui.button(this, line, "게임 고르기", false);
+        games.setOnClickListener(v -> startActivity(new Intent(this, GamesActivity.class)));
+        icons = new LinearLayout(this);
+        final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        l.leftMargin = Ui.dp(this, 14);
+        line.addView(icons, l);
 
-        LinearLayout set = Ui.card(this, col);
-        set.addView(Ui.title(this, "설정"));
-        toggle(set, "프레임 표시창", "보간된 초당 프레임 수를 게임 위에 보여 줍니다. 끌어서 옮길 수 있습니다.", "fps", Link.fps());
-        auto = toggle(set, "자동으로 연결", "", "auto", false);
-        autoAbout = (TextView) set.getChildAt(set.getChildCount() - 1);
-        toggle(set, "120Hz 유지", "시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 120Hz를 지키지만 더 뜨거울 수 있습니다.", "hold", Link.hold());
-        TextView note = Ui.text(this, "보간이 켜져 있는 동안 화면 아래의 제스처 막대가 숨겨지고, 꺼지면 돌아옵니다.", 13, Ui.DIM);
-        set.addView(note);
-        Ui.gap(note, 10);
+        Ui.section(this, in, "게임하는 동안");
+        toggle(in, "프레임 표시창", "보간된 초당 프레임 수를 게임 위에 보여 줍니다. 끌어서 옮길 수 있습니다.", "fps", Link.fps());
+        toggle(in, "120Hz 유지", "시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 120Hz를 지키지만 더 뜨거울 수 있습니다.", "hold", Link.hold());
+    }
 
-        LinearLayout upd = Ui.card(this, col);
-        upd.addView(Ui.title(this, "업데이트"));
-        updNow = Ui.text(this, "", 14, Ui.TEXT);
-        upd.addView(updNow);
-        Ui.gap(updNow, 4);
-        check = button(upd, "업데이트 확인");
-        Ui.gap(check, 10);
-        check.setOnClickListener(v -> {
-            Update.check(this, this::refresh);
+    private void connect() {
+        Link.again();
+        if (!Starter.busy) new Thread(() -> Starter.start(getApplicationContext())).start();
+        main.postDelayed(this::refresh, 100);
+    }
+
+    // ---- picture ----
+
+    private void picture(LinearLayout in) {
+        Ui.heading(this, in, "화질과 지연");
+        Ui.note(this, in, "처음 값 그대로 써도 됩니다. 화면이 걸리거나 조작이 늦게 느껴질 때 바꿔 보세요.", 4);
+        Ui.section(this, in, "우선할 것");
+        pace = Ui.choice(this, in, PACE, "자동", "저지연 모드", "안정 우선");
+        paceAbout = Ui.note(this, in, "", 8);
+        pace.setOnCheckedChangeListener((g, id) -> {
+            if (filling || id < PACE) return;
+            Link.pace(id == PACE + 2, id == PACE + 1);
             refresh();
         });
-        TextView updAbout = Ui.text(this, "누를 때만 GitHub에서 최신 버전 번호를 확인합니다. 기기 정보나 사용 기록은 보내지 않습니다.", 13, Ui.DIM);
-        upd.addView(updAbout);
-        Ui.gap(updAbout, 6);
+        toggle(in, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.", "even", Link.even());
+        Ui.section(this, in, "화질");
+        toggle(in, "HUD 보호 (실험)", "고정된 글자와 HUD의 찢어짐을 줄입니다. 가벼운 처리 중에는 적용되지 않습니다.", "hud", Link.hud());
+        toggle(in, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
+        Ui.section(this, in, "화면");
+        toggle(in, "제스처 바 숨기기", "보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "bar", Link.bar());
+        toggle(in, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
+    }
 
-        LinearLayout moreCard = Ui.card(this, col);
-        moreCard.addView(Ui.title(this, "고급"));
-        TextView moreAbout = Ui.text(this, "처음에는 건드리지 않아도 됩니다. 화면이 걸리거나 조작이 늦게 느껴질 때 보세요.", 13, Ui.DIM);
-        moreCard.addView(moreAbout);
-        LinearLayout more = Ui.fold(this, moreCard, "화질과 지연 설정");
-        toggle(more, "HUD 보호", "실험 기능입니다. 고정된 글자와 HUD의 찢어짐을 줄입니다. 가벼운 처리 중에는 적용되지 않습니다.", "hud", Link.hud());
-        toggle(more, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
-        toggle(more, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 조작이 늦게 느껴지면 꺼 보세요.", "even", Link.even());
-        stable = toggle(more, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());
-        lowLatency = toggle(more, "저지연 모드", "120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 60fps 입력이 일정해도 표시 대기열이 길어지면 보간 프레임을 일부 생략합니다.", "lowLatency", Link.lowLatency());
-        toggle(more, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.marks());
-        toggle(more, "제스처 바 숨기기", "보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "bar", Link.bar());
+    // ---- connection ----
 
-        LinearLayout own = Ui.card(this, col);
-        own.addView(Ui.title(this, "권한과 등록"));
-        rightsNow = Ui.text(this, "", 14, Ui.TEXT);
-        own.addView(rightsNow);
-        Ui.gap(rightsNow, 4);
-        LinearLayout ownMore = Ui.fold(this, own, "각 권한을 어디에 쓰는지");
+    private void connection(LinearLayout in) {
+        Ui.heading(this, in, "연결");
+        dropped = Ui.note(this, in, "", 4);
+        reconnect = Ui.button(this, in, "지금 연결", true);
+        reconnect.setOnClickListener(v -> connect());
+        final LinearLayout list = Ui.column(this);
+        in.addView(list);
+        Ui.gap(list, 10);
+        rows = new Ui.Row[NEEDS.length];
+        for (int i = 0; i < NEEDS.length; ++i) rows[i] = new Ui.Row(this, list, NEEDS[i], "!", roomy());
+        auto = toggle(in, "자동으로 연결", "기기를 켠 뒤나 연결이 끊긴 뒤 와이파이에서 스스로 연결합니다. 무선 디버깅을 잠깐 켰다가 끕니다.", "auto", false);
+
+        Ui.section(this, in, "등록과 권한");
+        final LinearLayout more = Ui.fold(this, in, "앱이 가진 권한 보기");
         rights = Ui.text(this, "", 14, Ui.TEXT);
-        ownMore.addView(rights);
-        Ui.gap(rights, 6);
-        withdraw = button(ownMore, "자동 연결 등록 해제");
-        Ui.gap(withdraw, 10);
-        withdraw.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("자동 연결 등록을 해제할까요?")
-                .setMessage("자동 연결을 끄고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 끊지 않지만, 끊기거나 기기를 다시 켜면 'PC 없이 등록'이나 PC의 설치도구로 다시 연결해야 합니다. adb 열쇠는 이 앱에 남겨 두어, 다시 등록해도 무선 디버깅의 '페어링된 기기' 목록에 항목이 더 늘지 않습니다. 기기가 이 앱을 아예 믿지 않게 하려면 해제한 뒤 '신뢰 지우기'를 누르세요.")
+        more.addView(rights);
+        Ui.gap(rights, 12);
+        withdraw = Ui.button(this, in, "등록 해제", false);
+        withdraw.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("등록을 해제할까요?")
+                .setMessage("앱이 스스로 다시 연결하지 않게 하고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 끊지 않지만, 끊기거나 기기를 다시 켜면 이 기기에서 다시 등록하거나 PC의 설치 도구로 다시 연결해야 합니다. adb 열쇠는 이 앱에 남겨 두어, 다시 등록해도 무선 디버깅의 '페어링된 기기' 목록에 항목이 더 늘지 않습니다. 기기가 이 앱을 아예 믿지 않게 하려면 해제한 뒤 '신뢰 지우기'를 누르세요.")
                 .setPositiveButton("해제", (d, w) -> new Thread(() -> {
                     Starter.withdraw(getApplicationContext());
                     keyed = Adb.hasKey();
                 }).start())
                 .setNegativeButton("취소", null).show());
-        trust = button(ownMore, "신뢰 지우기");
-        Ui.gap(trust, 10);
+        trust = Ui.button(this, in, "신뢰 지우기", false);
         trust.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("이 앱의 열쇠를 지울까요?")
                 .setMessage("앱이 가진 adb 열쇠를 지웁니다. 다시 등록하려면 새로 페어링해야 하고, 그때 '페어링된 기기' 목록에 fg-control이 새로 생깁니다. 지금 목록에 있는 fg-control 항목은 열쇠가 없으면 쓸모없으니, 이어서 열리는 개발자 옵션에서 무선 디버깅 > 페어링된 기기로 가서 지우세요.")
                 .setPositiveButton("지우기", (d, w) -> new Thread(() -> {
@@ -196,17 +377,23 @@ public class MainActivity extends Activity {
                     });
                 }).start())
                 .setNegativeButton("취소", null).show());
+    }
 
-        LinearLayout tell = Ui.card(this, col);
-        tell.addView(Ui.title(this, "문제 알리기"));
-        TextView what = Ui.text(this, "기기, 화면, 앱 설정, 연결 상태와 최근 오류 기록을 복사합니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 게임 이름은 들어가지 않습니다. 'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. 직접 등록해야 올라가며 누구나 볼 수 있고, GitHub 로그인이 필요합니다.", 14, Ui.TEXT);
-        tell.addView(what);
-        Ui.gap(what, 6);
-        Button issue = button(tell, "GitHub에 알리기");
-        Ui.gap(issue, 10);
-        issue.setOnClickListener(v -> tell(true));
-        button(tell, "진단 정보 복사").setOnClickListener(v -> tell(false));
-        wake(getIntent());
+    // ---- the app itself ----
+
+    private void app(LinearLayout in) {
+        Ui.heading(this, in, "앱 정보");
+        updNow = Ui.note(this, in, "", 4);
+        check = Ui.button(this, in, "업데이트 확인", false);
+        check.setOnClickListener(v -> {
+            Update.check(this, this::refresh);
+            refresh();
+        });
+        Ui.note(this, in, "누를 때만 GitHub에서 최신 버전 번호를 확인합니다. 기기 정보나 사용 기록은 보내지 않습니다.", 8);
+        Ui.section(this, in, "문제 알리기");
+        Ui.note(this, in, "기기, 화면, 앱 설정, 연결 상태와 최근 오류 기록을 복사합니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 게임 이름은 들어가지 않습니다. 'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. 직접 등록해야 올라가며 누구나 볼 수 있고, GitHub 로그인이 필요합니다.", 4);
+        Ui.button(this, in, "GitHub에 알리기", false).setOnClickListener(v -> tell(true));
+        Ui.button(this, in, "진단 정보 복사", false).setOnClickListener(v -> tell(false));
     }
 
     /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
@@ -248,33 +435,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static String right(String name, boolean on, String about) {
-        return name + ": " + (on ? "있음" : "없음") + "\n" + about;
-    }
-
-    private int wide() {
-        return Math.min(getResources().getDisplayMetrics().widthPixels, Ui.dp(col, 640));
-    }
-
-    @Override
-    public void onConfigurationChanged(Configuration c) {
-        super.onConfigurationChanged(c);
-        col.getLayoutParams().width = wide();
-        col.requestLayout();
-    }
-
-    private Button button(LinearLayout into, String s) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setTextColor(Ui.TEXT);
-        b.setTextSize(16);
-        b.setMinHeight(Ui.dp(into, 48));
-        b.setBackgroundTintList(ColorStateList.valueOf(0xFF2B3B38));
-        into.addView(b);
-        return b;
-    }
-
+    /** The app is usually open already when the PC tool asks: then the request comes here and not to onCreate. */
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
@@ -292,42 +453,15 @@ public class MainActivity extends Activity {
         Starter.wakeEnroll(getApplicationContext());
     }
 
-    private void radio(String s, int m) {
-        RadioButton r = new RadioButton(this);
-        r.setId(100 + m);
-        r.setText(s);
-        r.setTextSize(17);
-        r.setTextColor(Ui.TEXT);
-        r.setButtonTintList(Ui.tint());
-        r.setMinHeight(Ui.dp(mode, 48));
-        mode.addView(r, new RadioGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    }
-
-    private void updateLatencySwitches() {
-        boolean wasFilling = filling;
-        filling = true;
-        stable.setChecked(Link.stable());
-        lowLatency.setChecked(Link.lowLatency());
-        filling = wasFilling;
-    }
-
     private Switch toggle(LinearLayout into, String s, String about, String key, boolean on) {
-        Switch w = new Switch(this);
-        w.setText(s);
-        w.setTextSize(17);
-        w.setTextColor(Ui.TEXT);
-        w.setMinHeight(Ui.dp(into, 48));
-        w.setChecked(on);
-        w.setThumbTintList(Ui.tint());
+        final Switch w = Ui.toggle(this, into, s, about, on);
         w.setOnCheckedChangeListener((v, c) -> {
-            if (filling) return;
-            Link.set(key, c);
-            if ("stable".equals(key) || "lowLatency".equals(key)) updateLatencySwitches();
+            if (!filling) Link.set(key, c);
         });
-        into.addView(w, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        into.addView(Ui.text(this, about, 13, Ui.DIM));
         return w;
     }
+
+    // ---- how things stand, once a second while the app is open ----
 
     @Override
     protected void onResume() {
@@ -354,76 +488,157 @@ public class MainActivity extends Activity {
     };
 
     private void refresh() {
-        final boolean known = Starter.enrolled();
-        filling = true;  // the tile may have changed it
-        mode.check(100 + Link.mode());
-        auto.setChecked(known && Link.auto());
-        updateLatencySwitches();
-        filling = false;
-        final int n = Link.games().size();
-        games.setText(n == 0 ? "게임 고르기" : "게임 고르기 (" + n + "개 선택됨)");
-        final String v = Update.newest(this);
-        fresh.setVisibility(v == null ? View.GONE : View.VISIBLE);
-        if (v != null) {
-            freshTitle.setText("새 버전이 나왔습니다: " + v);
-            freshHow.setText("지금 쓰는 버전은 " + Update.installed(this) + "입니다. " + (Update.problem.isEmpty() ? "GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 자동 연결 등록은 그대로 남습니다." : Update.problem));
-            final boolean waiting = Update.waiting();
-            update.setText(waiting ? "설치 승인 대기 중" : Update.busy ? "받는 중" : "지금 업데이트");
-            update.setEnabled(!Update.busy && !waiting);
-        }
-        check.setEnabled(!Update.checking && !Update.busy);
-        check.setText(Update.checking ? "확인하는 중" : "업데이트 확인");
-        updNow.setText("지금 쓰는 버전: " + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? "\n최신 버전입니다."
-                : Update.checked.equals("offline") ? "\n확인하지 못했습니다. 인터넷 연결을 확인하세요." : Update.checked.equals("newer") ? "\n새 버전이 있습니다. 맨 위에서 업데이트하세요." : ""));
+        final boolean known = Starter.enrolled(), again = Starter.forgotten();
         final Bundle s = Link.statusCached(this::refresh);  // fetched off the main thread; refresh again when it lands
-        auto.setEnabled(known);
-        autoAbout.setText(known ? "기기를 켠 뒤 와이파이에 연결되면 알아서 준비합니다. 무선 디버깅을 잠깐 켰다가 끕니다." : "'PC 없이 등록'이나 PC의 설치도구로 자동 연결을 등록하면 쓸 수 있습니다.");
-        withdraw.setVisibility(known ? View.VISIBLE : View.GONE);
-        withdraw.setEnabled(!Starter.busy);
-        trust.setVisibility(!known && keyed ? View.VISIBLE : View.GONE);
-        trust.setEnabled(!Starter.busy);
-        rightsNow.setText("보간 프로그램 " + (s != null ? "\u2713" : "\u2013") + "  \u00B7  자동 연결 등록 " + (known ? "\u2713" : "\u2013")
-                + "  \u00B7  시스템 설정 변경 " + (Starter.allowed(this) ? "\u2713" : "\u2013") + "  \u00B7  다른 앱 위에 표시 " + (Settings.canDrawOverlays(this) ? "\u2713" : "\u2013"));
-        rights.setText(String.join("\n\n",
-                right("보간 프로그램 (adb 권한)", s != null, "화면을 읽고 보간한 화면을 띄웁니다. 이 앱의 요청만 받고, 기기를 끄거나 앱을 지우면 끝납니다. USB 디버깅이 꺼지거나 다시 시작되어도 끝납니다."),
-                right("자동 연결용 adb 열쇠", known || keyed, "adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 정해 둔 몇 가지 명령(설정 변경 권한 받기, 보간 프로그램 시작, 그 기록 읽기)에만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다."),
-                right("시스템 설정 변경", Starter.allowed(this), "자동으로 연결할 때 무선 디버깅을 잠깐 켰다 끄는 데 씁니다."),
-                right("다른 앱 위에 표시", Settings.canDrawOverlays(this), "프레임 표시창을 손가락으로 옮기는 데 씁니다."),
-                right("네트워크", true, "이 기기의 adb에 접속하" + "고, '업데이트 확인'이나 '지금 업데이트'를 누를 때만 GitHub에서 새 버전을 확인하고 받는" + " 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.")));
-        help.setVisibility(s == null ? View.VISIBLE : View.GONE);
+        filling = true;  // the tile may have changed it
+        for (int i = 0; i < MODES.length; ++i) if (MODES[i] == Link.mode()) mode.check(MODE + i);
+        pace.check(PACE + (Link.stable() ? 2 : Link.lowLatency() ? 1 : 0));
+        auto.setChecked(known && Link.auto());
+        filling = false;
+
+        // home
+        final Set<String> chosen = Link.games();
+        Ui.say(modeAbout, Link.mode() == Broker.OFF ? "보간하지 않습니다." : Link.mode() == Broker.ON ? "영상과 다른 앱에서도 켜집니다."
+                : chosen.isEmpty() ? "아직 고른 게임이 없습니다. 아래에서 고르세요." : "고른 게임이 앞에 오면 켜지고, 나가면 꺼집니다.");
+        Ui.say(games, chosen.isEmpty() ? "게임 고르기" : "게임 고르기 (" + chosen.size() + ")");
+        icons(chosen);
+        news();
+        Ui.show(help, s == null);
+        if (s == null) help(known, again);
+        advise(s != null, known);
+
+        // the state, in view on every page
         if (s == null) {
-            how.setText(known ? "와이파이에 연결되어 있으면 '지금 연결'을 누르세요. '자동으로 연결'이 켜져 있으면 기기를 켠 뒤 저절로 연결됩니다."
-                    : "처음 한 번 등록해야 합니다. 'PC 없이 등록'을 누르면 무선 디버깅의 페어링 코드로 이 기기만으로 등록합니다(와이파이 필요). PC가 있으면 프레임보간 설치도구로도 할 수 있습니다.");
-            connect.setVisibility(known ? View.VISIBLE : View.GONE);
-            // also when the device has forgotten the key ("처음 등록을 다시 해 주세요")
-            final boolean again = known && Starter.problem.contains("등록을 다시");
-            pair.setVisibility(!known || again ? View.VISIBLE : View.GONE);
-            pair.setText(again ? "PC 없이 다시 등록" : "PC 없이 등록");
-            pair.setEnabled(!Starter.busy);
-            connect.setEnabled(!Starter.busy);
-            if (Starter.busy) say("연결하는 중", known || !Starter.step.isEmpty() ? Starter.step : "화면에 뜬 창에서 '항상 허용'을 선택하세요.", Ui.TEXT);
-            else say("연결되지 않음", Starter.problem.isEmpty() ? "보간을 켜려면 먼저 연결해야 합니다." : Starter.problem, Ui.WARN);
+            frames.set(false, false);
+            if (Starter.busy) say("연결하는 중", Starter.step.isEmpty() ? "몇 초 걸립니다." : Starter.step, Ui.TEXT);
+            else say("연결 안 됨", Starter.problem.isEmpty() ? known ? "'지금 연결'을 누르세요." : "먼저 한 번 등록하세요." : Starter.problem, Ui.WARN);
         } else if (!s.getBoolean("running")) {
+            frames.set(true, false);
             final String why = s.getString("message", "");
             if (Link.mode() == Broker.OFF) say("꺼짐", "연결되어 있습니다.", Ui.TEXT);
             else if (!why.isEmpty()) say("켜지 못함", why, Ui.WARN);
             else if (Link.mode() == Broker.ON) say("켜는 중", "", Ui.TEXT);
-            else say("대기 중", n == 0 ? "아직 고른 게임이 없습니다." : "선택한 게임이 앞에 오면 켜집니다.", Ui.TEXT);
+            else say("대기 중", chosen.isEmpty() ? "아직 고른 게임이 없습니다." : "고른 게임을 켜면 시작합니다.", Ui.TEXT);
         } else {
             final String stat = s.getString("stat", "");
             final int heat = s.getInt("heat");
             final String hot = heat == 2 ? "\n기기가 뜨겁습니다. 120Hz를 유지하고 있습니다." : heat == 1 ? "\n기기가 뜨거워 화면이 60Hz로 제한되었습니다." : "";
             final double in = Link.number(stat, "in_fps"), out = Link.number(stat, "out_fps");
-            if (Link.number(stat, "rest") == 1) say("쉬는 중", "화면이 이미 부드러워서 보간하지 않습니다." + hot, Ui.ACCENT);
-            else if (in >= 10) say(String.format(Locale.KOREA, "켜짐  %.0f → %.0f fps", in, out), String.format(Locale.KOREA, "화면 지연 %.0f ms, 늦은 프레임 %.1f%%",
+            final boolean rest = Link.number(stat, "rest") == 1;
+            frames.set(true, !rest);
+            if (rest) say("쉬는 중", "화면이 이미 부드러워서 보간하지 않습니다." + hot, Ui.TEXT);
+            else if (in >= 10) say(String.format(Locale.KOREA, "%.0f → %.0f fps", in, out), String.format(Locale.KOREA, "보간 중. 화면 지연 %.0f ms, 늦은 프레임 %.1f%%",
                     Link.number(stat, "stamp_to_real_ms"), Link.number(stat, "late")) + hot, Ui.ACCENT);
             else say("켜짐", "화면이 움직이면 보간합니다." + hot, Ui.ACCENT);
         }
+
+        // picture
+        Ui.say(paceAbout, Link.lowLatency() ? "120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 대기열이 길어지면 보간 프레임을 일부 생략합니다."
+                : Link.stable() ? "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 써 보세요." : "지연을 가능한 만큼 줄이되, 화면이 걸리면 여유를 늘립니다.");
+
+        // connection
+        Ui.say(dropped, (s != null ? "연결되어 있습니다." : Starter.busy ? "연결하는 중입니다." : "연결되어 있지 않습니다.") + (Link.prefs.contains("droppedAt") ? " 마지막 끊김: " + Starter.dropped() + "." : ""));
+        Ui.show(reconnect, s == null && known);
+        reconnect.setEnabled(!Starter.busy);
+        for (int i = 0; i < rows.length; ++i) {
+            final boolean of = NEEDS[i] != Health.Need.KEY && NEEDS[i] != Health.Need.BATTERY || known;  // both only matter to a registration
+            Ui.show(rows[i], of);
+            if (of) rows[i].set(Health.of(this, NEEDS[i]), "!");
+        }
+        Ui.show(auto, known);
+        Ui.show(withdraw, known);
+        withdraw.setEnabled(!Starter.busy);
+        Ui.show(trust, !known && keyed);
+        trust.setEnabled(!Starter.busy);
+        Ui.say(rights, String.join("\n\n",
+                right("보간 프로그램 (adb 권한)", s != null, "화면을 읽고 보간한 화면을 띄웁니다. 이 앱의 요청만 받고, 기기를 끄거나 앱을 지우면 끝납니다. USB 디버깅이 꺼지거나 다시 시작되어도 끝납니다."),
+                right("자동 연결용 adb 열쇠", known || keyed, "adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 정해 둔 몇 가지 명령(설정 변경 권한 받기, 보간 프로그램 시작, 그 기록 읽기)에만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다."),
+                right("시스템 설정 변경", Starter.allowed(this), "자동으로 연결할 때 무선 디버깅을 잠깐 켰다 끄는 데 씁니다."),
+                right("다른 앱 위에 표시", Settings.canDrawOverlays(this), "프레임 표시창을 손가락으로 옮기는 데 씁니다."),
+                right("네트워크", true, "이 기기의 adb에 접속하" + "고, '업데이트 확인'이나 '지금 업데이트'를 누를 때만 GitHub에서 새 버전을 확인하고 받는" + " 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.")));
+
+        // app
+        check.setEnabled(!Update.checking && !Update.busy);
+        Ui.say(check, Update.checking ? "확인하는 중" : "업데이트 확인");
+        Ui.say(updNow, "지금 쓰는 버전 " + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? ". 최신 버전입니다."
+                : Update.checked.equals("offline") ? ". 확인하지 못했습니다. 인터넷 연결을 확인하세요." : Update.checked.equals("newer") ? ". 새 버전이 있습니다. 홈에서 업데이트하세요." : ""));
+    }
+
+    /** Not connected: the one thing to do next, first. */
+    private void help(boolean known, boolean again) {
+        final Health.Item usb = Health.of(this, Health.Need.USB), wifi = Health.of(this, Health.Need.WIFI);
+        final boolean reconnects = known && !again;
+        Ui.say(helpTitle, reconnects ? "다시 연결하기" : again ? "다시 등록해야 합니다" : Link.prefs.contains("droppedAt") ? "연결이 끊겼습니다" : "처음 한 번 등록하세요");
+        Ui.say(helpHow, reconnects ? "와이파이에서 앱이 스스로 연결합니다. 바로 하려면 아래를 누르세요."
+                : again ? "기기가 이 앱의 등록을 지웠습니다. 한 번 더 등록하면 됩니다."
+                : "PC 없이 이 기기에서 바로 할 수 있습니다. 와이파이가 필요합니다. 등록하면 기기를 다시 켜도 앱이 스스로 연결합니다.");
+        helpUsb.set(usb, "!");
+        helpWifi.set(wifi, "!");
+        Ui.show(helpUsb, reconnects && !usb.ok);
+        Ui.show(helpWifi, reconnects && !wifi.ok);
+        Ui.show(connect, reconnects);
+        Ui.show(pair, !reconnects);
+        Ui.show(viaPc, !reconnects);
+        connect.setEnabled(!Starter.busy);
+        pair.setEnabled(!Starter.busy);
+    }
+
+    /** Connected, but it will not last: said before it breaks, because in a game nobody can do anything about it. */
+    private void advise(boolean connected, boolean known) {
+        final long now = System.currentTimeMillis(), until = known ? Starter.expires(this) : 0;
+        final boolean soon = until > 0 && Policy.daysLeft(until, now) <= 3;
+        final boolean on = connected && (!known || soon) && now - Link.prefs.getLong("adviceHidden", 0) > Policy.DAY;
+        Ui.show(advice, on);
+        if (!on) return;
+        final Health.Need need = known ? Health.Need.KEY : Health.Need.REGISTERED;
+        final Health.Item i = Health.of(this, need);
+        Ui.say(adviceTitle, known ? "등록이 곧 풀립니다" : "이 연결은 끊기면 돌아오지 않습니다");
+        Ui.say(adviceHow, known ? i.about : "기기를 다시 켜거나 USB 상태가 바뀌면 끊길 수 있습니다. 이 기기에 등록해 두면 PC 없이 앱이 스스로 다시 연결합니다.");
+        Ui.say(adviceFix, i.button);
+        adviceFix.setOnClickListener(v -> Health.fix(this, need));
+    }
+
+    private void news() {
+        final String v = Update.newest(this);
+        Ui.show(fresh, v != null);
+        if (v == null) return;
+        Ui.say(freshTitle, "새 버전 " + v);
+        Ui.say(freshHow, Update.problem.isEmpty() ? "GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다." : Update.problem);
+        final boolean waiting = Update.waiting();
+        Ui.say(update, waiting ? "설치 승인 대기 중" : Update.busy ? "받는 중" : "지금 업데이트");
+        update.setEnabled(!Update.busy && !waiting);
+    }
+
+    /** The chosen games' own icons say more than a number. */
+    private void icons(Set<String> chosen) {
+        if (chosen.equals(shown)) return;
+        shown = chosen;
+        icons.removeAllViews();
+        icons.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);  // the button beside them says how many
+        int n = 0;
+        for (String p : new TreeSet<>(chosen)) {
+            if (n >= (wide ? 6 : 4)) break;
+            final ImageView v = new ImageView(this);
+            try {
+                v.setImageDrawable(getPackageManager().getApplicationIcon(p));
+            } catch (PackageManager.NameNotFoundException e) {  // uninstalled since
+                continue;
+            }
+            final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36));
+            l.rightMargin = Ui.dp(this, 8);
+            icons.addView(v, l);
+            ++n;
+        }
+    }
+
+    private static String right(String name, boolean on, String about) {
+        return name + ": " + (on ? "있음" : "없음") + "\n" + about;
     }
 
     private void say(String a, String b, int color) {
-        state.setText(a);
+        Ui.say(state, a);
         state.setTextColor(color);
-        detail.setText(b);
+        Ui.say(detail, b);
+        Ui.show(detail, !b.isEmpty());
     }
 }

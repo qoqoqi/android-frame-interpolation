@@ -6,104 +6,143 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.RemoteInput;
+import android.app.Service;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Icon;
-import android.net.nsd.NsdManager;
-import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.Bundle;
-
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
 
 /**
- * Takes the pairing code from a notification. The system's pairing dialog has to stay on screen while the code is
- * typed, and it goes away when another app comes to the front: so the code is typed in the notification shade, which
- * leaves the dialog where it is. The receiver is not exported and only reads the code from the notification's own
- * input field. The pairing port is looked up when the code arrives, since this app is not in the front then.
+ * Takes the pairing code from a notification. The system's pairing dialog goes away as soon as the settings lose the
+ * front (WirelessDebuggingFragment.onPause), which on a device with one screen means: whenever this app is opened to
+ * type the code. The notification shade leaves the settings where they are, so the code is typed there.
+ *
+ * While the user is in the settings this service keeps the app awake and listens for the dialog. When it opens, the
+ * notification comes up over it with the field, so there is nothing to look for. The receiver is not exported and only
+ * reads the code from the notification's own input field.
  */
-final class PairNotice {
-    private static final String CHANNEL = "pair", KEY = "code";
+public final class PairNotice extends Service {
+    private static final String CHANNEL = "pair", KEY = "code", STOP = "stop";
     private static final int ID = 36;
-
-    private PairNotice() {
-    }
+    static volatile boolean waiting;  // from the start of the entry until it worked or was given up
+    static volatile int port;         // of the open dialog, 0 while there is none
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private PairFinder finder;
 
     static boolean allowed(Context c) {
-        return Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        return (Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+                && c.getSystemService(NotificationManager.class).areNotificationsEnabled();
     }
 
-    /** The notification with the field the code is typed in. */
-    static void ask(Context c) {
-        post(c, "페어링 코드를 입력하세요", "설정의 '페어링 코드로 기기 페어링' 창을 연 채로, 창에 보이는 6자리 코드를 아래 칸에 넣으세요.", true);
+    /** From a screen of this app, just before it opens the settings. */
+    static void begin(Context c) {
+        waiting = true;
+        try {
+            c.startForegroundService(new Intent(c, PairNotice.class));
+        } catch (RuntimeException e) {  // a system that does not allow it: the notification alone does, only without coming up by itself
+            Starter.note("페어링 대기 서비스 실패: " + Starter.chain(e));
+            show(c, ask(c));
+        }
     }
 
-    private static void post(Context c, String title, String text, boolean input) {
+    static void end(Context c) {
+        waiting = false;
+        c.stopService(new Intent(c, PairNotice.class));
+        c.getSystemService(NotificationManager.class).cancel(ID);
+    }
+
+    @Override
+    public int onStartCommand(Intent i, int flags, int id) {
+        startForeground(ID, ask(this));
+        if (finder == null) {
+            finder = new PairFinder(this, p -> {
+                port = p;
+                // a new dialog has a new port and a new code; the field comes up over it
+                if (p > 0 && waiting && !Starter.busy) show(this, build(this, "페어링 창을 찾았습니다", "창에 보이는 6자리 코드를 여기에 넣으세요. 창은 닫지 마세요.", true));
+            });
+            finder.start();
+            main.postDelayed(this::stopSelf, 10 * 60 * 1000);  // forgotten: the notification stays, listening ends
+        }
+        return START_NOT_STICKY;
+    }
+
+    /** Android 14 and later end this kind of service after about three minutes. The field stays; the dialog is then looked for when the code arrives. */
+    @Override
+    public void onTimeout(int id) {
+        stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        main.removeCallbacksAndMessages(null);
+        if (finder != null) finder.stop();
+        port = 0;
+        stopForeground(waiting ? STOP_FOREGROUND_DETACH : STOP_FOREGROUND_REMOVE);
+    }
+
+    @Override
+    public IBinder onBind(Intent i) {
+        return null;
+    }
+
+    static Icon icon(Context c) {
+        final int icon = c.getResources().getIdentifier("tile", "drawable", c.getPackageName());
+        return Icon.createWithResource(c, icon != 0 ? icon : android.R.drawable.ic_dialog_info);
+    }
+
+    private static Notification ask(Context c) {
+        return build(c, "페어링 창을 기다리는 중입니다", "무선 디버깅 화면에서 '페어링 코드로 기기 페어링'을 누르고, 창에 보이는 6자리 코드를 여기에 넣으세요.", true);
+    }
+
+    private static Notification build(Context c, String title, String text, boolean input) {
         final NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "PC 없이 등록", NotificationManager.IMPORTANCE_HIGH));
-        int icon = c.getResources().getIdentifier("tile", "drawable", c.getPackageName());
         final Notification.Builder b = new Notification.Builder(c, CHANNEL)
-                .setSmallIcon(Icon.createWithResource(c, icon != 0 ? icon : android.R.drawable.ic_dialog_info))
+                .setSmallIcon(icon(c))
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
-                .setOnlyAlertOnce(true)
                 .setOngoing(input)
                 .setAutoCancel(!input)
                 .setCategory(Notification.CATEGORY_STATUS);
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         if (input) {
             // mutable, so the system can put the typed text in; the intent names this app's own receiver
             final PendingIntent pi = PendingIntent.getBroadcast(c, 0, new Intent(c, Reply.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
             b.addAction(new Notification.Action.Builder(Icon.createWithResource(c, android.R.drawable.ic_menu_send), "코드 입력", pi)
                     .addRemoteInput(new RemoteInput.Builder(KEY).setLabel("6자리 코드").build()).build());
+            b.addAction(new Notification.Action.Builder(null, "그만두기", PendingIntent.getBroadcast(c, 1, new Intent(c, Reply.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)).build());
+        } else {
+            // not back to the pairing screen: the first one says what to do next
+            b.setContentIntent(PendingIntent.getActivity(c, 2, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE));
         }
-        nm.notify(ID, b.build());
+        return b.build();
     }
 
-    static void cancel(Context c) {
-        c.getSystemService(NotificationManager.class).cancel(ID);
+    private static void show(Context c, Notification n) {
+        c.getSystemService(NotificationManager.class).notify(ID, n);
     }
 
-    /** The port of this device's own open pairing dialog, 0 when none is announced within the time. */
+    private static void post(Context c, String title, String text, boolean input) {
+        show(c, build(c, title, text, input));
+    }
+
+    /** The port of this device's own open pairing dialog, 0 when none is announced within the time. Not on the main thread. */
     static int findPort(Context c, long millis) {
-        final NsdManager nsd = c.getSystemService(NsdManager.class);
+        if (port > 0) return port;
         final int[] got = {0};
-        final CountDownLatch found = new CountDownLatch(1);
-        final NsdManager.DiscoveryListener l = new NsdManager.DiscoveryListener() {
-            @Override public void onServiceFound(NsdServiceInfo i) {
-                nsd.resolveService(i, new NsdManager.ResolveListener() {
-                    @Override public void onResolveFailed(NsdServiceInfo x, int e) { }
-                    @Override public void onServiceResolved(NsdServiceInfo x) {
-                        if (PairActivity.own(x.getHost())) {
-                            got[0] = x.getPort();
-                            found.countDown();
-                        }
-                    }
-                });
-            }
-            @Override public void onServiceLost(NsdServiceInfo i) { }
-            @Override public void onDiscoveryStarted(String t) { }
-            @Override public void onDiscoveryStopped(String t) { }
-            @Override public void onStartDiscoveryFailed(String t, int e) { }
-            @Override public void onStopDiscoveryFailed(String t, int e) { }
-        };
-        try {
-            nsd.discoverServices("_adb-tls-pairing._tcp", NsdManager.PROTOCOL_DNS_SD, l);
-        } catch (RuntimeException e) {
-            return 0;
-        }
-        try {
-            found.await(millis, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ignored) {
-        }
-        try {
-            nsd.stopServiceDiscovery(l);
-        } catch (RuntimeException ignored) {  // it never started
-        }
-        return got[0];
+        final PairFinder f = new PairFinder(c, p -> got[0] = p > 0 ? p : got[0]);
+        c.getMainExecutor().execute(f::start);
+        for (final long end = SystemClock.elapsedRealtime() + millis; got[0] == 0 && port == 0 && SystemClock.elapsedRealtime() < end; ) SystemClock.sleep(100);
+        c.getMainExecutor().execute(f::stop);
+        return got[0] != 0 ? got[0] : port;
     }
 
     /** The code typed into the notification. Not exported: only this app's own notification can reach it. */
@@ -111,24 +150,32 @@ final class PairNotice {
         @Override
         public void onReceive(Context c, Intent i) {
             final Context app = c.getApplicationContext();
+            if (STOP.equals(i.getAction())) {
+                end(app);
+                return;
+            }
             final Bundle r = RemoteInput.getResultsFromIntent(i);
-            final CharSequence typed = r == null ? null : r.getCharSequence(KEY);
-            final String code = typed == null ? "" : typed.toString().trim();
-            if (!code.matches("[0-9]{6}")) {
-                post(app, "코드를 다시 넣으세요", "창에 보이는 6자리 숫자만 넣을 수 있습니다.", true);
+            final CharSequence said = r == null ? null : r.getCharSequence(KEY);
+            final String[] typed = Policy.typed(said == null ? null : said.toString());
+            if (typed == null) {
+                post(app, "코드를 다시 넣으세요", "창에 보이는 6자리 숫자를 넣으세요.", true);
                 return;
             }
             post(app, "등록하는 중입니다", "페어링 창을 닫지 마세요.", false);
             // Not tied to this broadcast, which must end within seconds; the pairing runs as it does from the screen.
             new Thread(() -> {
-                final int port = findPort(app, 5000);
-                if (port <= 0) {
-                    post(app, "페어링 창을 찾지 못했습니다", "설정의 '페어링 코드로 기기 페어링' 창이 열려 있는지 보고, 창에 보이는 새 코드를 넣으세요.", true);
+                final int at = typed[1].isEmpty() ? findPort(app, 6000) : Integer.parseInt(typed[1]);
+                if (at <= 0) {
+                    post(app, "페어링 창을 찾지 못했습니다", "창이 열려 있으면 코드 뒤에 한 칸 띄고 포트도 넣으세요. 포트는 창의 'IP 주소 및 포트'에서 : 뒤의 숫자입니다. 예: 123456 37123", true);
                     return;
                 }
-                Starter.pair(app, port, code);
-                if (Starter.paired) post(app, "등록했습니다", Link.alive() ? "보간 프로그램이 돌고 있습니다. 무선 디버깅은 꺼도 됩니다." : "등록되었습니다. 앱에서 '지금 연결'을 눌러 보세요.", false);
-                else post(app, "등록하지 못했습니다", Starter.problem.isEmpty() ? "다시 시도해 주세요." : Starter.problem, true);
+                Starter.pair(app, at, typed[0]);
+                if (Starter.paired) {
+                    waiting = false;
+                    app.stopService(new Intent(app, PairNotice.class));
+                    SystemClock.sleep(300);  // its end takes the notification along
+                    post(app, "등록했습니다", Link.alive() ? "이제 PC 없이 쓸 수 있습니다. 눌러서 앱으로 돌아가세요." : "앱에서 '지금 연결'을 눌러 보세요.", false);
+                } else post(app, "등록하지 못했습니다", Starter.problem.isEmpty() ? "다시 시도해 주세요." : Starter.problem, true);
             }).start();
         }
     }

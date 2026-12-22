@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.fg.control" android:versionCode="31" android:versionName="0.18.5.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.fg.control" android:versionCode="32" android:versionName="0.19">
   <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <!-- the notification the pairing code is typed in (registration without a PC) -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <!-- keeps the app awake while the user reads the pairing code in the settings, three minutes at most on newer systems -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <!-- only to open the system's own question, from the connection page -->
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
   <!-- to hand a new version of this app to the system, which asks the user -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <!-- allowed by the broker; for the touch side of the frame rate window -->
@@ -32,11 +36,12 @@
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
     </service>
     <service android:name=".Starter" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+    <service android:name=".PairNotice" android:exported="false" android:foregroundServiceType="shortService"/>
     <service android:name=".Update" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
     <receiver android:name=".Update$Result" android:exported="false"/>
     <receiver android:name=".PairNotice$Reply" android:exported="false"/>
     <receiver android:name=".Starter$Boot" android:exported="false">
-      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
     </receiver>
     <!-- The broker (uid 2000) hands over its binder here. Only the shell and the system hold this permission. -->
     <provider android:name=".LinkProvider" android:authorities="local.fg.control.link" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>

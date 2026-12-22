@@ -106,21 +106,57 @@ public class Broker extends Binder {
         b.connect();
         b.tick();
         System.out.println("broker running, pid " + Process.myPid());
-        Looper.loop();
+        // An error in one message or one helper thread must not end the broker: without a registration nothing would
+        // bring it back, and the user would have to go to a PC again. It goes to the log, and the next message runs.
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> System.out.println("thread " + t.getName() + ": " + trace(e)));
+        for (long last = 0; ; ) {
+            try {
+                Looper.loop();
+                return;  // asked to quit
+            } catch (Throwable e) {
+                System.out.println("message: " + trace(e));
+                final long now = SystemClock.elapsedRealtime();
+                if (now - last < 100) SystemClock.sleep(1000);  // something fails over and over: do not spin
+                last = now;
+            }
+        }
     }
 
+    private static String trace(Throwable e) {
+        final StringBuilder b = new StringBuilder(String.valueOf(e));
+        for (Throwable t = e; t != null; t = t.getCause())
+            for (StackTraceElement f : t.getStackTrace()) if (f.getClassName().startsWith("local.fg.")) return b.append(" at ").append(f.getMethodName()).append(':').append(f.getLineNumber()).toString();
+        return b.toString();
+    }
+
+    /** Ends brokers that still run: first politely, then for good, since one that hangs is a reason to start a new one. */
     static void stopOthers() {
+        final int first = signalOthers(OsConstants.SIGTERM);
+        for (int i = 0; first > 0 && i < 10; ++i) {
+            SystemClock.sleep(100);
+            if (signalOthers(0) == 0) return;
+        }
+        if (first > 0) signalOthers(OsConstants.SIGKILL);
+    }
+
+    /** How many there are. */
+    private static int signalOthers(int signal) {
+        int n = 0;
         File[] all = new File("/proc").listFiles();
-        if (all == null) return;
+        if (all == null) return 0;
         for (File f : all) {
             if (!f.getName().matches("\\d+") || Integer.parseInt(f.getName()) == Process.myPid()) continue;
             try (InputStream in = new FileInputStream(new File(f, "cmdline"))) {
                 byte[] b = new byte[64];
-                int n = in.read(b);
-                if (n > 0 && new String(b, 0, n, StandardCharsets.UTF_8).split("\0")[0].equals("fg_broker")) Os.kill(Integer.parseInt(f.getName()), OsConstants.SIGTERM);
+                final int k = in.read(b);
+                if (k > 0 && new String(b, 0, k, StandardCharsets.UTF_8).split("\0")[0].equals("fg_broker")) {
+                    Os.kill(Integer.parseInt(f.getName()), signal);
+                    ++n;
+                }
             } catch (Exception ignored) {  // gone, or not ours
             }
         }
+        return n;
     }
 
     void unpack() throws Exception {
@@ -393,7 +429,7 @@ public class Broker extends Binder {
                 final java.lang.Process c = (java.lang.Process) item[0];
                 c.getOutputStream().write(((String) item[1] + "\n").getBytes(StandardCharsets.UTF_8));
                 c.getOutputStream().flush();
-            } catch (java.io.IOException ignored) {  // it has just ended
+            } catch (java.io.IOException | RuntimeException ignored) {  // it has just ended
             }
         }
     }
@@ -555,9 +591,17 @@ public class Broker extends Binder {
     void moved() {
         free();
         try {
-            java.lang.Process p = new ProcessBuilder("/system/bin/pm", "path", PKG).start();
-            String l = new BufferedReader(new InputStreamReader(p.getInputStream())).readLine();
-            if (l != null && l.startsWith("package:")) {
+            // While the system swaps the old version for the new one, it may know neither for a moment. Taking that for a
+            // removal would delete our files and end the connection, so ask for a while before believing it.
+            String l = null;
+            for (int i = 0; i < 20; ++i) {
+                java.lang.Process p = new ProcessBuilder("/system/bin/pm", "path", PKG).start();
+                l = new BufferedReader(new InputStreamReader(p.getInputStream())).readLine();
+                if (l != null && l.startsWith("package:") && new File(l.substring(8)).exists()) break;
+                l = null;
+                SystemClock.sleep(500);
+            }
+            if (l != null) {
                 final String n = l.substring(8);
                 System.out.println("updated, restarting");
                 new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=fg_broker " + PKG + ".Broker " + Starter.quoted(n)
