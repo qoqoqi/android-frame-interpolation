@@ -50,7 +50,7 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     String lead = "auto";
-    boolean marks, fps, hold, light, even, bar = true;
+    boolean marks, fps, hold, light, protectHud, even, bar = true;
     final Rate screen = new Rate();
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
@@ -224,13 +224,14 @@ public class Broker extends Binder {
         final String requested = b.getString("lead");
         final String l = "3".equals(requested) || "low".equals(requested) ? requested : "auto";
         final boolean restart = !lead.equals(l) || marks != b.getBoolean("marks") ||
-                light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
+                protectHud != b.getBoolean("hud") || light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
         mode = b.getInt("mode");
         lead = l;
         marks = b.getBoolean("marks");
         fps = b.getBoolean("fps");
         if (hold && !b.getBoolean("hold")) resetRate();
         hold = b.getBoolean("hold");
+        protectHud = b.getBoolean("hud");
         light = b.getBoolean("light");
         even = b.getBoolean("even");
         bar = b.getBoolean("bar", true);
@@ -424,7 +425,7 @@ public class Broker extends Binder {
         if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
         try {
-            Files.write(new File(DIR, "plan.bin").toPath(), Plan.build(w, h, light));
+            Files.write(new File(DIR, "plan.bin").toPath(), Plan.build(w, h, light, protectHud));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
             final File other = new File(DIR, "light.bin");
             if (light) Files.deleteIfExists(other.toPath());

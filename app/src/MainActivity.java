@@ -155,6 +155,7 @@ public class MainActivity extends Activity {
         TextView moreAbout = Ui.text(this, "처음에는 건드리지 않아도 됩니다. 화면이 걸리거나 조작이 늦게 느껴질 때 보세요.", 13, Ui.DIM);
         moreCard.addView(moreAbout);
         LinearLayout more = Ui.fold(this, moreCard, "화질과 지연 설정");
+        toggle(more, "HUD 보호", "실험 기능입니다. 고정된 글자와 HUD의 찢어짐을 줄입니다. 가벼운 처리 중에는 적용되지 않습니다.", "hud", Link.hud());
         toggle(more, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
         toggle(more, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다. 조작이 늦게 느껴지면 꺼 보세요.", "even", Link.even());
         stable = toggle(more, "안정 우선", "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 켜 보세요.", "stable", Link.stable());

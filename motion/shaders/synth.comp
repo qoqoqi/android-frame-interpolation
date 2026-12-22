@@ -50,6 +50,23 @@ mediump vec3 synthesize(vec2 pos) {
         c += 0.5 * q * max(t, abs(q)) * (wa - wb);
     }
     mediump float gate = clamp((m.z - pc.f[1].w * m.w) / (pc.f[2].x * m.w + pc.f[2].y), 0.0, 1.0);
+#ifdef HUD
+    // Share the original pair with caption and fallback to avoid another full-screen read.
+    // Density, caption hold and undilated stroke support, respectively.
+    mediump vec3 masks = textureLod(T3, pos * pc.f[1].xy, 0.).ywz;
+    bool inside = !outsideA && !outsideB;
+    bool caption = pos.y > .64 && inside && m.z > .32 * m.w && masks.y > .05;
+    // Thin marks and newly visible strokes may have no history yet.
+    mediump vec3 delta = abs(wa - wb);
+    mediump float dw = max(max(delta.r, delta.g), delta.b);
+    bool probe = inside && masks.x < 1. && dw > .05;
+    if (gate > 0. || masks.x > 0. || caption || probe) {
+        mediump vec3 a = textureLod(T0, pos, 0.).rgb, b = textureLod(T1, pos, 0.).rgb;
+        c = mix(c, mix(a, b, pc.f[3].w), gate);
+        mediump vec3 change = abs(a - b);
+        if (probe && max(max(change.r, change.g), change.b) < .03) {
+            mediump vec2 center = vec2(dot(a, LUMA), dot(b, LUMA));
+#else
     // Never override the valid-side choice at a disoccluded screen border.
     mediump vec3 delta = abs(wa - wb);
     mediump float dwF = max(max(delta.r, delta.g), delta.b);
@@ -58,6 +75,8 @@ mediump vec3 synthesize(vec2 pos) {
         mediump vec3 change = abs(ga - gb);
         if (max(max(change.r, change.g), change.b) < 0.03) {
             mediump vec2 center = vec2(dot(ga, LUMA), dot(gb, LUMA));
+#endif
+            // Shared by both paths, including the first frame before HUD confidence builds.
             vec2 size = vec2(pc.i[0].xy);
             // Probe a triangle first. Normal mode fills in the other directions
             // only when the first three did not already saturate the edge weight.
@@ -75,6 +94,23 @@ mediump vec3 synthesize(vec2 pos) {
                 con = max(con, sharedEdge(pos + vec2(2, 0) / size, center));
                 con = max(con, sharedEdge(pos - vec2(2, 0) / size, center));
             }
+#ifdef HUD
+            masks.x = max(masks.x, smoothstep(.125, .25, con) * smoothstep(.05, .08, dw));
+        }
+        // In a static scene the expanded mask may cover a moving character.
+        // For changing pixels require local strokes or a disagreeing warp.
+        mediump float stable = 1. - smoothstep(.04, .12, max(max(change.r, change.g), change.b));
+        // Allow strong warp disagreement to use the 10% motion floor.
+        mediump float support = max(masks.z,
+                                    smoothstep(.06, .19, dw) * min(10. * masks.z, 1.));
+        c = mix(c, .5 * (a + b), masks.x * (caption ? 1. : max(stable, support)));
+        // A changing caption takes precedence even over a fully confident HUD.
+        if (caption) {
+            mediump vec3 levels = abs(vec3(dot(a, LUMA), dot(b, LUMA), dot(c, LUMA)) - .5);
+            c = mix(c, a, smoothstep(.28, .41, max(max(levels.x, levels.y), levels.z)));
+        }
+    }
+#else
             c = mix(c, 0.5 * (ga + gb), smoothstep(0.125, 0.25, con) * smoothstep(0.05, 0.08, dwF));
         }
     }
@@ -96,6 +132,7 @@ mediump vec3 synthesize(vec2 pos) {
         mediump vec3 levels = abs(vec3(dot(a, LUMA), dot(b, LUMA), dot(c, LUMA)) - 0.5);
         c = mix(c, a, smoothstep(0.28, 0.41, max(max(levels.x, levels.y), levels.z)));
     }
+#endif
     return c;
 }
 

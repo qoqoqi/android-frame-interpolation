@@ -123,6 +123,10 @@ final class Link {
         return prefs.getBoolean("even", true);
     }
 
+    static boolean hud() {
+        return prefs.getBoolean("hud", false);
+    }
+
     static boolean light() {
         return prefs.getBoolean("light", false);
     }
@@ -160,6 +164,7 @@ final class Link {
         b.putBoolean("marks", marks());
         b.putBoolean("fps", fps());
         b.putBoolean("hold", hold());
+        b.putBoolean("hud", hud());
         b.putBoolean("light", light());
         b.putBoolean("even", even());
         b.putBoolean("bar", bar());
