@@ -63,6 +63,7 @@ final class Link {
                 if (Starter.enrolled() && auto()) new Thread(() -> Starter.start(app)).start();
             }, 0);
             broker = b;
+            Starter.problem = "";  // whoever started it, also a PC
             send();
             tidy(app);
         } catch (RemoteException ignored) {  // already gone
@@ -123,6 +124,10 @@ final class Link {
         return prefs.getBoolean("even", true);
     }
 
+    static boolean hud() {
+        return prefs.getBoolean("hud", false);
+    }
+
     static boolean light() {
         return prefs.getBoolean("light", false);
     }
@@ -160,6 +165,7 @@ final class Link {
         b.putBoolean("marks", marks());
         b.putBoolean("fps", fps());
         b.putBoolean("hold", hold());
+        b.putBoolean("hud", hud());
         b.putBoolean("light", light());
         b.putBoolean("even", even());
         b.putBoolean("bar", bar());
@@ -261,7 +267,8 @@ final class Link {
             if (!b.transact(code, d, r, 0)) return null;
             return code == Broker.STATUS ? r.readBundle(Link.class.getClassLoader()) : new Bundle();  // non-null: it got there
         } catch (RemoteException e) {
-            broker = null;
+            // Not forgotten here: when it has ended, the death recipient in connected() does that and connects again. It
+            // skips a broker that is not ours any more, so forgetting it first would leave the app without a connection.
             return null;
         } finally {
             d.recycle();

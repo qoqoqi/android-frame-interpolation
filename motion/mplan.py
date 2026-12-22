@@ -6,7 +6,7 @@ Images: (format, w, h). Image 0 = A, 1 = B, 2 = output.
 import math
 from dataclasses import dataclass, field
 
-KERNELS = ['luma', 'half', 'search', 'search4', 'search5', 'search6', 'search8', 'median', 'occl', 'synth', 'keep', 'pack', 'search4p', 'cut']
+KERNELS = ['luma', 'half', 'search', 'search4', 'search5', 'search6', 'search8', 'median', 'occl', 'synth', 'keep', 'pack', 'search4p', 'cut', 'hud_stroke', 'hud_reduce', 'hud_grow', 'hud_synth']
 # searchN = search.comp with the sample count fixed at compile time, p = reads packed luma
 RGBA8, R16F, RGBA16F = 0, 1, 2
 
@@ -51,7 +51,7 @@ def analysis(W, H, light=False):
 
 def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4.0, lam=0.004, lam_parent=0.006, neighbours=4, steps=2,
           refine=2, median=True, occl=False, fb_level=1, fb_S=8, fb_thr=1.0, fb_soft=1.0, occl_k=0.06,
-          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0):
+          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.5), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0, hud=False):
     """S and stride may be lists: one entry per pyramid level, finest first."""
     scale = scale or analysis(W, H, light)
     imgs, ops = [], []
@@ -130,7 +130,22 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         ops.append(Dispatch('cut', 8, 8 * ch, [V, *luma], OC, [20, 12, cw, ch, Sl[0]], [*cut]))
     ops.append(Mark('occlusion'))
     (aw, ah), (gw, gh) = sizes[0], grid(0, Sl[0])
-    ops.append(Dispatch('synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut) and not occl), int(light)],
+    hud = hud and not light
+    if hud:
+        if occl or not cut or not fallback or static:
+            raise ValueError("HUD protection needs the default cut and fallback path")
+        dw, dh = (aw + 3) // 4, (ah + 3) // 4
+        stroke = image(RGBA8, aw, ah)
+        reduced = image(RGBA8, dw, dh)
+        mask = image(RGBA16F, dw, dh)
+        ops.append(Dispatch('hud_stroke', aw, ah, [*luma, OC], stroke, [aw, ah]))
+        ops.append(Dispatch('hud_reduce', dw, dh, [stroke], reduced, [dw, dh]))
+        ops.append(Dispatch('hud_grow', dw, dh, [reduced, OC], mask, [dw, dh],
+                            [4 * dw / (Sl[0] * gw), 4 * dh / (Sl[0] * gh)]))
+        # The HUD path uses the otherwise unused occlusion scale for its 4x4 grid.
+        ouv = aw / (4 * dw), ah / (4 * dh)
+        OC = mask
+    ops.append(Dispatch('hud_synth' if hud else 'synth', W, H, [A, B, V, OC], OUT, [W, H, int(occl), int(fallback), int(bool(cut) and not occl), int(light)],
                         [aw / (Sl[0] * gw), ah / (Sl[0] * gh), 1 / aw, 1 / ah, *ouv, occl_k, gate0, gate1, gate_floor, static, static_floor, detail, soft, around, fb_b]))
     ops.append(Mark('synthesis'))
     if history:

@@ -11,17 +11,21 @@ import java.util.List;
  * defaults, or with LIGHT; the build compares the two byte by byte (../test/PlanTest.java).
  */
 final class Plan {
-    private static final String[] KERNELS = {"luma", "half", "search", "search4", "search5", "search6", "search8", "median", "occl", "synth", "keep", "pack", "search4p", "cut"};
-    private static final int LUMA = 0, HALF = 1, MEDIAN = 7, SYNTH = 9, KEEP = 10, PACK = 11, SEARCH = 12, CUT = 13;
+    private static final String[] KERNELS = {"luma", "half", "search", "search4", "search5", "search6", "search8", "median", "occl", "synth", "keep", "pack", "search4p", "cut", "hud_stroke", "hud_reduce", "hud_grow", "hud_synth"};
+    private static final int LUMA = 0, HALF = 1, MEDIAN = 7, SYNTH = 9, KEEP = 10, PACK = 11, SEARCH = 12, CUT = 13, STROKE = 14, REDUCE = 15, GROW = 16, HUD_SYNTH = 17;
     private static final int RGBA8 = 0, R16F = 1, RGBA16F = 2, LEVELS = 4, OP = 44;
     private static final int[] S = {8, 4, 4, 4};  // block size on each level, finest first
 
     private final List<int[]> images = new ArrayList<>(), ops = new ArrayList<>();
 
     static byte[] build(int w, int h, boolean light) {
+        return build(w, h, light, false);
+    }
+
+    static byte[] build(int w, int h, boolean light, boolean hud) {
         // the motion is searched at 640x360 for 1080p; larger screens get about the same, not more
         final int n = w * h > 3000000 ? 4 : 3;
-        return new Plan().encode(w, h, light ? 2. / (3 * n) : 1. / n, light);
+        return new Plan().encode(w, h, light ? 2. / (3 * n) : 1. / n, light, hud && !light);
     }
 
     private int image(int format, int w, int h) {
@@ -58,7 +62,7 @@ final class Plan {
         return (size + S[level] - 1) / S[level];
     }
 
-    private byte[] encode(int W, int H, double scale, boolean light) {
+    private byte[] encode(int W, int H, double scale, boolean light, boolean hud) {
         final int a = image(RGBA8, W, H), b = image(RGBA8, W, H), out = image(RGBA8, W, H);
         final int[] w = new int[LEVELS], h = new int[LEVELS];
         w[0] = (int) Math.rint(W * scale);
@@ -99,8 +103,21 @@ final class Plan {
         // One 8x8 workgroup per row of the motion grid.
         run(CUT, 8, 8 * fh, new int[]{v, luma[0][0], luma[1][0]}, cut, true, new int[]{20, 12, fw, fh, S[0]}, .05, .5);
         mark("occlusion");
-        run(SYNTH, W, H, new int[]{a, b, v, cut}, out, true, new int[]{W, H, 0, 1, 1, light ? 1 : 0},
-                w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], 1, 1, .06, .45, .4, 1e-3, 0, .1, 0, 2, .75, 1);
+        int mask = cut;
+        double maskX = 1, maskY = 1;
+        if (hud) {
+            final int dw = (w[0] + 3) / 4, dh = (h[0] + 3) / 4;
+            final int stroke = image(RGBA8, w[0], h[0]), reduced = image(RGBA8, dw, dh);
+            mask = image(RGBA16F, dw, dh);
+            run(STROKE, w[0], h[0], new int[]{luma[0][0], luma[1][0], cut}, stroke, true, new int[]{w[0], h[0]});
+            run(REDUCE, dw, dh, new int[]{stroke}, reduced, true, new int[]{dw, dh});
+            run(GROW, dw, dh, new int[]{reduced, cut}, mask, true, new int[]{dw, dh},
+                    4. * dw / (S[0] * fw), 4. * dh / (S[0] * fh));
+            maskX = w[0] / (4. * dw);
+            maskY = h[0] / (4. * dh);
+        }
+        run(hud ? HUD_SYNTH : SYNTH, W, H, new int[]{a, b, v, mask}, out, true, new int[]{W, H, 0, 1, 1, light ? 1 : 0},
+                w[0] / (double) (S[0] * fw), h[0] / (double) (S[0] * fh), 1. / w[0], 1. / h[0], maskX, maskY, .06, .45, .4, 1e-3, 0, .1, 0, 2, .75, 1);
         mark("synthesis");
         run(KEEP, fw, fh, new int[]{v}, history, true, new int[]{fw, fh}, 0, 0, S[0]);
         mark("history");

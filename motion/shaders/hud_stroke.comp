@@ -1,0 +1,20 @@
+// T0 / T1 finest luminance, T2 cut flag. Each invocation owns one history texel.
+layout(set = 0, binding = 4, rgba8) uniform highp image2D O0;
+vec2 pairAt(vec2 p) {
+    return vec2(textureLod(T0, p, 0.).r, textureLod(T1, p, 0.).r);
+}
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    if (texelFetch(T2, ivec2(0), 0).x>.5) { imageStore(O0, g, vec4(0)); return; }
+    vec2 size = vec2(pc.i[0].xy), p = (vec2(g)+.5)/size, d = (2./3.)/size;
+    vec2 v = pairAt(p);
+    // Four bilinear taps reproduce a 3x3 box. Keep signed contrast shared by both inputs.
+    vec2 e = 255.*(v-.25*(pairAt(p+d)+pairAt(p-d)+pairAt(p+vec2(d.x, -d.y))+pairAt(p+vec2(-d.x, d.y))));
+    float same = max(min(e.x, e.y), min(-e.x, -e.y)), diff = abs(e.x-e.y);
+    float delta = abs(v.x-v.y);
+    float evidence = clamp((same-.3*diff-7.)/19., 0., 1.)*clamp((36.-255.*delta)/24., 0., 1.);
+    float confidence = mix(imageLoad(O0, g).r, evidence, .18);
+    float anchor = clamp((confidence-.22)/.24, 0., 1.)*clamp((same-.45*diff-6.)/17., 0., 1.);
+    imageStore(O0, g, vec4(confidence, anchor, step(.03, delta), 0.));
+}

@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.fg.control" android:versionCode="29" android:versionName="0.18.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.fg.control" android:versionCode="31" android:versionName="0.18.5.1">
   <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <!-- the notification the pairing code is typed in (registration without a PC) -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <!-- to hand a new version of this app to the system, which asks the user -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <!-- allowed by the broker; for the touch side of the frame rate window -->
@@ -23,6 +25,8 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <!-- registration without a PC; not exported, so only this app opens it and only its own field takes the pairing code -->
+    <activity android:name=".PairActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"/>
     <activity android:name=".GamesActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"/>
     <service android:name=".Tile" android:exported="true" android:label="프레임 보간" android:icon="@drawable/tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
@@ -30,6 +34,7 @@
     <service android:name=".Starter" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
     <service android:name=".Update" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
     <receiver android:name=".Update$Result" android:exported="false"/>
+    <receiver android:name=".PairNotice$Reply" android:exported="false"/>
     <receiver android:name=".Starter$Boot" android:exported="false">
       <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
     </receiver>

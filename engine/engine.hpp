@@ -89,7 +89,7 @@ struct Engine : Work {
     VkImageView view[2]{};  // what the slots show
     Pic pic[2];             // the captured buffers behind them
     VkRenderPass pass, passOff;  // into the window, into an image to be copied
-    VkPipeline drawMid, drawReal;
+    VkPipeline drawMid, drawReal, drawHud = VK_NULL_HANDLE;
     std::vector<VkFramebuffer> fb;
     int32_t W = 0, H = 0;
     VkQueryPool qp;
@@ -415,6 +415,7 @@ struct Engine : Work {
         pass = renderPass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         passOff = renderPass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         drawMid = drawing("synth_frag.spv");
+        if (kernels.at(size_t(synth->kernel)) == "hud_synth") drawHud = drawing("hud_synth_frag.spv");
         drawReal = drawing("show.spv");
         VkDescriptorSetAllocateInfo fa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         fa.descriptorPool = dp;
@@ -862,7 +863,7 @@ struct Engine : Work {
         const VkRect2D sc2{{x, y}, {uint32_t(vw), uint32_t(vh)}};
         vkCmdSetViewport(f.render, 0, 1, &vp);
         vkCmdSetScissor(f.render, 0, 1, &sc2);
-        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, f.timed ? drawMid : drawReal);
+        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, f.timed ? (drawHud && kernels[size_t(synth->kernel)] == "hud_synth" ? drawHud : drawMid) : drawReal);
         vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
         vkCmdPushConstants(f.render, pl, STAGES, 0, 128, synth->pc);
         vkCmdDraw(f.render, 3, 1, 0, 0);

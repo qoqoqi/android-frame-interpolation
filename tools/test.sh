@@ -115,5 +115,9 @@ for name, text in stubs.items():
 PY
 javac -encoding UTF-8 --release 11 -d out/test/classes $(find out/test/stubs -name '*.java') app/src/Update.java app/test/UpdateTest.java
 java -cp out/test/classes local.fg.control.UpdateTest
+echo "== pairing"
+# The pairing client of 'PC 없이 등록' (Spake2, Pairing) is plain Java; tools/pair_interop/run.sh checks it against BoringSSL and the real adb.
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Spake2.java app/src/Pairing.java app/test/PairingTest.java
+java -cp out/test/classes local.fg.control.PairingTest
 echo "== frame probe"
 python3 tools/frame_probe_test.py

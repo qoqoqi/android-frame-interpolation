@@ -14,7 +14,7 @@ for f in out.iterdir():  # nothing from an older build may ride along into the A
         f.unlink()
 plan = mplan.build(*(map(int, sys.argv[6:8]) if len(sys.argv) > 6 else (1920, 1080)))
 (out / 'plan.bin').write_bytes(device.encode(plan))
-for k in {o.kernel for o in plan.ops if isinstance(o, mplan.Dispatch)} - {'luma', 'synth'} | {'synth_frag'}:
+for k in {o.kernel for o in plan.ops if isinstance(o, mplan.Dispatch)} - {'luma', 'synth'} | {'synth_frag', 'hud_synth_frag', 'hud_stroke', 'hud_reduce', 'hud_grow'}:
     shutil.copy(spv / f'{k}.spv', out)
 for f, t, *d in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('live/take.comp', 'take'), ('live/take.comp', 'take_plain', '-DPLAIN'):
     run(glslang, '-V', '--target-env', 'vulkan1.1', '-Os', *d, '-o', out / f'{t}.spv', here.parent / f)
