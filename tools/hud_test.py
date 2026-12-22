@@ -122,11 +122,13 @@ class HudTest(unittest.TestCase):
         history = ctx.texture((64, 36), 4, bytes(64*36*4), dtype='f1')
         reduced = ctx.texture((16, 9), 4, dtype='f1')
         mask = ctx.texture((16, 9), 4, dtype='f2')
+        text = ctx.texture((8, 5), 4, bytes(8*5*16), dtype='f4')
+        field = ctx.texture((8, 5), 4, bytes(8*5*16), dtype='f4')
 
         def coverage(x, y):
-            run(0, [x, y, cut], history)
+            run(0, [x, y, cut, field], history)
             run(1, [history], reduced)
-            run(2, [reduced, cut], mask)
+            run(2, [reduced, cut, text], mask)
             return np.frombuffer(mask.read(), np.float16).reshape(9, 16, 4)
 
         self.assertEqual(coverage(a, b)[:, :, 1].max(), 0)
