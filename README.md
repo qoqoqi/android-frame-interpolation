@@ -4,7 +4,7 @@
 
 *Frame interpolation for the screen of unrooted Android devices: 30 to 60 and 60 to 120 fps for any game or video. The app and its manual are in Korean; code comments are in English.*
 
-개인이 만든 앱이며 지금 버전은 **0.18.5.1** 입니다. 모든 기기에서의 동작은 보장하지 못합니다.
+개인이 만든 앱이며 지금 버전은 **0.19** 입니다. 모든 기기에서의 동작은 보장하지 못합니다.
 
 ![앱 첫 화면](app/guide/app.png)
 
@@ -24,7 +24,7 @@ Windows PC로 설치하는 방법입니다. PC가 없으면 아래 [PC 없이 �
 3. **설정 열고 코드 넣기**를 누르고, 무선 디버깅의 **페어링 코드로 기기 페어링**을 엽니다. 그 화면에 그대로 있으면서, 위에 뜨는 앱 알림의 **코드 입력**에 6자리 코드를 넣습니다. 앱으로 돌아가면 코드 창이 닫힙니다.
 4. "등록했습니다"가 나오면 끝입니다. 기기를 다시 켜거나 연결이 끊겨도 앱이 와이파이에서 스스로 연결합니다.
 
-Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(다음 버전의 시험판)에서 확인했습니다.
+Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(0.19)에서 확인했습니다.
 
 ![알림에 페어링 코드를 넣는 화면](app/guide/notice.png)
 
@@ -57,8 +57,8 @@ Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(다음 �
 ### 확인한 기기
 | 기기 | Android | 확인한 버전 |
 |---|---|---|
-| Retroid Pocket Duo | 16 | 0.18.5 |
-| Retroid Pocket Nova | 13 | 0.18.5 |
+| Retroid Pocket Duo | 16 | 0.19 |
+| Retroid Pocket Nova | 13 | 0.19 |
 | 레노버 태블릿 TB324ZC | 16 | 0.9 직전 시험판 (이후 버전은 미시험) |
 
 모두 스냅드래곤(Adreno) 기기입니다. 다른 회사의 GPU에서는 시험하지 못했습니다.
