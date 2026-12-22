@@ -3,7 +3,7 @@
 // i[1].x = T3 is from cut.comp: show A if it is another scene
 // i[1].y = light mode (three shared edge probes instead of up to eight)
 // f[0] = field uv scale (x, y), vector scale to uv (x, y);  f[1] = occlusion uv scale (x, y), occl_k, gate start;  f[2] = gate width, floor, static gain (0 = off), static floor
-// f[3] = detail gain: constant part, part that grows with the softness of the read;  distance of the blur reads in pixels;  weight of B where the warp is not trusted (.5 = blend, 0 = A as it is, 1 = B)
+// f[3] = detail gain: constant part, part that grows with the softness of the read;  distance of the blur reads in pixels;  weight of B where the warp is not trusted (.5 = blend, 0 = A, 1 = B; see untrusted())
 // With FRAG this is a fragment shader that draws straight into the window (../../engine/engine.hpp).
 #ifdef FRAG
 layout(location = 0) in highp vec2 uv;
@@ -18,6 +18,15 @@ mediump float sharedEdge(vec2 uv, mediump vec2 center) {
     mediump vec2 diff = center - vec2(dot(textureLod(T0, uv, 0.0).rgb, LUMA),
                                       dot(textureLod(T1, uv, 0.0).rgb, LUMA));
     return max(min(diff.x, diff.y), min(-diff.x, -diff.y));
+}
+
+// What to show where the warp is not trusted. One real frame as it is (f[3].w) has no double image, but every change in
+// brightness then arrives all at once: smoke, glow, dark and soft areas flicker. Go towards the mean of the two frames, by
+// at most 6 of 255 levels per channel: small changes end up half way, and an outline of the other frame stays that faint.
+mediump vec3 untrusted(mediump vec3 a, mediump vec3 b) {
+    const mediump float most = 6.0 / 255.0;
+    mediump vec3 c = mix(a, b, pc.f[3].w);
+    return c + clamp(0.5 * (a + b) - c, -most, most);
 }
 
 mediump vec3 synthesize(vec2 pos) {
@@ -62,7 +71,7 @@ mediump vec3 synthesize(vec2 pos) {
     bool probe = inside && masks.x < 1. && dw > .05;
     if (gate > 0. || masks.x > 0. || caption || probe) {
         mediump vec3 a = textureLod(T0, pos, 0.).rgb, b = textureLod(T1, pos, 0.).rgb;
-        c = mix(c, mix(a, b, pc.f[3].w), gate);
+        c = mix(c, untrusted(a, b), gate);
         mediump vec3 change = abs(a - b);
         if (probe && max(max(change.r, change.g), change.b) < .03) {
             mediump vec2 center = vec2(dot(a, LUMA), dot(b, LUMA));
@@ -121,7 +130,7 @@ mediump vec3 synthesize(vec2 pos) {
             mediump float dz = dot(abs(za - zb), vec3(1.0)), dw = dot(abs(wa - wb), vec3(1.0));
             gate = max(gate, clamp((dw - pc.f[2].z * dz) / pc.f[2].w - 1.0, 0.0, 1.0));
         }
-        c = mix(c, mix(za, zb, pc.f[3].w), gate);
+        c = mix(c, untrusted(za, zb), gate);
     }
     // A discrete caption change belongs to the next original frame. Restore
     // bright ink and its dark outline from A, leaving midtones and good warps alone.
