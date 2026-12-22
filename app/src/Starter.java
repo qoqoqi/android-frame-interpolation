@@ -34,11 +34,18 @@ import android.view.Display;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -198,37 +205,101 @@ public class Starter extends JobService {
      * app can send it), so registration starts only with a token file the tool wrote over adb shell into this app's
      * own external folder, where no other app can write (minSdk 31: scoped storage). What authorizes is being able
      * to write there, which only adb shell and this app can; the random value only makes a stray file unlikely to
-     * pass. The token is good for two minutes and one use; whoever removes the file is the one who may use it. A valid token also allows registering again, for a device that
+     * pass. The token is good for two minutes and one use; whoever claims the file is the one who may use it. A valid token also allows registering again, for a device that
      * forgot our key.
+     *
+     * Any app can send the wake intent as often as it likes, so wakes are coalesced and the token is looked for at
+     * most once every two seconds, backing off to thirty after refusals (no token, a stale or a bad one): each look
+     * writes enroll-result and a trace line. A wake is delayed, never dropped, and thirty seconds is well inside the
+     * token's two minutes, so the PC tool's own wake still gets through after a burst of foreign ones.
      */
+    private static final Object WAKE_LOCK = new Object();
+    private static boolean wakePending, wakeAgain;  // a look is scheduled or running; another wake came while it ran
+    private static long wakeNext, wakeLast, wakeWait = 2000;  // earliest next look, last look, current refusal backoff
+
     static void wakeEnroll(Context c) {
         if (enrolling) return;
+        synchronized (WAKE_LOCK) {
+            if (wakePending) {
+                wakeAgain = true;  // the scheduled look sees the token file as it then is; one running may have passed it
+                return;
+            }
+            if (wakeLast != 0 && now() - wakeLast > 30000) wakeWait = 2000;  // quiet for a while: the backoff is forgotten
+            wakePending = true;
+        }
         new Thread(() -> {
-            final int port = takeToken(c);
-            if (port > 0) enroll(c, port);
+            for (;;) {
+                boolean interrupted = false;
+                synchronized (WAKE_LOCK) {
+                    while (wakeNext > now()) {
+                        try {
+                            WAKE_LOCK.wait(wakeNext - now());
+                        } catch (InterruptedException e) {
+                            interrupted = true;  // restored below: waiting again with the flag set would spin
+                        }
+                    }
+                    wakeAgain = false;  // this look covers every wake up to here
+                }
+                if (interrupted) Thread.currentThread().interrupt();
+                if (enrolling) {  // a registration started meanwhile: leave the token where it is, as a wake then would
+                    synchronized (WAKE_LOCK) {
+                        wakePending = wakeAgain = false;
+                    }
+                    return;
+                }
+                final int port = takeToken(c);
+                final boolean again;
+                synchronized (WAKE_LOCK) {
+                    wakeLast = now();
+                    if (port > 0) {
+                        wakeWait = 2000;
+                        wakeNext = wakeLast + 2000;
+                        wakePending = wakeAgain = false;
+                        again = false;
+                    } else {
+                        wakeNext = wakeLast + wakeWait;
+                        wakeWait = Math.min(30000, wakeWait * 2);
+                        again = wakeAgain;
+                        if (!again) wakePending = false;
+                    }
+                }
+                if (port > 0) {
+                    enroll(c, port);
+                    return;
+                }
+                if (!again) return;
+            }
         }).start();
     }
 
     /**
-     * The port from a fresh token file, or 0. The file is removed either way, so a token cannot be used twice. Why it
-     * was refused goes into enroll-result next to it, which the PC tool reads over adb shell: without that, the tool
-     * would wait two minutes and then blame the system dialog.
+     * The port from a fresh token file, or 0. The file is claimed by renaming it aside atomically first, so of two
+     * looks racing only one ever reads a token, and a token written in the meantime is not the one removed. The
+     * claimed file is removed either way, so a token cannot be used twice. Why it was refused goes into
+     * enroll-result next to it, which the PC tool reads over adb shell: without that, the tool would wait two
+     * minutes and then blame the system dialog.
      */
     private static int takeToken(Context c) {
         final File dir = c.getExternalFilesDir(null);
         if (dir == null) return 0;
-        final File f = new File(dir, "enroll-token");
+        final Path token = new File(dir, "enroll-token").toPath();
+        Path claim = null;
         String why;
         try {
-            if (!f.isFile()) {
-                why = "no-token";
-            } else if (f.length() > 128) {  // a token is 69 bytes; anything else is not ours to read
-                f.delete();
+            while (claim == null) {
+                final Path aside = new File(dir, "enroll-token.claim-" + UUID.randomUUID()).toPath();
+                try {
+                    Files.move(token, aside, StandardCopyOption.ATOMIC_MOVE);  // no replacing: the name is ours alone
+                    claim = aside;
+                } catch (FileAlreadyExistsException ignored) {  // a name already taken: take another
+                }
+            }
+            if (!Files.isRegularFile(claim, LinkOption.NOFOLLOW_LINKS) || Files.size(claim) > 128) {  // a token is 69 bytes; anything else is not ours to read
                 why = "bad";
             } else {
-                final long age = System.currentTimeMillis() - f.lastModified();
-                final String[] parts = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim().split(" ");
-                if (!f.delete()) why = "undeletable";
+                final long age = System.currentTimeMillis() - Files.getLastModifiedTime(claim).toMillis();
+                final String[] parts = new String(Files.readAllBytes(claim), StandardCharsets.UTF_8).trim().split(" ");
+                if (!Files.deleteIfExists(claim)) why = "undeletable";
                 else if (age < 0 || age > 120000) why = "stale";
                 else if (parts.length != 2 || !parts[1].matches("[0-9a-f]{64}") || !parts[0].matches("[0-9]{1,5}")) why = "bad";
                 else {
@@ -240,19 +311,42 @@ public class Starter extends JobService {
                     why = "bad";
                 }
             }
+        } catch (NoSuchFileException e) {
+            why = "no-token";
         } catch (Exception e) {
             why = "error " + chain(e);
+        } finally {
+            if (claim != null) {
+                try {
+                    Files.deleteIfExists(claim);
+                } catch (Exception e) {
+                    Log.w(TAG, "enroll-token claim", e);
+                }
+            }
         }
         note("등록 토큰 거절: " + why);
         result(dir, why);
         return 0;
     }
 
+    /** Written aside and renamed over enroll-result, so the PC tool polling it never reads a half-written or empty file. */
     private static void result(File dir, String s) {
+        final Path tmp = new File(dir, "enroll-result.tmp-" + UUID.randomUUID()).toPath();
         try {
-            Files.write(new File(dir, "enroll-result").toPath(), s.getBytes(StandardCharsets.UTF_8));
+            Files.write(tmp, s.getBytes(StandardCharsets.UTF_8));
+            final Path to = new File(dir, "enroll-result").toPath();
+            try {
+                Files.move(tmp, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, to, StandardCopyOption.REPLACE_EXISTING);  // same folder: still a rename, not a rewrite
+            }
         } catch (Exception e) {
             Log.w(TAG, "enroll-result", e);
+        } finally {
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -324,7 +418,7 @@ public class Starter extends JobService {
         if (pc) a.run(c, Adb.Cmd.MARK_ENROLLED);
     }
 
-    /** Set when a registration without a PC has just finished, with wireless debugging still on as the user left it. */
+    /** Set when a registration without a PC has just finished. Wireless debugging the app itself had switched on is off again by then; the user's own is left as they left it. */
     static volatile boolean paired;
 
     /**
@@ -341,6 +435,7 @@ public class Starter extends JobService {
         synchronized (Starter.class) {
             busy = true;
             paired = false;
+            boolean done = false;
             step = "페어링하는 중입니다. 무선 디버깅의 페어링 창을 닫지 마세요.";
             begin("PC 없이 등록 시작");
             try {
@@ -361,7 +456,7 @@ public class Starter extends JobService {
                     }
                 }
                 problem = Link.alive() ? "" : "등록은 했지만 연결 프로그램이 시작되지 않았습니다. '지금 연결'을 눌러 보세요.";
-                paired = true;
+                paired = done = true;
                 Link.again();
             } catch (Pairing.WrongCode e) {
                 note("페어링 실패: 코드가 다르거나 창이 닫힘");
@@ -373,6 +468,32 @@ public class Starter extends JobService {
             } finally {
                 busy = enrolling = false;
                 step = "";
+                // Here, not in the screens that call pair(): the code may have come through the notification, whose
+                // path has no button for it. Still under Starter.class, so no reconnection is switching it meanwhile.
+                if (done) wirelessOffIfOurs(c);
+            }
+        }
+    }
+
+    /**
+     * After a registration without a PC: wireless debugging off again, but only the one the app itself switched on
+     * (the "wireless" mark start() leaves, e.g. when an attempt was ended in the middle and the user then paired).
+     * What the user switched on themselves to pair has no mark and stays on; the button on the done screen is
+     * theirs to press. `paired` stays set: both callers read it after pair() to tell success from failure.
+     */
+    private static void wirelessOffIfOurs(Context c) {
+        synchronized (WIRELESS_LOCK) {
+            try {
+                if (!Link.prefs.getBoolean("wireless", false)) return;
+                if (setting(c, WIRELESS) == 1) {
+                    if (!allowed(c)) return;  // cannot switch it: the mark stays, so tidyWireless() can still clean up
+                    Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
+                    off = now();
+                    note("등록 뒤 앱이 켰던 무선 디버깅을 끔");
+                }
+                Link.prefs.edit().remove("wireless").remove("wirelessAt").apply();
+            } catch (RuntimeException e) {  // the registration itself succeeded; failing to switch off must not undo that report
+                Log.w(TAG, "wirelessOffIfOurs", e);
             }
         }
     }

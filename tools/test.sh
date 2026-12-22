@@ -5,13 +5,117 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p out/test
-for t in live/*_test.cpp; do
+# tools/npu/npu_tail_test.cpp is Android-only: it arms a callback on the Android looper when a
+# Vulkan fence exported as a sync fd signals. Give it minimal stand-ins for both -- a poll()-based
+# looper with the same add/remove/poll shape, and just the Vulkan types it names -- so it runs
+# here against a real eventfd instead of a fence. The other npu tests need nothing but -pthread.
+mkdir -p out/test/npu-stubs/android out/test/npu-stubs/vulkan
+cat > out/test/npu-stubs/android/looper.h <<'EOF'
+#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct ALooper ALooper;
+typedef int (*ALooper_callbackFunc)(int fd, int events, void* data);
+enum { ALOOPER_POLL_CALLBACK = -2, ALOOPER_POLL_TIMEOUT = -3 };
+enum { ALOOPER_EVENT_INPUT = 1, ALOOPER_EVENT_OUTPUT = 2, ALOOPER_EVENT_ERROR = 4,
+       ALOOPER_EVENT_HANGUP = 8, ALOOPER_EVENT_INVALID = 16 };
+ALooper* ALooper_prepare(int opts);
+ALooper* ALooper_forThread(void);
+int ALooper_addFd(ALooper* looper, int fd, int ident, int events, ALooper_callbackFunc callback, void* data);
+int ALooper_removeFd(ALooper* looper, int fd);
+int ALooper_pollOnce(int timeoutMillis, int* outFd, int* outEvents, void** outData);
+#ifdef __cplusplus
+}
+#endif
+EOF
+cat > out/test/npu-stubs/vulkan/vulkan.h <<'EOF'
+#pragma once
+#define VKAPI_CALL
+typedef void* VkDevice;
+typedef void* VkFence;
+typedef int VkResult;
+enum { VK_SUCCESS = 0 };
+typedef int VkStructureType;
+enum { VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR = 1 };
+typedef int VkExternalFenceHandleTypeFlagBits;
+enum { VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT = 0x00000001 };
+typedef struct VkFenceGetFdInfoKHR {
+    VkStructureType sType;
+    const void* pNext;
+    VkFence fence;
+    VkExternalFenceHandleTypeFlagBits handleType;
+} VkFenceGetFdInfoKHR;
+typedef VkResult (VKAPI_CALL *PFN_vkGetFenceFdKHR)(VkDevice device, const VkFenceGetFdInfoKHR* pGetFdInfo, int* pFd);
+EOF
+cat > out/test/npu-stubs/looper.cpp <<'EOF'
+#include <android/looper.h>
+#include <poll.h>
+#include <vector>
+struct ALooper {
+    struct Entry { int fd; int events; ALooper_callbackFunc callback; void* data; };
+    std::vector<Entry> entries;
+};
+static thread_local ALooper* current = nullptr;
+extern "C" {
+ALooper* ALooper_prepare(int) { if (!current) current = new ALooper; return current; }
+ALooper* ALooper_forThread(void) { return current; }
+int ALooper_addFd(ALooper* looper, int fd, int, int events, ALooper_callbackFunc callback, void* data) {
+    if (!looper || fd < 0 || !callback) return -1;
+    for (auto& e : looper->entries) if (e.fd == fd) { e = {fd, events, callback, data}; return 1; }
+    looper->entries.push_back({fd, events, callback, data});
+    return 1;
+}
+int ALooper_removeFd(ALooper* looper, int fd) {
+    if (!looper) return 0;
+    for (auto it = looper->entries.begin(); it != looper->entries.end(); ++it)
+        if (it->fd == fd) { looper->entries.erase(it); return 1; }
+    return 0;
+}
+int ALooper_pollOnce(int timeoutMillis, int* outFd, int* outEvents, void** outData) {
+    if (!current || current->entries.empty()) {
+        if (timeoutMillis > 0) poll(nullptr, 0, timeoutMillis);
+        return ALOOPER_POLL_TIMEOUT;
+    }
+    std::vector<pollfd> fds;
+    for (auto& e : current->entries) {
+        short ev = 0;
+        if (e.events & ALOOPER_EVENT_INPUT) ev |= POLLIN;
+        if (e.events & ALOOPER_EVENT_OUTPUT) ev |= POLLOUT;
+        fds.push_back({e.fd, ev, 0});
+    }
+    if (poll(fds.data(), fds.size(), timeoutMillis) <= 0) return ALOOPER_POLL_TIMEOUT;
+    for (size_t i = 0; i < fds.size(); ++i) {
+        if (!fds[i].revents) continue;
+        int events = 0;
+        if (fds[i].revents & POLLIN) events |= ALOOPER_EVENT_INPUT;
+        if (fds[i].revents & POLLOUT) events |= ALOOPER_EVENT_OUTPUT;
+        if (fds[i].revents & POLLERR) events |= ALOOPER_EVENT_ERROR;
+        if (fds[i].revents & POLLHUP) events |= ALOOPER_EVENT_HANGUP;
+        if (fds[i].revents & POLLNVAL) events |= ALOOPER_EVENT_INVALID;
+        auto entry = current->entries[i]; // the callback may remove (and close) its own fd
+        if (outFd) *outFd = entry.fd;
+        if (outEvents) *outEvents = events;
+        if (outData) *outData = entry.data;
+        if (entry.callback(entry.fd, events, entry.data) == 0)
+            ALooper_removeFd(current, entry.fd);
+        return ALOOPER_POLL_CALLBACK;
+    }
+    return ALOOPER_POLL_TIMEOUT;
+}
+}
+EOF
+for t in live/*_test.cpp tools/npu/*_test.cpp; do
     n=$(basename "$t" .cpp)
-    g++ -std=c++17 -O1 -Wall -Wextra -Werror "$t" -o "out/test/$n"
+    extra=()
+    if [ "$t" = tools/npu/npu_tail_test.cpp ]; then
+        extra=(-Iout/test/npu-stubs out/test/npu-stubs/looper.cpp)
+    fi
+    g++ -std=c++17 -O1 -Wall -Wextra -Werror -pthread "$t" "${extra[@]}" -o "out/test/$n"
     echo "== $n"
     "out/test/$n"
     # the same test under AddressSanitizer + UndefinedBehaviorSanitizer, where the compiler has them
-    if g++ -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all "$t" -o "out/test/$n-asan" 2>/dev/null; then
+    if g++ -std=c++17 -O1 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-sanitize-recover=all "$t" "${extra[@]}" -o "out/test/$n-asan" 2>/dev/null; then
         echo "== $n (asan+ubsan)"
         "out/test/$n-asan"
     fi

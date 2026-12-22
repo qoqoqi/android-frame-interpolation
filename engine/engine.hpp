@@ -107,14 +107,19 @@ struct Engine : Work {
 
     VkSurfaceKHR surf = VK_NULL_HANDLE;
     VkSwapchainKHR sc = VK_NULL_HANDLE;
+    ANativeWindow* win = nullptr;  // the window behind surf, owned by the caller; kept to rebuild the swapchain
     VkExtent2D ex{};
-    std::vector<VkImageView> fbViews;
+    std::vector<VkImageView> fbViews;  // every view framebuffer() made, the offscreen one included
+    std::vector<VkImageView> scViews;  // the subset belonging to sc; only these die with it
     std::vector<VkImage> si;
     std::vector<VkSemaphore> done;
-    PFN_vkGetPastPresentationTimingGOOGLE past;
-    PFN_vkGetRefreshCycleDurationGOOGLE cycle;
-    PFN_vkGetAndroidHardwareBufferPropertiesANDROID ahbProps;
+    PFN_vkGetPastPresentationTimingGOOGLE past = nullptr;
+    PFN_vkGetRefreshCycleDurationGOOGLE cycle = nullptr;
+    PFN_vkGetAndroidHardwareBufferPropertiesANDROID ahbProps = nullptr;
+    bool displayTiming = false;  // VK_GOOGLE_display_timing is on and its entry points resolved; off = untimed presents
     bool fences = false;  // the GPU can wait for a fence of the system
+    bool scStale = false;  // OUT_OF_DATE seen: rebuild the swapchain once no image is held
+    int heldImages = 0;    // acquired from sc and not presented yet; a rebuild must wait for 0
     uint64_t refresh = 8333333;
 
     int cur = 0;      // slot of the newest real frame
@@ -213,6 +218,7 @@ struct Engine : Work {
         ci.pSubpasses = &s;
         ci.pDependencies = d;
         const auto make = PFN_vkCreateRenderPass2KHR(vkGetDeviceProcAddr(dev, "vkCreateRenderPass2KHR"));
+        if (!make) DIE("missing vkCreateRenderPass2KHR");
         VkRenderPass p;
         VK(make(dev, &ci, nullptr, &p));
         return p;
@@ -358,10 +364,33 @@ struct Engine : Work {
         return t;
     }
 
+    static bool hasExt(const std::vector<VkExtensionProperties>& have, const char* name) {
+        return std::any_of(have.begin(), have.end(), [name](const auto& e) { return !std::strcmp(e.extensionName, name); });
+    }
+
+    // The two-call enumeration idiom, retrying when the list grows between the calls (VK_INCOMPLETE).
+    template <typename T, typename F>
+    static std::vector<T> enumerate(F&& call) {
+        uint32_t n = 0;
+        VK(call(&n, nullptr));
+        std::vector<T> v;
+        for (;;) {
+            v.assign(n, {});
+            uint32_t m = n;
+            const VkResult r = call(&m, v.data());
+            if (r == VK_SUCCESS) {
+                v.resize(m);
+                return v;
+            }
+            if (r != VK_INCOMPLETE) DIE("enumerate -> %d", int(r));
+            VK(call(&n, nullptr));
+        }
+    }
+
     // Tiles of 8x8 with a rate each, from a compute shader?
     bool coarseWorks(const std::vector<VkExtensionProperties>& have) const {
         for (const char* n : {"VK_KHR_create_renderpass2", "VK_KHR_fragment_shading_rate"})
-            if (std::none_of(have.begin(), have.end(), [n](const auto& e) { return !std::strcmp(e.extensionName, n); })) return false;
+            if (!hasExt(have, n)) return false;
         VkPhysicalDeviceFragmentShadingRateFeaturesKHR f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
         VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f, {}};
         vkGetPhysicalDeviceFeatures2(pd, &f2);
@@ -380,49 +409,80 @@ struct Engine : Work {
         VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         ai.apiVersion = VK_API_VERSION_1_1;
         const char* ie[] = {"VK_KHR_surface", "VK_KHR_android_surface"};
+        const auto ihave = enumerate<VkExtensionProperties>(
+            [](uint32_t* n, VkExtensionProperties* e) { return vkEnumerateInstanceExtensionProperties(nullptr, n, e); });
+        for (const char* name : ie)
+            if (!hasExt(ihave, name)) DIE("missing instance extension %s", name);
         VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         ii.pApplicationInfo = &ai;
         ii.enabledExtensionCount = 2;
         ii.ppEnabledExtensionNames = ie;
         VK(vkCreateInstance(&ii, nullptr, &inst));
-        uint32_t n = 1;
-        vkEnumeratePhysicalDevices(inst, &n, &pd);
-        if (!n) DIE("no GPU");
+        // The first GPU with a queue family that does both graphics and compute; everything runs on that one queue.
+        const auto gpus = enumerate<VkPhysicalDevice>(
+            [this](uint32_t* n, VkPhysicalDevice* g) { return vkEnumeratePhysicalDevices(inst, n, g); });
+        if (gpus.empty()) DIE("no GPU");
+        const VkQueueFlags need = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+        std::vector<VkQueueFamilyProperties> fam;
+        pd = VK_NULL_HANDLE;
+        for (const VkPhysicalDevice gpu : gpus) {
+            uint32_t n = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, nullptr);
+            fam.assign(n, {});
+            vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, fam.data());
+            fam.resize(n);
+            for (uint32_t k = 0; k < n; ++k)
+                if (fam[k].queueCount && (fam[k].queueFlags & need) == need) {
+                    pd = gpu, qf = k;
+                    break;
+                }
+            if (pd) break;
+        }
+        if (!pd) DIE("no GPU with a graphics+compute queue family");
         VkPhysicalDeviceProperties pr;
         vkGetPhysicalDeviceProperties(pd, &pr);
         tick = pr.limits.timestampPeriod;
         qualcomm = pr.vendorID == 0x5143;
         std::printf("GPU: %s, Vulkan %u.%u.%u, driver %x\n", pr.deviceName, VK_API_VERSION_MAJOR(pr.apiVersion), VK_API_VERSION_MINOR(pr.apiVersion), VK_API_VERSION_PATCH(pr.apiVersion), pr.driverVersion);
         std::fflush(stdout);
+        if (pr.apiVersion < VK_API_VERSION_1_1) DIE("Vulkan 1.1 required, GPU has %u.%u", VK_API_VERSION_MAJOR(pr.apiVersion), VK_API_VERSION_MINOR(pr.apiVersion));
+        // The features enabled below, checked first so the reason names the feature instead of a bare device error.
+        VkPhysicalDeviceFeatures avail;
+        vkGetPhysicalDeviceFeatures(pd, &avail);
+        if (!avail.shaderStorageImageExtendedFormats) DIE("missing feature shaderStorageImageExtendedFormats");
+        VkPhysicalDeviceSamplerYcbcrConversionFeatures yavail{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES};
+        VkPhysicalDeviceFeatures2 favail{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &yavail, {}};
+        vkGetPhysicalDeviceFeatures2(pd, &favail);
+        if (!yavail.samplerYcbcrConversion) DIE("missing feature samplerYcbcrConversion");
+        if (!fam[qf].timestampValidBits || !tick) DIE("missing feature queue timestamps");
         vkGetPhysicalDeviceMemoryProperties(pd, &mem);
-        vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, nullptr);
-        std::vector<VkQueueFamilyProperties> fam(n);
-        vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, fam.data());
-        const VkQueueFlags need = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
-        while (qf < n && (fam[qf].queueFlags & need) != need) ++qf;
         const float prio = 1;
         VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
         qi.queueFamilyIndex = qf;
         qi.queueCount = 1;
         qi.pQueuePriorities = &prio;
-        const char* de[] = {"VK_KHR_swapchain", "VK_ANDROID_external_memory_android_hardware_buffer", "VK_EXT_queue_family_foreign", "VK_GOOGLE_display_timing", nullptr, nullptr, nullptr, nullptr};
-        uint32_t nd = 4;
+        const auto have = enumerate<VkExtensionProperties>(
+            [this](uint32_t* n, VkExtensionProperties* e) { return vkEnumerateDeviceExtensionProperties(pd, nullptr, n, e); });
+        // Required: without one of these there is no path at all, so name it and stop.
+        std::vector<const char*> de = {"VK_KHR_swapchain", "VK_ANDROID_external_memory_android_hardware_buffer", "VK_EXT_queue_family_foreign"};
+        for (const char* name : de)
+            if (!hasExt(have, name)) DIE("missing device extension %s", name);
+        // Optional: each only turns its own feature off (untimed presents, CPU fence waits, normal queue priority).
+        displayTiming = hasExt(have, "VK_GOOGLE_display_timing");
+        fences = hasExt(have, "VK_KHR_external_semaphore_fd");
+        high = hasExt(have, "VK_EXT_global_priority");
+        if (!displayTiming) std::printf("display timing: off, VK_GOOGLE_display_timing missing\n");
+        if (!fences) std::printf("external semaphore fd: off, VK_KHR_external_semaphore_fd missing\n");
+        if (!high) std::printf("global priority: off, VK_EXT_global_priority missing\n");
+        if (displayTiming) de.push_back("VK_GOOGLE_display_timing");
+        if (fences) de.push_back("VK_KHR_external_semaphore_fd");
+        VkPhysicalDeviceFragmentShadingRateFeaturesKHR rf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+        if (coarse && !coarseWorks(have)) coarse = false, std::printf("VRS: not supported\n");
+        if (coarse) de.push_back("VK_KHR_create_renderpass2"), de.push_back("VK_KHR_fragment_shading_rate");
         // A frame made late is worthless, so our short jobs go before the game's. Some drivers refuse; then normal priority.
         VkDeviceQueueGlobalPriorityCreateInfoEXT gp{VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT};
         gp.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT;
-        uint32_t ne = 0;
-        vkEnumerateDeviceExtensionProperties(pd, nullptr, &ne, nullptr);
-        std::vector<VkExtensionProperties> have(ne);
-        vkEnumerateDeviceExtensionProperties(pd, nullptr, &ne, have.data());
-        for (const auto& e : have) {
-            high |= !std::strcmp(e.extensionName, "VK_EXT_global_priority");
-            fences |= !std::strcmp(e.extensionName, "VK_KHR_external_semaphore_fd");
-        }
-        if (fences) de[nd++] = "VK_KHR_external_semaphore_fd";
-        VkPhysicalDeviceFragmentShadingRateFeaturesKHR rf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
-        if (coarse && !coarseWorks(have)) coarse = false, std::printf("VRS: not supported\n");
-        if (coarse) de[nd++] = "VK_KHR_create_renderpass2", de[nd++] = "VK_KHR_fragment_shading_rate";
-        if (high) de[nd++] = "VK_EXT_global_priority";  // the last one, see below
+        if (high) de.push_back("VK_EXT_global_priority");  // the last one, see below
         VkPhysicalDeviceSamplerYcbcrConversionFeatures yf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES};
         yf.samplerYcbcrConversion = VK_TRUE;
         rf.pipelineFragmentShadingRate = rf.attachmentFragmentShadingRate = VK_TRUE;
@@ -433,20 +493,31 @@ struct Engine : Work {
         di.pNext = &yf;
         di.queueCreateInfoCount = 1;
         di.pQueueCreateInfos = &qi;
-        di.enabledExtensionCount = nd;
+        di.enabledExtensionCount = uint32_t(de.size());
         if (high) qi.pNext = &gp;
-        di.ppEnabledExtensionNames = de;
+        di.ppEnabledExtensionNames = de.data();
         di.pEnabledFeatures = &ft;
         if (high && vkCreateDevice(pd, &di, nullptr, &dev) != VK_SUCCESS) {
             high = false;
-            di.enabledExtensionCount = nd - 1;
+            de.pop_back();  // VK_EXT_global_priority was last
+            di.enabledExtensionCount = uint32_t(de.size());
             qi.pNext = nullptr;
         }
         if (!high) VK(vkCreateDevice(pd, &di, nullptr, &dev));
         vkGetDeviceQueue(dev, qf, 0, &q);
         past = PFN_vkGetPastPresentationTimingGOOGLE(vkGetDeviceProcAddr(dev, "vkGetPastPresentationTimingGOOGLE"));
         cycle = PFN_vkGetRefreshCycleDurationGOOGLE(vkGetDeviceProcAddr(dev, "vkGetRefreshCycleDurationGOOGLE"));
+        if (displayTiming && (!past || !cycle)) {
+            displayTiming = false;
+            std::printf("display timing: off, entry point missing (past %d, cycle %d)\n", past != nullptr, cycle != nullptr);
+        }
         ahbProps = PFN_vkGetAndroidHardwareBufferPropertiesANDROID(vkGetDeviceProcAddr(dev, "vkGetAndroidHardwareBufferPropertiesANDROID"));
+        if (!ahbProps) DIE("missing vkGetAndroidHardwareBufferPropertiesANDROID");
+        // ../live loads vkImportSemaphoreFdKHR itself when fences is on; do not let it find a null there.
+        if (fences && !vkGetDeviceProcAddr(dev, "vkImportSemaphoreFdKHR")) {
+            fences = false;
+            std::printf("external semaphore fd: off, vkImportSemaphoreFdKHR missing\n");
+        }
 
         VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         ci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -698,67 +769,154 @@ struct Engine : Work {
         return ext[b] = e;
     }
 
-    void openWindow(ANativeWindow* win) {
-        // Ask for the fastest common rate; on a slower panel the system clamps this.
-        // (ANativeWindow cannot report the panel's modes, so there is nothing exact to ask for.)
-        ANativeWindow_setFrameRate(win, 120, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
-        VkAndroidSurfaceCreateInfoKHR asi{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
-        asi.window = win;
-        VK(vkCreateAndroidSurfaceKHR(inst, &asi, nullptr, &surf));
-        VkBool32 ok = VK_FALSE;
-        vkGetPhysicalDeviceSurfaceSupportKHR(pd, qf, surf, &ok);
-        if (!ok) DIE("surface not supported");
+    // Build a swapchain on surf from what the surface offers, handing the retired one over as oldSwapchain.
+    // The framebuffers/views/semaphores of the old one must already be gone (destroySwapchainViews).
+    void buildSwapchain(VkSwapchainKHR old) {
         VkSurfaceCapabilitiesKHR c;
         VK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surf, &c));
-        ex = {uint32_t(ANativeWindow_getWidth(win)), uint32_t(ANativeWindow_getHeight(win))};
+        if (!(c.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) DIE("surface cannot be drawn into (usage %x)", c.supportedUsageFlags);
+        // The render passes and framebuffer views are RGBA8, so the format is fixed; the colour space comes
+        // from the surface's list, sRGB preferred. A lone UNDEFINED format means any format is accepted.
+        const auto fmts = enumerate<VkSurfaceFormatKHR>(
+            [this](uint32_t* n, VkSurfaceFormatKHR* f) { return vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surf, n, f); });
+        const uint32_t nf = uint32_t(fmts.size());
+        VkSurfaceFormatKHR fmt{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+        for (const auto& f : fmts)
+            if (f.format == VK_FORMAT_R8G8B8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                fmt = f;
+                break;
+            }
+        if (fmt.format == VK_FORMAT_UNDEFINED)
+            for (const auto& f : fmts)
+                if (f.format == VK_FORMAT_R8G8B8A8_UNORM) {
+                    fmt = f;
+                    break;
+                }
+        if (fmt.format == VK_FORMAT_UNDEFINED && nf == 1 && fmts[0].format == VK_FORMAT_UNDEFINED)
+            fmt = {VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+        if (fmt.format == VK_FORMAT_UNDEFINED) DIE("surface has no VK_FORMAT_R8G8B8A8_UNORM format (%u offered)", nf);
+        const auto modes = enumerate<VkPresentModeKHR>(
+            [this](uint32_t* n, VkPresentModeKHR* m) { return vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surf, n, m); });
+        if (modes.empty()) DIE("surface has no present mode");
+        // FIFO is what timed presents are planned against; it is also the one mode every surface must offer.
+        VkPresentModeKHR mode = modes[0];
+        for (const VkPresentModeKHR want : {VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR})
+            if (std::find(modes.begin(), modes.end(), want) != modes.end()) {
+                mode = want;
+                break;
+            }
+        // currentExtent is the size the surface demands; only when it is undefined may the window size be
+        // asked for, and then clamped to what the surface allows.
+        ex = c.currentExtent;
+        if (ex.width == 0xFFFFFFFFu || ex.height == 0xFFFFFFFFu) {
+            const int w = ANativeWindow_getWidth(win), h = ANativeWindow_getHeight(win);
+            if (w <= 0 || h <= 0) DIE("window size %dx%d", w, h);
+            ex = {std::clamp(uint32_t(w), c.minImageExtent.width, c.maxImageExtent.width),
+                  std::clamp(uint32_t(h), c.minImageExtent.height, c.maxImageExtent.height)};
+        }
+        if (!ex.width || !ex.height) DIE("surface extent %ux%u", ex.width, ex.height);
         VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
         ci.surface = surf;
         ci.minImageCount = std::max(images, c.minImageCount);
         if (c.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, c.maxImageCount);
-        ci.imageFormat = VK_FORMAT_R8G8B8A8_UNORM;
-        ci.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        ci.imageFormat = fmt.format;
+        ci.imageColorSpace = fmt.colorSpace;
         ci.imageExtent = ex;
         ci.imageArrayLayers = 1;
         // Drawn by a render pass. With STORAGE, to write it from a compute shader, the display hardware refuses the buffer
         // (seen on the Duo), and then the whole screen is composed on the GPU.
         ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        ci.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;  // the compositor rotates the portrait panel
-        ci.compositeAlpha = c.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-        ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+        ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        // Identity lets the compositor rotate the portrait panel; only if the surface refuses it, take its
+        // current transform (the picture then comes out unrotated, but at least the swapchain exists).
+        ci.preTransform = c.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : c.currentTransform;
+        if (!(c.supportedTransforms & ci.preTransform)) DIE("no supported surface transform (%x)", c.supportedTransforms);
+        ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        for (const VkCompositeAlphaFlagBitsKHR want : {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+                                                       VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR})
+            if (c.supportedCompositeAlpha & want) {
+                ci.compositeAlpha = want;
+                break;
+            }
+        if (!(c.supportedCompositeAlpha & ci.compositeAlpha)) DIE("no supported composite alpha (%x)", c.supportedCompositeAlpha);
+        ci.presentMode = mode;
         ci.clipped = VK_TRUE;
+        ci.oldSwapchain = old;
         VK(vkCreateSwapchainKHR(dev, &ci, nullptr, &sc));
-        uint32_t n = 0;
-        VK(vkGetSwapchainImagesKHR(dev, sc, &n, nullptr));
-        si.resize(n);
-        VK(vkGetSwapchainImagesKHR(dev, sc, &n, si.data()));
+        si = enumerate<VkImage>([this](uint32_t* n, VkImage* im) { return vkGetSwapchainImagesKHR(dev, sc, n, im); });
+        const uint32_t n = uint32_t(si.size());
+        if (!n) DIE("swapchain with no images");
         // WSI guarantees progress when at most n - minImageCount images are held before acquire.
-        acquireLimit = n - c.minImageCount + 1;
+        acquireLimit = n > c.minImageCount ? n - c.minImageCount + 1 : 1;
         done.resize(n);
         for (auto im : si) {
             fb.push_back(framebuffer(im, ex.width, ex.height));
+            scViews.push_back(fbViews.back());
             // the tiles of the rate are those of the picture: only without scaling
             if (coarse && ex.width == uint32_t(W) && ex.height == uint32_t(H)) fbCoarse.push_back(framebuffer(im, ex.width, ex.height, true));
         }
         const VkSemaphoreCreateInfo sm{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         for (auto& s : done) VK(vkCreateSemaphore(dev, &sm, nullptr, &s));
         VkRefreshCycleDurationGOOGLE rc{};
-        if (cycle(dev, sc, &rc) == VK_SUCCESS && rc.refreshDuration) refresh = rc.refreshDuration;
-        LOG("window %ux%u, %u images, refresh %.3f ms", ex.width, ex.height, n, double(refresh) / 1e6);
+        if (displayTiming && cycle(dev, sc, &rc) == VK_SUCCESS && rc.refreshDuration) refresh = rc.refreshDuration;
+        LOG("window %ux%u, %u images, format %d, colour space %d, present mode %d, refresh %.3f ms",
+            ex.width, ex.height, n, int(fmt.format), int(fmt.colorSpace), int(mode), double(refresh) / 1e6);
+    }
+
+    void destroySwapchainViews() {
+        for (auto s : done) vkDestroySemaphore(dev, s, nullptr);
+        for (auto f : fb) vkDestroyFramebuffer(dev, f, nullptr);
+        for (auto f : fbCoarse) vkDestroyFramebuffer(dev, f, nullptr);
+        for (auto v : scViews) vkDestroyImageView(dev, v, nullptr);
+        fbViews.erase(std::remove_if(fbViews.begin(), fbViews.end(),
+                                     [this](VkImageView v) { return std::find(scViews.begin(), scViews.end(), v) != scViews.end(); }),
+                      fbViews.end());
+        done.clear(), fb.clear(), fbCoarse.clear(), scViews.clear(), si.clear();
+    }
+
+    // The surface changed under us (OUT_OF_DATE). Only called with no image held, so no frame
+    // still draws into or presents from the old swapchain. pid and phase carry over: present IDs must not
+    // repeat, and the vsync phase of the same display is still the best knowledge there is.
+    void recreateSwapchain() {
+        if (!sc || !surf || !win) DIE("recreate with no window");
+        LOG("recreating swapchain");
+        vkDeviceWaitIdle(dev);
+        for (auto& f : ring) reap(f);
+        feedback();  // timings of the old swapchain are gone once it is destroyed
+        const VkSwapchainKHR old = sc;
+        destroySwapchainViews();
+        buildSwapchain(old);
+        vkDestroySwapchainKHR(dev, old, nullptr);
+        scStale = false;
+    }
+
+    void openWindow(ANativeWindow* window) {
+        if (sc || surf) DIE("window already open");
+        // Ask for the fastest common rate; on a slower panel the system clamps this.
+        // (ANativeWindow cannot report the panel's modes, so there is nothing exact to ask for.)
+        ANativeWindow_setFrameRate(window, 120, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+        VkAndroidSurfaceCreateInfoKHR asi{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
+        asi.window = window;
+        VK(vkCreateAndroidSurfaceKHR(inst, &asi, nullptr, &surf));
+        VkBool32 ok = VK_FALSE;
+        VK(vkGetPhysicalDeviceSurfaceSupportKHR(pd, qf, surf, &ok));
+        if (!ok) DIE("surface not supported");
+        win = window;  // heldImages carries over: a frame prepared on the old window may still be presented
+        scStale = false;
+        buildSwapchain(VK_NULL_HANDLE);
     }
 
     void closeWindow() {
         if (!sc) return;
         vkDeviceWaitIdle(dev);
         for (auto& f : ring) reap(f);
-        for (auto s : done) vkDestroySemaphore(dev, s, nullptr);
-        for (auto f : fb) vkDestroyFramebuffer(dev, f, nullptr);
-        for (auto f : fbCoarse) vkDestroyFramebuffer(dev, f, nullptr);
-        for (auto v : fbViews) vkDestroyImageView(dev, v, nullptr);
-        fb.clear(), fbCoarse.clear(), fbViews.clear();
+        destroySwapchainViews();
         vkDestroySwapchainKHR(dev, sc, nullptr);
         vkDestroySurfaceKHR(inst, surf, nullptr);
         sc = VK_NULL_HANDLE;
         surf = VK_NULL_HANDLE;
+        win = nullptr;
+        scStale = false;
         phase = 0;
     }
 
@@ -878,11 +1036,23 @@ struct Engine : Work {
 
     uint32_t window(Frame& f) {
         reap(f);
+        if (!sc) DIE("acquire with no window");
+        if (scStale && !heldImages) recreateSwapchain();
         uint32_t idx;
         const int64_t deadline = now() + 2000000000ll;  // a stuck compositor should end the process, not hang it
         for (;;) {
             const VkResult ar = vkAcquireNextImageKHR(dev, sc, 50000000, f.acquired, VK_NULL_HANDLE, &idx);
-            if (ar == VK_SUCCESS || ar == VK_SUBOPTIMAL_KHR) return idx;
+            if (ar == VK_SUCCESS || ar == VK_SUBOPTIMAL_KHR) {
+                ++heldImages;
+                return idx;
+            }
+            if (ar == VK_ERROR_OUT_OF_DATE_KHR) {
+                scStale = true;
+                if (heldImages) DIE("acquire out of date with %d images held", heldImages);
+                recreateSwapchain();
+                if (now() > deadline) DIE("acquire keeps running out of date");
+                continue;
+            }
             if (ar != VK_TIMEOUT && ar != VK_NOT_READY) DIE("acquire %d", int(ar));
             if (now() > deadline) DIE("acquire timeout");
         }
@@ -999,19 +1169,29 @@ struct Engine : Work {
     }
 
     void present(uint32_t idx) {
-        const VkPresentTimeGOOGLE pt{pid, uint64_t(plan())};
+        if (!sc) DIE("present with no window");
+        // plan() keys its bookkeeping by the pid being presented, so it runs before pid moves on.
+        // Without display timing there is no wanted time to give and no feedback to key, so the
+        // present goes out untimed and plan() is not called; pid still advances and never repeats.
+        VkPresentTimeGOOGLE pt{pid, 0};
+        if (displayTiming) pt.desiredPresentTime = uint64_t(plan());
         ++pid;
         const VkPresentTimesInfoGOOGLE ti{VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, nullptr, 1, &pt};
         VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-        pi.pNext = &ti;
+        pi.pNext = displayTiming ? &ti : nullptr;
         pi.waitSemaphoreCount = pi.swapchainCount = 1;
         pi.pWaitSemaphores = &done[idx];
         pi.pSwapchains = &sc;
         pi.pImageIndices = &idx;
         const VkResult pres = vkQueuePresentKHR(q, &pi);
-        if (pres != VK_SUCCESS && pres != VK_SUBOPTIMAL_KHR) DIE("present %d", int(pres));
+        if (heldImages > 0) --heldImages;
+        // SUBOPTIMAL is no reason to rebuild: Android answers it to every present whose swapchain is not turned like the panel
+        // (libvulkan swapchain.cpp), and ours never is on a portrait panel, see preTransform. A rebuild would not change that.
+        if (pres == VK_ERROR_OUT_OF_DATE_KHR) scStale = true;
+        else if (pres != VK_SUCCESS && pres != VK_SUBOPTIMAL_KHR) DIE("present %d", int(pres));
         sentAt = now();
         feedback();
+        if (scStale && !heldImages) recreateSwapchain();
     }
 
     static double pct(std::vector<double> v, double p) {
@@ -1021,10 +1201,15 @@ struct Engine : Work {
     }
 
     void feedback() {
+        if (!displayTiming || !past || !sc) return;
         uint32_t n = 0;
-        past(dev, sc, &n, nullptr);
+        if (past(dev, sc, &n, nullptr) != VK_SUCCESS) return;
         std::vector<VkPastPresentationTimingGOOGLE> t(n);
-        if (n) past(dev, sc, &n, t.data());
+        if (n) {
+            const uint32_t cap = n;
+            past(dev, sc, &n, t.data());
+            n = std::min(n, cap);  // more timings may have landed between the two calls
+        }
         for (uint32_t k = 0; k < n; ++k) {
             phase = int64_t(t[k].actualPresentTime);
             shown(t[k].presentID, phase);
