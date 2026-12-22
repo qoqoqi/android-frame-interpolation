@@ -64,6 +64,13 @@ bash tools/test.sh
 ```
 `g++`, JDK 11 이상, Python 3(`numpy`, `Pillow`)이 있어야 합니다. GitHub도 푸시와 PR마다 같은 시험과 리눅스 APK 빌드(셰이더 컴파일·검증 포함)를 돌립니다(`.github/workflows/test.yml`).
 
+셰이더가 만든 그림도 봅니다. 정답을 아는 합성 장면을 보간해 차이를 재고, 전에 잰 값보다 나빠지면 실패합니다. Vulkan이 되는 PC면 어디서든 돌릴 수 있고(`numpy`, `Pillow`, `vulkan`), GitHub에서는 CPU로 돕니다.
+```
+python tools/pixel_test.py out/motion/spv      # 움직임, 장면 전환, 멈춘 화면, 고정된 표시. 10초쯤
+python tools/overlay_test.py out/motion/spv    # HUD 보호: 바뀌는 자막, 반투명 선. 1분쯤
+```
+그림을 일부러 바꾼 뒤에는 `pixel_test.py`에 `--measure`를 붙여 새 기준값을 얻습니다. 값이 커졌다면 PR에 까닭을 적어 주세요. 합성 장면이라 실제 게임의 화질이나 기기에서만 생기는 문제는 잡지 못합니다.
+
 기기에서 돌리려면:
 
 ```powershell
