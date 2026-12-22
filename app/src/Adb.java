@@ -355,6 +355,15 @@ final class Adb implements Closeable {
         return (KeyStore.PrivateKeyEntry) s.getEntry(KEY, null);
     }
 
+    /** Whether this app still holds its key (kept when a registration is withdrawn, so registering again reuses the device's list entry). */
+    static synchronized boolean hasKey() {
+        try {
+            return store().containsAlias(KEY);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** What the device still lists as allowed is worth nothing without the key. */
     static synchronized void forget(Context c) throws Exception {
         new File(c.getFilesDir(), "adbkey").delete();

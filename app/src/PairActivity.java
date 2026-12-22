@@ -36,7 +36,7 @@ public class PairActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private TextView state, found;
     private EditText code, port;
-    private Button go, off;
+    private Button go, off, notice;
     private NsdManager nsd;
     private NsdManager.DiscoveryListener listening;
     private volatile int heard;  // the pairing port announced by this device, 0 while none
@@ -64,8 +64,9 @@ public class PairActivity extends Activity {
         how.addView(Ui.title(this, "순서"));
         TextView steps = Ui.text(this, "1. 개발자 옵션에서 USB 디버깅을 켭니다. 꺼져 있으면 연결이 유지되지 않습니다.\n"
                 + "2. 와이파이에 연결하고 무선 디버깅을 켭니다. 묻는 창에서 '이 네트워크에서 항상 허용'을 선택하세요.\n"
-                + "3. 무선 디버깅 화면에서 '페어링 코드로 기기 페어링'을 누릅니다. 그 창은 코드를 넣을 때까지 열어 두어야 하므로, 분할 화면이나 팝업 창으로 이 화면과 함께 띄우세요.\n"
-                + "4. 창에 보이는 6자리 코드를 아래에 넣고 '등록'을 누릅니다.", 14, Ui.TEXT);
+                + "3. 아래 '알림으로 코드 입력'을 누릅니다.\n"
+                + "4. 무선 디버깅 화면에서 '페어링 코드로 기기 페어링'을 눌러 창을 띄웁니다. 그 창은 코드를 넣을 때까지 화면에 있어야 하므로, 이 앱으로 돌아오지 말고 알림 패널을 내려 알림의 '코드 입력' 칸에 창에 보이는 6자리 코드를 넣으세요.\n"
+                + "분할 화면이나 팝업 창으로 이 화면과 함께 띄울 수 있는 기기에서는 아래 입력칸에 넣어도 됩니다.", 14, Ui.TEXT);
         how.addView(steps);
         Ui.gap(steps, 6);
         Button open = button(how, "개발자 옵션 열기");
@@ -84,6 +85,9 @@ public class PairActivity extends Activity {
         enter.addView(Ui.title(this, "페어링 코드"));
         found = Ui.text(this, "", 14, Ui.DIM);
         enter.addView(found);
+        notice = button(enter, "알림으로 코드 입력 (권장)");
+        Ui.gap(notice, 10);
+        notice.setOnClickListener(v -> askByNotice());
         code = field(enter, "6자리 코드", 6);
         port = field(enter, "포트 (찾지 못할 때만: 창의 'IP 주소 및 포트'에서 : 뒤 숫자)", 5);
         go = button(enter, "등록");
@@ -102,7 +106,7 @@ public class PairActivity extends Activity {
         off = button(after, "무선 디버깅 끄기");
         Ui.gap(off, 10);
         off.setOnClickListener(v -> new Thread(() -> Starter.wirelessOff(getApplicationContext())).start());
-        TextView undo = Ui.text(this, "이상하면 앱의 '권한과 등록'에서 '자동 연결 등록 해제'를 누르세요. 앱의 열쇠를 지우고 권한을 돌려줍니다. 무선 디버깅의 '페어링된 기기' 목록에 남는 fg-control 항목도 지워도 됩니다.", 13, Ui.DIM);
+        TextView undo = Ui.text(this, "이상하면 앱의 '권한과 등록'에서 '자동 연결 등록 해제'를 누르세요. 권한을 돌려주고 자동 연결을 끕니다. 열쇠는 남겨 두어 다시 등록해도 '페어링된 기기' 목록이 늘지 않으며, 열쇠까지 지우려면 이어서 '신뢰 지우기'를 누르세요.", 13, Ui.DIM);
         after.addView(undo);
         Ui.gap(undo, 8);
     }
@@ -149,6 +153,23 @@ public class PairActivity extends Activity {
         tried = true;
         go.setEnabled(false);
         new Thread(() -> Starter.pair(getApplicationContext(), p, c)).start();
+    }
+
+    /** The code is typed in a notification, so the system's pairing dialog can stay on screen while it is. */
+    private void askByNotice() {
+        if (!PairNotice.allowed(this)) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1);
+            return;
+        }
+        PairNotice.ask(this);
+        Toast.makeText(this, "이제 설정에서 페어링 코드 창을 연 뒤, 알림 패널을 내려 코드를 넣으세요.", Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (request != 1) return;
+        if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) askByNotice();
+        else Toast.makeText(this, "알림을 허용하지 않으면 알림으로 코드를 넣을 수 없습니다. 아래 입력칸을 쓰세요.", Toast.LENGTH_LONG).show();
     }
 
     @Override
@@ -234,7 +255,7 @@ public class PairActivity extends Activity {
         listening = null;
     }
 
-    private static boolean own(InetAddress a) {
+    static boolean own(InetAddress a) {
         if (a == null) return false;
         try {
             for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces()))

@@ -36,7 +36,8 @@ public class MainActivity extends Activity {
     private Button connect, pair;
     private LinearLayout col, help, fresh;
     private RadioGroup mode;
-    private Button games, withdraw;
+    private Button games, withdraw, trust;
+    private volatile boolean keyed;  // the app still holds its adb key
     private Switch auto, stable, lowLatency;
     private TextView updNow, rights, rightsNow, autoAbout, freshTitle, freshHow;
     private Button check, update;
@@ -173,8 +174,26 @@ public class MainActivity extends Activity {
         withdraw = button(ownMore, "자동 연결 등록 해제");
         Ui.gap(withdraw, 10);
         withdraw.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("자동 연결 등록을 해제할까요?")
-                .setMessage("adb 열쇠를 지우고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 기기를 끌 때까지 유지됩니다. 그 뒤에는 'PC 없이 등록'이나 PC의 설치도구로 다시 연결해야 합니다. 무선 디버깅의 '페어링된 기기'에 fg-control이 남아 있으면 지워도 됩니다. 열쇠가 지워져 더는 쓰이지 않습니다.")
-                .setPositiveButton("해제", (d, w) -> new Thread(() -> Starter.withdraw(getApplicationContext())).start())
+                .setMessage("자동 연결을 끄고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 기기를 끌 때까지 유지됩니다. 그 뒤에는 'PC 없이 등록'이나 PC의 설치도구로 다시 연결해야 합니다. adb 열쇠는 이 앱에 남겨 두어, 다시 등록해도 무선 디버깅의 '페어링된 기기' 목록에 항목이 더 늘지 않습니다. 기기가 이 앱을 아예 믿지 않게 하려면 해제한 뒤 '신뢰 지우기'를 누르세요.")
+                .setPositiveButton("해제", (d, w) -> new Thread(() -> {
+                    Starter.withdraw(getApplicationContext());
+                    keyed = Adb.hasKey();
+                }).start())
+                .setNegativeButton("취소", null).show());
+        trust = button(ownMore, "신뢰 지우기");
+        Ui.gap(trust, 10);
+        trust.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("이 앱의 열쇠를 지울까요?")
+                .setMessage("앱이 가진 adb 열쇠를 지웁니다. 다시 등록하려면 새로 페어링해야 하고, 그때 '페어링된 기기' 목록에 fg-control이 새로 생깁니다. 지금 목록에 있는 fg-control 항목은 열쇠가 없으면 쓸모없으니, 이어서 열리는 개발자 옵션에서 무선 디버깅 > 페어링된 기기로 가서 지우세요.")
+                .setPositiveButton("지우기", (d, w) -> new Thread(() -> {
+                    Starter.forgetKey(getApplicationContext());
+                    keyed = Adb.hasKey();
+                    main.post(() -> {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+                        } catch (RuntimeException ignored) {  // no such screen: the user finds it in the settings
+                        }
+                    });
+                }).start())
                 .setNegativeButton("취소", null).show());
 
         LinearLayout tell = Ui.card(this, col);
@@ -314,6 +333,7 @@ public class MainActivity extends Activity {
         super.onResume();
         Starter.tidyWireless(this);
         Starter.checkRevoke(this);
+        new Thread(() -> keyed = Adb.hasKey()).start();
         if (!Link.alive() && !Starter.busy) Starter.schedule(this);
         poll.run();
     }
@@ -359,11 +379,13 @@ public class MainActivity extends Activity {
         autoAbout.setText(known ? "기기를 켠 뒤 와이파이에 연결되면 알아서 준비합니다. 무선 디버깅을 잠깐 켰다가 끕니다." : "'PC 없이 등록'이나 PC의 설치도구로 자동 연결을 등록하면 쓸 수 있습니다.");
         withdraw.setVisibility(known ? View.VISIBLE : View.GONE);
         withdraw.setEnabled(!Starter.busy);
+        trust.setVisibility(!known && keyed ? View.VISIBLE : View.GONE);
+        trust.setEnabled(!Starter.busy);
         rightsNow.setText("보간 프로그램 " + (s != null ? "\u2713" : "\u2013") + "  \u00B7  자동 연결 등록 " + (known ? "\u2713" : "\u2013")
                 + "  \u00B7  시스템 설정 변경 " + (Starter.allowed(this) ? "\u2713" : "\u2013") + "  \u00B7  다른 앱 위에 표시 " + (Settings.canDrawOverlays(this) ? "\u2713" : "\u2013"));
         rights.setText(String.join("\n\n",
                 right("보간 프로그램 (adb 권한)", s != null, "화면을 읽고 보간한 화면을 띄웁니다. 이 앱의 요청만 받고, 기기를 끄거나 앱을 지우면 끝납니다."),
-                right("자동 연결용 adb 열쇠", known, "adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 정해 둔 몇 가지 명령(설정 변경 권한 받기, 보간 프로그램 시작, 그 기록 읽기)에만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다."),
+                right("자동 연결용 adb 열쇠", known || keyed, "adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 정해 둔 몇 가지 명령(설정 변경 권한 받기, 보간 프로그램 시작, 그 기록 읽기)에만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다."),
                 right("시스템 설정 변경", Starter.allowed(this), "자동으로 연결할 때 무선 디버깅을 잠깐 켰다 끄는 데 씁니다."),
                 right("다른 앱 위에 표시", Settings.canDrawOverlays(this), "프레임 표시창을 손가락으로 옮기는 데 씁니다."),
                 right("네트워크", true, "이 기기의 adb에 접속하" + "고, '업데이트 확인'이나 '지금 업데이트'를 누를 때만 GitHub에서 새 버전을 확인하고 받는" + " 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.")));

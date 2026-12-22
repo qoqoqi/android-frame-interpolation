@@ -362,7 +362,8 @@ public class Starter extends JobService {
         synchronized (Starter.class) {
             c.getSystemService(JobScheduler.class).cancel(1);
             try {
-                Adb.forget(c);
+                // The key stays: registering again then uses the same entry in the device's list of paired devices
+                // instead of adding another one each time. Nothing uses it while not registered; forgetKey() deletes it.
                 if (Link.prefs.getBoolean("wireless", false) && allowed(c)) Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
                 Link.prefs.edit().remove("wireless").remove("wirelessAt").remove("enrolled").commit();
                 problem = "";
@@ -373,6 +374,27 @@ public class Starter extends JobService {
             } catch (Exception e) {
                 Log.w(TAG, "withdraw", e);
                 problem = "등록을 해제하지 못했습니다: " + e.getMessage();
+            }
+        }
+    }
+
+    /**
+     * Deletes the app's key, for a user who wants the device to stop trusting this app altogether. Only while nothing
+     * is registered: the entry in the device's list of paired devices is the user's to remove, since the app has no
+     * way to do that. Without the key that entry is worth nothing.
+     */
+    static void forgetKey(Context c) {
+        synchronized (Starter.class) {
+            if (enrolled()) {
+                problem = "먼저 자동 연결 등록을 해제하세요.";
+                return;
+            }
+            try {
+                Adb.forget(c);
+                problem = "";
+            } catch (Exception e) {
+                Log.w(TAG, "forgetKey", e);
+                problem = "열쇠를 지우지 못했습니다: " + e.getMessage();
             }
         }
     }
