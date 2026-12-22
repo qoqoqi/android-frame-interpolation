@@ -1,6 +1,8 @@
 package local.fg.control;
 
+import android.Manifest;
 import android.content.Context;
+import android.net.ssl.SSLSockets;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.security.keystore.KeyProtection;
@@ -93,7 +95,7 @@ final class Adb implements Closeable {
                     tls(key.getPrivateKey(), (X509Certificate) key.getCertificate());
                     tls = true;
                 } else if (cmd == AUTH && arg0 == 1 && ask) {
-                    send(AUTH, 3, 0, (text((RSAPublicKey) key.getCertificate().getPublicKey()) + " fg-control\0").getBytes(StandardCharsets.UTF_8));
+                    send(AUTH, 3, 0, (publicKey(key) + "\0").getBytes(StandardCharsets.UTF_8));
                     s.setSoTimeout(120000);
                     ask = false;
                 } else {
@@ -103,6 +105,23 @@ final class Adb implements Closeable {
         } catch (Exception e) {
             close();
             throw e;
+        }
+    }
+
+    /**
+     * Wireless debugging's "pair with pairing code": tells the daemon on `port` to trust this app's key, proving it with
+     * the code the user read off the system's own dialog and typed into this app. Nothing is run here; afterwards the
+     * key opens a TLS connection like after the PC tool's registration. Returns the daemon's name for itself.
+     */
+    static String pair(Context c, int port, String code) throws Exception {
+        final KeyStore.PrivateKeyEntry key = key(c);
+        try (Adb a = new Adb()) {
+            a.s.connect(new InetSocketAddress("127.0.0.1", port), 3000);
+            a.s.setSoTimeout(20000);
+            a.tls(key.getPrivateKey(), (X509Certificate) key.getCertificate());
+            if (!SSLSockets.isSupportedSocket((SSLSocket) a.s)) throw new IOException("this TLS cannot export keying material");
+            final byte[] exported = SSLSockets.exportKeyingMaterial((SSLSocket) a.s, Pairing.LABEL, null, Pairing.EXPORTED);
+            return Pairing.run(a.in, a.out, Pairing.password(code, exported), publicKey(key));
         }
     }
 
@@ -160,8 +179,45 @@ final class Adb implements Closeable {
 
     private int stream;
 
-    /** Runs the command and returns what it printed. */
-    String shell(String command) throws IOException {
+    /**
+     * Every shell command this app ever sends. The connection only takes these, so no other part of the app can hand
+     * the daemon a string of its own making: the key is used for starting the broker and nothing else. What is not
+     * fixed text is the app's own path, which comes from the system and is quoted.
+     */
+    enum Cmd {
+        /** For switching wireless debugging on after a reboot (Starter). */
+        GRANT_SETTINGS,
+        START_BROKER,
+        /** The end of the broker's log, for the diagnostics. */
+        BROKER_LOG,
+        /** For the PC tool, which waits for one of these during its registration. */
+        MARK_ENROLLED,
+        MARK_REFUSED
+    }
+
+    static String command(Context c, Cmd k) {
+        switch (k) {
+            case GRANT_SETTINGS:
+                return "pm grant " + Broker.PKG + " " + Manifest.permission.WRITE_SECURE_SETTINGS + " 2>&1";
+            case START_BROKER:
+                final String apk = Starter.quoted(c.getApplicationInfo().sourceDir);
+                return "CLASSPATH=" + apk + " setsid app_process / --nice-name=fg_broker " + Broker.PKG + ".Broker " + apk + " </dev/null >" + Broker.DIR + ".log 2>&1 & sleep 1";
+            case BROKER_LOG:
+                return "tail -n 8 " + Broker.DIR + ".log 2>&1; echo \"[프로세스 $(pidof fg_broker)]\"";
+            case MARK_ENROLLED:
+                return "touch /data/local/tmp/fg_enrolled";
+            case MARK_REFUSED:
+                return "touch /data/local/tmp/fg_refused";
+        }
+        throw new IllegalArgumentException();
+    }
+
+    /** Runs one of the commands above and returns what it printed. */
+    String run(Context c, Cmd k) throws IOException {
+        return shell(command(c, k));
+    }
+
+    private String shell(String command) throws IOException {
         s.setSoTimeout(20000);
         final int id = ++stream;  // the end of the command before may still arrive
         send(OPEN, id, 0, ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8));
@@ -299,10 +355,24 @@ final class Adb implements Closeable {
         return (KeyStore.PrivateKeyEntry) s.getEntry(KEY, null);
     }
 
+    /** Whether this app still holds its key (kept when a registration is withdrawn, so registering again reuses the device's list entry). */
+    static synchronized boolean hasKey() {
+        try {
+            return store().containsAlias(KEY);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** What the device still lists as allowed is worth nothing without the key. */
     static synchronized void forget(Context c) throws Exception {
         new File(c.getFilesDir(), "adbkey").delete();
         store().deleteEntry(KEY);
+    }
+
+    /** Our key as the daemon lists it: adb's own format, then a name that shows in the system's lists. */
+    private static String publicKey(KeyStore.PrivateKeyEntry key) {
+        return text((RSAPublicKey) key.getCertificate().getPublicKey()) + " fg-control";
     }
 
     // adb's own format of a public key

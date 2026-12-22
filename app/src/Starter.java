@@ -115,15 +115,15 @@ public class Starter extends JobService {
                         Settings.Global.putInt(c.getContentResolver(), WIRELESS, 1);
                     }
                 }
-                final int port = port(c);
+                final int port = port(c, false);
                 try (Adb a = new Adb(c, port, false)) {
                     note("adb 접속됨");
-                    if (died) note("끝난 연결 프로그램의 기록: " + last(a));
+                    if (died) note("끝난 연결 프로그램의 기록: " + last(c, a));
                     died = false;
-                    final String said = a.shell(command(c)).trim();
+                    final String said = a.run(c, Adb.Cmd.START_BROKER).trim();
                     note("연결 프로그램 실행" + (said.isEmpty() ? "" : ": " + said));
                     for (int i = 0; i < 50 && !Link.alive(); ++i) Thread.sleep(100);
-                    if (!Link.alive()) note("시작되지 않은 연결 프로그램의 기록: " + last(a));
+                    if (!Link.alive()) note("시작되지 않은 연결 프로그램의 기록: " + last(c, a));
                 }
                 if (!Link.alive()) throw new IllegalStateException("연결 프로그램이 시작되지 않았습니다.");
                 problem = "";
@@ -250,14 +250,7 @@ public class Starter extends JobService {
             settle();
             try (Adb a = new Adb(c, port, true)) {
                 note("기기가 열쇠를 허용함");
-                final String said = a.shell("pm grant " + Broker.PKG + " " + Manifest.permission.WRITE_SECURE_SETTINGS + " 2>&1").trim();
-                if (!allowed(c)) {
-                    note("권한 거부: " + said.substring(0, Math.min(300, said.length())));
-                    a.shell("touch /data/local/tmp/fg_refused");
-                    throw new IllegalStateException("기기가 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요.");
-                }
-                Link.prefs.edit().putBoolean("enrolled", true).remove("revokePending").commit();
-                a.shell("touch /data/local/tmp/fg_enrolled");
+                register(c, a, true);
                 problem = "";
                 note("등록됨");
                 Link.again();
@@ -273,8 +266,84 @@ public class Starter extends JobService {
         }
     }
 
-    private static String last(Adb a) throws Exception {
-        final String s = a.shell("tail -n 8 " + Broker.DIR + ".log 2>&1; echo \"[프로세스 $(pidof fg_broker)]\"").trim();
+    /** With a key the daemon now trusts: the setting permission the reconnection after a reboot needs, and the mark. */
+    private static void register(Context c, Adb a, boolean pc) throws Exception {
+        final String said = a.run(c, Adb.Cmd.GRANT_SETTINGS).trim();
+        if (!allowed(c)) {
+            note("권한 거부: " + said.substring(0, Math.min(300, said.length())));
+            if (pc) a.run(c, Adb.Cmd.MARK_REFUSED);
+            throw new IllegalStateException("기기가 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요.");
+        }
+        Link.prefs.edit().putBoolean("enrolled", true).remove("revokePending").commit();
+        if (pc) a.run(c, Adb.Cmd.MARK_ENROLLED);
+    }
+
+    /** Set when a registration without a PC has just finished, with wireless debugging still on as the user left it. */
+    static volatile boolean paired;
+
+    /**
+     * Registration without a PC: the user opened "pair device with pairing code" in wireless debugging and typed its
+     * code into PairActivity, which is not exported, so only that screen can start this. Pairing makes the daemon
+     * trust our key; then the same TLS connection as after a reboot grants the setting permission and starts the
+     * broker. No port is opened to the network beyond what wireless debugging itself has open. The code is not kept or logged.
+     */
+    static void pair(Context c, int pairPort, String code) {
+        synchronized (LOCK) {
+            if (enrolling) return;
+            enrolling = true;
+        }
+        synchronized (Starter.class) {
+            busy = true;
+            paired = false;
+            step = "페어링하는 중입니다. 무선 디버깅의 페어링 창을 닫지 마세요.";
+            begin("PC 없이 등록 시작");
+            try {
+                if (setting(c, Settings.Global.ADB_ENABLED) != 1) throw new IllegalStateException("개발자 옵션에서 USB 디버깅을 켜 두세요. 꺼져 있으면 연결이 유지되지 않습니다.");
+                if (setting(c, WIRELESS) != 1) throw new IllegalStateException("무선 디버깅이 꺼져 있습니다. 켜고 '페어링 코드로 기기 페어링'을 연 채로 다시 하세요.");
+                Adb.pair(c, pairPort, code);
+                note("페어링됨");
+                step = "등록하는 중입니다.";
+                try (Adb a = new Adb(c, port(c, true), false)) {
+                    note("adb 접속됨");
+                    register(c, a, false);
+                    note("등록됨");
+                    if (!Link.alive()) {
+                        final String said = a.run(c, Adb.Cmd.START_BROKER).trim();
+                        note("연결 프로그램 실행" + (said.isEmpty() ? "" : ": " + said));
+                        for (int i = 0; i < 50 && !Link.alive(); ++i) Thread.sleep(100);
+                        if (!Link.alive()) note("시작되지 않은 연결 프로그램의 기록: " + last(c, a));
+                    }
+                }
+                problem = Link.alive() ? "" : "등록은 했지만 연결 프로그램이 시작되지 않았습니다. '지금 연결'을 눌러 보세요.";
+                paired = true;
+                Link.again();
+            } catch (Pairing.WrongCode e) {
+                note("페어링 실패: 코드가 다르거나 창이 닫힘");
+                problem = "코드가 맞지 않거나 페어링 창이 닫혔습니다. 무선 디버깅에서 '페어링 코드로 기기 페어링'을 다시 열고 새 코드를 넣어 주세요.";
+            } catch (Exception e) {
+                Log.w(TAG, "pair", e);
+                note("실패: " + chain(e));
+                problem = e instanceof IllegalStateException ? e.getMessage() : "등록하지 못했습니다: " + e.getMessage();
+            } finally {
+                busy = enrolling = false;
+                step = "";
+            }
+        }
+    }
+
+    /** Wireless debugging off, once a registration without a PC no longer needs it: the broker keeps running on USB debugging. */
+    static void wirelessOff(Context c) {
+        synchronized (WIRELESS_LOCK) {
+            if (busy || !allowed(c)) return;
+            Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
+            off = now();
+            paired = false;
+            note("등록 뒤 무선 디버깅을 끔");
+        }
+    }
+
+    private static String last(Context c, Adb a) throws Exception {
+        final String s = a.run(c, Adb.Cmd.BROKER_LOG).trim();
         return s.substring(Math.max(0, s.length() - 900));
     }
 
@@ -293,7 +362,8 @@ public class Starter extends JobService {
         synchronized (Starter.class) {
             c.getSystemService(JobScheduler.class).cancel(1);
             try {
-                Adb.forget(c);
+                // The key stays: registering again then uses the same entry in the device's list of paired devices
+                // instead of adding another one each time. Nothing uses it while not registered; forgetKey() deletes it.
                 if (Link.prefs.getBoolean("wireless", false) && allowed(c)) Settings.Global.putInt(c.getContentResolver(), WIRELESS, 0);
                 Link.prefs.edit().remove("wireless").remove("wirelessAt").remove("enrolled").commit();
                 problem = "";
@@ -304,6 +374,27 @@ public class Starter extends JobService {
             } catch (Exception e) {
                 Log.w(TAG, "withdraw", e);
                 problem = "등록을 해제하지 못했습니다: " + e.getMessage();
+            }
+        }
+    }
+
+    /**
+     * Deletes the app's key, for a user who wants the device to stop trusting this app altogether. Only while nothing
+     * is registered: the entry in the device's list of paired devices is the user's to remove, since the app has no
+     * way to do that. Without the key that entry is worth nothing.
+     */
+    static void forgetKey(Context c) {
+        synchronized (Starter.class) {
+            if (enrolled()) {
+                problem = "먼저 자동 연결 등록을 해제하세요.";
+                return;
+            }
+            try {
+                Adb.forget(c);
+                problem = "";
+            } catch (Exception e) {
+                Log.w(TAG, "forgetKey", e);
+                problem = "열쇠를 지우지 못했습니다: " + e.getMessage();
             }
         }
     }
@@ -334,11 +425,6 @@ public class Starter extends JobService {
         return "'" + path.replace("'", "'\\''") + "'";
     }
 
-    private static String command(Context c) {
-        final String apk = quoted(c.getApplicationInfo().sourceDir);
-        return "CLASSPATH=" + apk + " setsid app_process / --nice-name=fg_broker " + Broker.PKG + ".Broker " + apk + " </dev/null >" + Broker.DIR + ".log 2>&1 & sleep 1";
-    }
-
     private static boolean wifi(Context c) {
         ConnectivityManager m = c.getSystemService(ConnectivityManager.class);
         for (Network n : m.getAllNetworks()) {
@@ -352,7 +438,7 @@ public class Starter extends JobService {
      * Wireless debugging picks a new port every time and announces it on the network. Other devices may do so too, and old announcements live on for a while,
      * so what we hear is tried here. Not every device lets us hear it: after a few seconds we look for the port ourselves.
      */
-    private static int port(Context c) throws Exception {
+    private static int port(Context c, boolean registering) throws Exception {
         final NsdManager m = c.getSystemService(NsdManager.class);
         final LinkedBlockingQueue<NsdServiceInfo> found = new LinkedBlockingQueue<>(), resolved = new LinkedBlockingQueue<>();
         NsdManager.DiscoveryListener l = new NsdManager.DiscoveryListener() {
@@ -371,7 +457,7 @@ public class Starter extends JobService {
         try {
             long on = 0, look = 0;  // since when wireless debugging is on, when to look for the port ourselves
             for (final long start = now(); ; ) {
-                if (enrolling) throw new IllegalStateException("등록을 먼저 합니다.");
+                if (enrolling && !registering) throw new IllegalStateException("등록을 먼저 합니다.");
                 if (setting(c, WIRELESS) != 1) {  // the system takes it back while it asks about this network, and where it does not allow it
                     if (on != 0 || step.isEmpty()) note("시스템이 무선 디버깅을 아직 켜 주지 않음");
                     on = 0;

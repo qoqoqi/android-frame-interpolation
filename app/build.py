@@ -28,6 +28,7 @@ test.mkdir()
 run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', f'{cls}{os.pathsep}{jar}', '-d', test, *sorted((here / 'test').glob('*.java')))
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.UpdateTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.LifecycleTest')
+run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PairingTest')
 plans.check(f'{cls}{os.pathsep}{test}')
 run('java', '-cp', bt / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '31', '--lib', jar, '--output', work, *sorted(cls.rglob('*.class')))
 
