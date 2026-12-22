@@ -11,6 +11,8 @@
 #include <unistd.h>
 #include <vulkan/vulkan.h>
 
+#include "evict.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <ctime>
@@ -678,18 +680,22 @@ struct Engine : Work {
         if (lastTake) wait(lastTake), lastTake.reset();
         std::vector<std::pair<uint64_t, AHardwareBuffer*>> age;
         for (const auto& [b, e] : ext) age.push_back({e.used, b});
-        std::sort(age.begin(), age.end());
-        const size_t n = age.size() - EXT_KEEP;  // the newest stay, among them the two frames in use
-        for (size_t k = 0; k < n; ++k) {
-            Ext& e = ext.at(age[k].second);
+        // The newest stay, and always the buffers the slots show: a duplicate capture refreshes only the older slot,
+        // so on a still screen the newer one can be among the least recently seen (evict.hpp).
+        AHardwareBuffer* shown[2]{};
+        for (int k = 0; k < 2; ++k)
+            if (pic[k]) AImage_getHardwareBuffer(pic[k].get(), &shown[k]);
+        const std::vector<AHardwareBuffer*> drop = evict(std::move(age), shown, EXT_KEEP);
+        for (AHardwareBuffer* b : drop) {
+            Ext& e = ext.at(b);
             for (VkDescriptorSet s : e.ds)
                 if (s) vkFreeDescriptorSets(dev, e.pool, 1, &s);
             vkDestroyImageView(dev, e.view, nullptr);
             vkDestroyImage(dev, e.im, nullptr);
             vkFreeMemory(dev, e.mem, nullptr);
-            ext.erase(age[k].second);
+            ext.erase(b);
         }
-        LOG("let go of %zu old capture buffers, %zu kept", n, ext.size());
+        LOG("let go of %zu old capture buffers, %zu kept", drop.size(), ext.size());
     }
 
     Ext& import(AHardwareBuffer* b) {
