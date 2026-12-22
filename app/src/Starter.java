@@ -653,8 +653,8 @@ public class Starter extends JobService {
 
     /** When the connection was last lost, and how long it had held. */
     static String dropped() {
-        final long at = Link.prefs.getLong("droppedAt", 0), after = Link.prefs.getLong("droppedAfter", 0) / 60000;
-        return at == 0 ? "없음" : new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(at)) + " (" + (after >= 60 ? after / 60 + "시간 " : "") + after % 60 + "분 만에)";
+        final long at = Link.prefs.getLong("droppedAt", 0), lived = Link.prefs.getLong("droppedAfter", 0), after = lived / 60000;
+        return at == 0 ? "없음" : new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(at)) + " (" + (after >= 60 ? after / 60 + "시간 " : "") + (after == 0 ? lived / 1000 + "초" : after % 60 + "분") + " 만에)";
     }
 
     private static String on(String name, boolean v) {

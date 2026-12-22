@@ -32,6 +32,7 @@ final class Link {
     private static volatile long lastStatusAt;
     private static boolean statusBusy;  // guarded by Link.class
     private static int asked;  // which question the answer belongs to; guarded by Link.class
+    private static int replaced;  // the question whose missing answer replace() has dealt with; guarded by Link.class
     private static volatile boolean revokeSent;
     private static volatile long lastRevokeAt;
 
@@ -106,6 +107,17 @@ final class Link {
         synchronized (Link.class) {
             return statusBusy && SystemClock.elapsedRealtime() - lastStatusAt > 15000;
         }
+    }
+
+    /**
+     * A broker that hangs does not die, so nothing tells us: whoever notices the missing answer starts a new one. Not at
+     * once: after the device or this process slept, the time has passed while nobody could answer.
+     */
+    private static void replace() {
+        SystemClock.sleep(3000);
+        if (!stuck()) return;
+        Starter.note("연결 프로그램이 응답하지 않음");
+        if (!Starter.enrolled() || !auto() || Starter.forgotten() || !Starter.start(app)) Starter.tellDropped(app);
     }
 
     /**
@@ -270,7 +282,13 @@ final class Link {
         final long now = SystemClock.elapsedRealtime();
         final int mine;
         synchronized (Link.class) {
-            if (statusBusy && now - lastStatusAt > 15000) return null;  // see stuck()
+            if (statusBusy && now - lastStatusAt > 15000) {  // see stuck()
+                if (replaced != asked) {
+                    replaced = asked;
+                    new Thread(Link::replace, "fg-replace").start();
+                }
+                return null;
+            }
             if (statusBusy || now - lastStatusAt < 700) return lastStatus;
             statusBusy = true;
             lastStatusAt = now;

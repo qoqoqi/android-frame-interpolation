@@ -8,6 +8,7 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -18,6 +19,7 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -74,6 +76,9 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         Starter.prepareFolder(this);
         Ui.window(this);
+        getWindow().setDecorFitsSystemWindows(false);
+        getWindow().setStatusBarColor(0);
+        getWindow().setNavigationBarColor(0);
         if (b != null) page = b.getInt("page");
         build();
         wake(getIntent());
@@ -119,7 +124,6 @@ public class MainActivity extends Activity {
         scroll.addView(left);
 
         final LinearLayout all = new LinearLayout(this);
-        all.setFitsSystemWindows(true);
         final LinearLayout now = Ui.column(this), ways = new LinearLayout(this);
         now.addView(frames, new LinearLayout.LayoutParams(Ui.dp(this, 132), Ui.dp(this, wide ? 34 : 26)));
         now.addView(state);
@@ -158,8 +162,14 @@ public class MainActivity extends Activity {
             s.setFillViewport(true);
             s.setBackgroundColor(Ui.RAIL);
             s.addView(rail);
-            all.addView(s, new LinearLayout.LayoutParams(Ui.dp(this, 232), ViewGroup.LayoutParams.MATCH_PARENT));
+            all.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            rail.setMinimumWidth(Ui.dp(this, 232));
+            now.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 200), ViewGroup.LayoutParams.WRAP_CONTENT));
             all.addView(scroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            around(all, i -> {
+                s.setPadding(i.left, i.top, 0, i.bottom);
+                scroll.setPadding(0, i.top, i.right, i.bottom);
+            });
         } else {
             all.setOrientation(LinearLayout.VERTICAL);
             now.setPadding(p, Ui.dp(this, 16), p, Ui.dp(this, 14));
@@ -169,10 +179,28 @@ public class MainActivity extends Activity {
             final int r = Ui.dp(this, 8);
             ways.setPadding(r, r, r, r);
             ways.setBackgroundColor(Ui.RAIL);
+            around(all, i -> {
+                now.setPadding(p + i.left, Ui.dp(this, 16) + i.top, p + i.right, Ui.dp(this, 14));
+                scroll.setPadding(i.left, 0, i.right, 0);
+                ways.setPadding(r + i.left, r, r + i.right, r + i.bottom);
+            });
             all.addView(ways, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         setContentView(all);
         go(page);
+    }
+
+    /** Whether a page has the width for a button beside its explanation. */
+    private boolean roomy() {
+        return wide && getResources().getConfiguration().screenWidthDp >= 760;
+    }
+
+    /** The rail reaches the edges of the screen; what is in it keeps clear of the system's bars and of a camera hole. */
+    private static void around(View all, java.util.function.Consumer<Insets> set) {
+        all.setOnApplyWindowInsetsListener((v, w) -> {
+            set.accept(w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()));
+            return WindowInsets.CONSUMED;
+        });
     }
 
     private void go(int to) {
@@ -200,8 +228,9 @@ public class MainActivity extends Activity {
         freshTitle.setAccessibilityHeading(true);
         fresh.addView(freshTitle);
         freshHow = Ui.note(this, fresh, "", 4);
-        final LinearLayout both = new LinearLayout(this);
+        final LinearLayout both = Ui.line(this);
         fresh.addView(both);
+        Ui.gap(both, 14);
         update = Ui.button(this, both, "", true);
         update.setOnClickListener(v -> {
             new Thread(() -> Update.install(getApplicationContext())).start();
@@ -226,8 +255,8 @@ public class MainActivity extends Activity {
         helpRows = Ui.column(this);
         help.addView(helpRows);
         Ui.gap(helpRows, 6);
-        helpUsb = new Ui.Row(this, helpRows, Health.Need.USB, "!");
-        helpWifi = new Ui.Row(this, helpRows, Health.Need.WIFI, "!");
+        helpUsb = new Ui.Row(this, helpRows, Health.Need.USB, "!", roomy());
+        helpWifi = new Ui.Row(this, helpRows, Health.Need.WIFI, "!", roomy());
         pair = Ui.button(this, help, "이 기기에서 등록하기", true);
         pair.setOnClickListener(v -> startActivity(new Intent(this, PairActivity.class)));
         connect = Ui.button(this, help, "지금 연결", true);
@@ -243,8 +272,9 @@ public class MainActivity extends Activity {
         adviceTitle = Ui.bold(this, "", 16, Ui.TEXT);
         advice.addView(adviceTitle);
         adviceHow = Ui.note(this, advice, "", 4);
-        final LinearLayout two = new LinearLayout(this);
+        final LinearLayout two = Ui.line(this);
         advice.addView(two);
+        Ui.gap(two, 14);
         adviceFix = Ui.button(this, two, "", false);
         final Button later = Ui.button(this, two, "닫기", false);
         ((LinearLayout.LayoutParams) later.getLayoutParams()).leftMargin = Ui.dp(this, 10);
@@ -264,16 +294,14 @@ public class MainActivity extends Activity {
             Link.mode(MODES[id - MODE]);
             refresh();
         });
-        final LinearLayout line = new LinearLayout(this);
-        line.setGravity(Gravity.CENTER_VERTICAL);
+        final LinearLayout line = Ui.line(this);
         in.addView(line);
-        Ui.gap(line, 4);
+        Ui.gap(line, 16);
         games = Ui.button(this, line, "게임 고르기", false);
         games.setOnClickListener(v -> startActivity(new Intent(this, GamesActivity.class)));
         icons = new LinearLayout(this);
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         l.leftMargin = Ui.dp(this, 14);
-        l.topMargin = Ui.dp(this, 12);
         line.addView(icons, l);
 
         Ui.section(this, in, "게임하는 동안");
@@ -320,7 +348,7 @@ public class MainActivity extends Activity {
         in.addView(list);
         Ui.gap(list, 10);
         rows = new Ui.Row[NEEDS.length];
-        for (int i = 0; i < NEEDS.length; ++i) rows[i] = new Ui.Row(this, list, NEEDS[i], "!");
+        for (int i = 0; i < NEEDS.length; ++i) rows[i] = new Ui.Row(this, list, NEEDS[i], "!", roomy());
         auto = toggle(in, "자동으로 연결", "기기를 켠 뒤나 연결이 끊긴 뒤 와이파이에서 스스로 연결합니다. 무선 디버깅을 잠깐 켰다가 끕니다.", "auto", false);
 
         Ui.section(this, in, "등록과 권한");

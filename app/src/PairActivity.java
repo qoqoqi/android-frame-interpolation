@@ -46,6 +46,7 @@ public class PairActivity extends Activity {
         if (!PairNotice.waiting && !Starter.busy) Starter.paired = false;
         finder = new PairFinder(this, p -> heard = p);
 
+        final boolean roomy = getResources().getConfiguration().screenWidthDp >= 560;
         final ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setFitsSystemWindows(true);
@@ -67,7 +68,7 @@ public class PairActivity extends Activity {
         before = Ui.column(this);
         col.addView(before);
         Ui.note(this, before, "아래 네 가지가 모두 체크되면 설정에 한 번 다녀오면 끝납니다.", 4);
-        for (int i = 0; i < FIRST.length; ++i) rows[i] = new Ui.Row(this, before, FIRST[i], String.valueOf(i + 1));
+        for (int i = 0; i < FIRST.length; ++i) rows[i] = new Ui.Row(this, before, FIRST[i], String.valueOf(i + 1), roomy);
 
         Ui.section(this, before, "5  설정에서 코드 넣기");
         last = Ui.text(this, "① 아래 버튼을 누르면 개발자 옵션이 열립니다. 목록에서 '무선 디버깅' 글자를 눌러 들어가세요.\n"
@@ -93,8 +94,8 @@ public class PairActivity extends Activity {
         doneTitle.setAccessibilityHeading(true);
         after.addView(doneTitle);
         Ui.note(this, after, "기기를 다시 켜거나 연결이 끊겨도 와이파이에서 앱이 스스로 연결합니다. 아래 두 가지를 해 두면 더 안정적입니다.", 4);
-        key = new Ui.Row(this, after, Health.Need.KEY, "!");
-        battery = new Ui.Row(this, after, Health.Need.BATTERY, "!");
+        key = new Ui.Row(this, after, Health.Need.KEY, "!", roomy);
+        battery = new Ui.Row(this, after, Health.Need.BATTERY, "!", roomy);
         off = Ui.button(this, after, "무선 디버깅 끄기", false);
         off.setOnClickListener(v -> new Thread(() -> Starter.wirelessOff(getApplicationContext())).start());
         Ui.button(this, after, "완료", true).setOnClickListener(v -> finish());

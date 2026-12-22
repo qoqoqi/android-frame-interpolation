@@ -86,6 +86,14 @@ final class Ui {
         return t;
     }
 
+    /** Things side by side, each as high as it is: with the texts on one line, as is the default, the lower ones are cut off. */
+    static LinearLayout line(Context a) {
+        final LinearLayout c = new LinearLayout(a);
+        c.setBaselineAligned(false);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        return c;
+    }
+
     static LinearLayout column(Context a) {
         final LinearLayout c = new LinearLayout(a);
         c.setOrientation(LinearLayout.VERTICAL);
@@ -116,8 +124,8 @@ final class Ui {
     static Drawable press(Context a, int color, int on, float radius) {
         final StateListDrawable s = new StateListDrawable();
         final int ring = color == ACCENT ? TEXT : ACCENT;
-        s.addState(new int[]{android.R.attr.state_focused, android.R.attr.state_checked}, shape(a, on, radius, TEXT));
-        s.addState(new int[]{android.R.attr.state_focused, android.R.attr.state_selected}, shape(a, on, radius, TEXT));
+        s.addState(new int[]{android.R.attr.state_focused, android.R.attr.state_checked}, shape(a, on, radius, ACCENT));
+        s.addState(new int[]{android.R.attr.state_focused, android.R.attr.state_selected}, shape(a, on, radius, ACCENT));
         s.addState(new int[]{android.R.attr.state_focused}, shape(a, color, radius, ring));
         s.addState(new int[]{android.R.attr.state_checked}, shape(a, on, radius, 0));
         s.addState(new int[]{android.R.attr.state_selected}, shape(a, on, radius, 0));
@@ -138,7 +146,7 @@ final class Ui {
         b.setElevation(0);
         look(b, primary);
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        l.topMargin = dp(a, 12);
+        l.topMargin = into.getOrientation() == LinearLayout.VERTICAL ? dp(a, 12) : 0;  // in a line, the line has the space above
         into.addView(b, l);
         return b;
     }
@@ -193,7 +201,7 @@ final class Ui {
             r.setMinHeight(dp(a, 48));
             r.setPadding(p, p, p, p);
             r.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ON_ACCENT, TEXT}));
-            r.setBackground(press(a, 0, ACCENT, 9));
+            r.setBackground(press(a, 0, TEXT, 9));  // not teal: "off" can be the chosen one
             g.addView(r, new RadioGroup.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         }
         final LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -259,25 +267,34 @@ final class Ui {
         private final Button fix;
         private String was = "";
 
-        Row(Activity a, LinearLayout into, Health.Need need, String number) {
+        /** `roomy`: there is width for the button beside the words; it goes below them otherwise. */
+        Row(Activity a, LinearLayout into, Health.Need need, String number, boolean roomy) {
             super(a);
             setOrientation(HORIZONTAL);
-            setGravity(Gravity.CENTER_VERTICAL);
+            setBaselineAligned(false);
+            setGravity(roomy ? Gravity.CENTER_VERTICAL : Gravity.TOP);
             setMinimumHeight(dp(a, 56));
             mark = bold(a, number, 15, DIM);
             mark.setGravity(Gravity.CENTER);
             mark.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             addView(mark, new LayoutParams(dp(a, 28), dp(a, 28)));
+            if (!roomy) gap(mark, 10);
             words = text(a, "", 16, TEXT);
             final LayoutParams w = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             w.leftMargin = dp(a, 14);
             w.topMargin = w.bottomMargin = dp(a, 8);
-            addView(words, w);
-            fix = button(a, this, "", false);
-            final LayoutParams f = (LayoutParams) fix.getLayoutParams();
-            f.topMargin = 0;
-            f.leftMargin = dp(a, 12);
-            fix.setMaxWidth(dp(a, 170));
+            if (roomy) {
+                addView(words, w);
+                fix = button(a, this, "", false);
+                gap(fix, 0);
+                ((LayoutParams) fix.getLayoutParams()).leftMargin = dp(a, 12);
+            } else {
+                final LinearLayout both = column(a);
+                addView(both, w);
+                both.addView(words);
+                fix = button(a, both, "", false);
+                gap(fix, 6);
+            }
             fix.setOnClickListener(v -> Health.fix(a, need));
             into.addView(this, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }

@@ -129,18 +129,34 @@ public class Broker extends Binder {
         return b.toString();
     }
 
+    /** Ends brokers that still run: first politely, then for good, since one that hangs is a reason to start a new one. */
     static void stopOthers() {
+        final int first = signalOthers(OsConstants.SIGTERM);
+        for (int i = 0; first > 0 && i < 10; ++i) {
+            SystemClock.sleep(100);
+            if (signalOthers(0) == 0) return;
+        }
+        if (first > 0) signalOthers(OsConstants.SIGKILL);
+    }
+
+    /** How many there are. */
+    private static int signalOthers(int signal) {
+        int n = 0;
         File[] all = new File("/proc").listFiles();
-        if (all == null) return;
+        if (all == null) return 0;
         for (File f : all) {
             if (!f.getName().matches("\\d+") || Integer.parseInt(f.getName()) == Process.myPid()) continue;
             try (InputStream in = new FileInputStream(new File(f, "cmdline"))) {
                 byte[] b = new byte[64];
-                int n = in.read(b);
-                if (n > 0 && new String(b, 0, n, StandardCharsets.UTF_8).split("\0")[0].equals("fg_broker")) Os.kill(Integer.parseInt(f.getName()), OsConstants.SIGTERM);
+                final int k = in.read(b);
+                if (k > 0 && new String(b, 0, k, StandardCharsets.UTF_8).split("\0")[0].equals("fg_broker")) {
+                    Os.kill(Integer.parseInt(f.getName()), signal);
+                    ++n;
+                }
             } catch (Exception ignored) {  // gone, or not ours
             }
         }
+        return n;
     }
 
     void unpack() throws Exception {

@@ -57,8 +57,7 @@ public class GamesActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setFitsSystemWindows(true);
         final int p = Ui.dp(col, 20);
-        final LinearLayout top = new LinearLayout(this);
-        top.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        final LinearLayout top = Ui.line(this);
         top.setPadding(p, p / 2, p, p / 2);
         final LinearLayout words = Ui.column(this);
         Ui.heading(this, words, "보간을 켤 게임");
@@ -66,6 +65,7 @@ public class GamesActivity extends Activity {
         top.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         final Button done = Ui.button(this, top, "완료", true);
         ((LinearLayout.LayoutParams) done.getLayoutParams()).leftMargin = p;
+        Ui.gap(done, 0);
         done.setOnClickListener(v -> finish());
         col.addView(top);
         ListView list = new ListView(this);
