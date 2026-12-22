@@ -1,0 +1,75 @@
+// Outlined captions in the lower part of the picture, as in motion/shaders/cut.comp. One group covers the middle 64
+// blocks of a row; its lanes share row and ends. x = hold the caption of the older frame here.
+layout(local_size_x = 8, local_size_y = 8) in;
+shared vec4 row[64], ends[64];
+shared ivec2 span;
+
+vec4 inspect(ivec2 g, int k, ivec2 grid) {
+    vec2 left = vec2(8), right = vec2(-1);
+    if (g.x < 0 || g.x >= grid.x) { ends[k] = vec4(8, 8, -1, -1); return vec4(0); }
+    ivec2 last = textureSize(I1, 0) - 1;
+    vec2 lo = vec2(1.0), diff = vec2(0.0);
+    for (int y = 0; y < 6; y += 2)
+        for (int x = 0; x < 6; ++x) {
+            ivec2 p = min(g * 6 + ivec2(x, y + (x & 1)), last);
+            vec4 a = texelFetch(I1, p, 0), b = texelFetch(I3, p, 0);
+            vec2 l = vec2(max(a.x, a.z), max(b.x, b.z)), r = vec2(max(a.y, a.w), max(b.y, b.w));
+            float at = float(x) * (4.0 / 3.0);
+            left = mix(left, min(left, vec2(at)), step(0.69, l));
+            left = mix(left, min(left, vec2(at + 2.0 / 3.0)), step(0.69, r));
+            right = mix(right, max(right, vec2(at)), step(0.69, l));
+            right = mix(right, max(right, vec2(at + 2.0 / 3.0)), step(0.69, r));
+            vec2 la = min(a.xy, a.zw), lb = min(b.xy, b.zw);
+            lo = min(lo, vec2(min(la.x, la.y), min(lb.x, lb.y)));
+            diff += vec2(dot(step(0.4, a - b), vec4(1)), dot(step(0.4, b - a), vec4(1)));
+        }
+    ends[k] = vec4(left, right);
+    bool miss = imageLoad(O0, g + ivec2(cellsOf(imageSize(O0)).x, 0)).y > 0.5;
+    vec2 ink = step(0.0, right) * step(lo, vec2(0.20));
+    return vec4(ink, miss ? diff * (64.0 / 72.0) : vec2(0));
+}
+
+ivec2 caption() {
+    vec2 left = vec2(512), right = vec2(-1);
+    vec4 sum = vec4(0);
+    ivec2 bounds = ivec2(64, -1);
+    for (int dir = -1; dir <= 1; dir += 2) {
+        int gap = 0;
+        for (int j = dir < 0 ? 31 : 32; j >= 0 && j < 64; j += dir) {
+            vec4 t = row[j];
+            if (max(t.x, t.y) == 0.0) {
+                if (++gap >= 3) break;
+                continue;
+            }
+            gap = 0;
+            bounds = ivec2(min(bounds.x, j), max(bounds.y, j));
+            left = mix(left, min(left, vec2(j * 8) + ends[j].xy), t.xy);
+            right = mix(right, max(right, vec2(j * 8) + ends[j].zw), t.xy);
+            sum += t;
+        }
+    }
+    if (min(sum.x, sum.y) < 3.0 || min(sum.z, sum.w) < 5.0 || max(left.x, left.y) > 256.0 || min(right.x, right.y) < 256.0 ||
+        (left.x - left.y) * (right.x - right.y) > 0.0) return ivec2(64, -1);
+    return bounds;
+}
+
+void main() {
+    ivec2 size = imageSize(O0), grid = gridOf(size, PITCH), cells = cellsOf(size);
+    int k = int(gl_LocalInvocationIndex), top = int(ceil(0.6 * float(size.y) / PITCH)), y = int(gl_WorkGroupID.y);
+    bool busy = U.first_iter_s == 0u && gl_WorkGroupID.x == 0u && y < grid.y;
+    if (busy) busy = int(texelFetch(I4, textureSize(I4, 0) - 1, 0).x + 0.5) == LAST;
+    int start = grid.x / 2 - 32;
+    row[k] = vec4(0);
+    if (busy && y >= 0 && y + top < grid.y) row[k] = inspect(ivec2(start + k, y + top), k, grid);
+    barrier();
+    if (k == 0) span = busy && y + top < grid.y ? caption() : ivec2(64, -1);
+    barrier();
+    if (!busy) return;
+    // rows from the top one on, then the empty ones above
+    int to = (y + top) % grid.y;
+    for (int x = k; x < grid.x; x += 64) {
+        int j = x - start;
+        float hold = y + top < grid.y && j >= span.x && j <= span.y ? max(row[j].x, row[j].y) : 0.0;
+        imageStore(O0, ivec2(x, to + cells.y), vec4(hold));
+    }
+}

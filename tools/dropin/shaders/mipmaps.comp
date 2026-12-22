@@ -1,0 +1,42 @@
+// Brightness of the new picture. The first quarter of level i holds means of 2x2 pixels of that level, for i = 0..3.
+layout(local_size_x = 16, local_size_y = 16) in;
+shared float mean[256];
+
+void put(int level, ivec2 p, float v) {
+    if (level == 0) { if (all(lessThan(p, imageSize(O0)))) imageStore(O0, p, vec4(v)); }
+    else if (level == 1) { if (all(lessThan(p, imageSize(O1)))) imageStore(O1, p, vec4(v)); }
+    else if (level == 2) { if (all(lessThan(p, imageSize(O2)))) imageStore(O2, p, vec4(v)); }
+    else if (all(lessThan(p, imageSize(O3)))) imageStore(O3, p, vec4(v));
+}
+
+void main() {
+    ivec2 l = ivec2(gl_LocalInvocationID.xy), base = ivec2(gl_WorkGroupID.xy) * 32;
+    vec2 flow = vec2(imageSize(O0)), src = vec2(textureSize(I0, 0)), ratio = 2.0 * src / flow;
+    vec2 o = 0.25 * ratio / src, edge = 0.5 / src;
+    float sum = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 h = base + 2 * l + ivec2(k & 1, k >> 1);
+        vec2 p = (vec2(h) + 0.5) * 2.0 / flow;
+        mediump vec3 c;
+        if (max(ratio.x, ratio.y) < 2.1) c = textureLod(sampler2D(I0, S0), clamp(p, edge, 1.0 - edge), 0.0).rgb;
+        else {
+            c = vec3(0.0);
+            for (int n = 0; n < 4; ++n)
+                c += 0.25 * textureLod(sampler2D(I0, S0), clamp(p + o * vec2(2 * (n & 1) - 1, 2 * (n >> 1) - 1), edge, 1.0 - edge), 0.0).rgb;
+        }
+        float v = dot(c, LUMA);
+        sum += v;
+        put(0, h, v);
+    }
+    sum *= 0.25;
+    put(1, base / 2 + l, sum);
+    mean[l.y * 16 + l.x] = sum;
+    barrier();
+    for (int level = 2; level < 4; ++level) {
+        int n = level == 2 ? 2 : 4;
+        if (l.x % n != 0 || l.y % n != 0) continue;
+        float s = 0.0;
+        for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) s += mean[(l.y + y) * 16 + l.x + x];
+        put(level, base / (2 * n) + l / n, s / float(n * n));
+    }
+}

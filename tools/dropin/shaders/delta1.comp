@@ -1,0 +1,16 @@
+// Strokes per 3x3 texels, as in motion/shaders/hud_reduce.comp. Hands the search's misses on.
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), n = textureSize(I2, 0);
+    if (g == n - 1) imageStore(O0, g, texelFetch(I2, g, 0));
+    vec2 s = vec2(n), p = (vec2(g) * 3. + 1.5) / s, d = (2. / 3.) / s, lo = .5 / s;
+    vec3 v = vec3(0.);
+    for (int k = 0; k < 4; ++k)
+        v += .25 * textureLod(sampler2D(I2, S0), clamp(p + d * vec2(2 * (k & 1) - 1, 2 * (k >> 1) - 1), lo, 1. - lo), 0.).gba;
+    if (all(lessThan(g, cellsOf(n)))) imageStore(O0, g, vec4(v.xy, 0., v.z));
+    if (all(lessThan(g, gridOf(n, PITCH)))) {
+        vec4 miss = texelFetch(I1, g, 0);
+        imageStore(O1, g, miss);
+        imageStore(O0, g + ivec2(cellsOf(n).x, 0), miss);  // for delta5
+    }
+}

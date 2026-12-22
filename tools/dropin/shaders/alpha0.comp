@@ -1,0 +1,8 @@
+// The four 2x2 means of one feature texel, side by side.
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), last = (textureSize(I0, 0) + 1) / 2 - 1;
+    if (any(greaterThanEqual(g, (imageSize(O0) + 1) / 2))) return;
+    imageStore(O0, g, vec4(texelFetch(I0, min(2 * g, last), 0).r, texelFetch(I0, min(2 * g + ivec2(1, 0), last), 0).r,
+                           texelFetch(I0, min(2 * g + ivec2(0, 1), last), 0).r, texelFetch(I0, min(2 * g + 1, last), 0).r));
+}

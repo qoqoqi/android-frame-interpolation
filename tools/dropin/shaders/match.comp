@@ -1,0 +1,175 @@
+// Search: block matching as in motion/shaders/search.comp. HUD part: strokes as in motion/shaders/hud_stroke.comp.
+// I0, I1 features of the older frame, I2, I3 of the newer one, I4 the field of the step before.
+layout(local_size_x = 8, local_size_y = 8) in;
+#ifndef LAM
+#define LAM 0.0053
+#define LAM_PARENT 0.008
+#define LAM_HISTORY 0.0133
+#define CAP 3.0
+#endif
+#ifndef STEPS
+#define STEPS 4
+#endif
+#ifndef HISTORY_FROM
+#define HISTORY_FROM 6
+#endif
+#ifndef START
+#define START 1.0
+#endif
+const float ADAPT = 15.0, ADAPT_TO = 0.25;
+vec2 size, centre;
+float sa, sb;
+
+mediump float raw(vec2 v) {
+    vec2 ca = centre + sa * v, cb = centre + sb * v;
+    vec2 outside = max(-ca, vec2(0.0)) + max(ca - (size - 1.0), vec2(0.0)) + max(-cb, vec2(0.0)) + max(cb - (size - 1.0), vec2(0.0));
+    vec2 pa = (ca - 1.5 * STRIDE) / size, pb = (cb - 1.5 * STRIDE) / size, d = 2.0 * STRIDE / size;
+    mediump vec4 t = vec4(0.0);
+    for (int k = 0; k < 4; ++k) {
+        vec2 o = vec2(k & 1, k >> 1) * d;
+        mediump vec4 a = textureLod(sampler2D(I0, S1), pa + o, 0.0), b = textureLod(sampler2D(I2, S1), pb + o, 0.0);
+        t += abs(a - b);
+    }
+    return dot(t, vec4(1.0 / 16.0)) + min(0.002 * (outside.x + outside.y), 0.05);
+}
+
+void search(ivec2 g, int step) {
+    float pitch = pitchOf(step);
+    ivec2 grid = gridOf(ivec2(size), pitch);
+    if (any(greaterThanEqual(g, grid))) return;
+    centre = (vec2(g) + 0.5) * pitch;
+    sa = -2.0 * U.timestamp;
+    sb = 2.0 + sa;
+    float lam = LAM, lamP = LAM_PARENT;
+    vec2 base = vec2(0.0), at = vec2(0.0);
+    ivec2 parents = ivec2(0);
+    if (step > FIRST) {
+        parents = gridOf(textureSize(I4, 0), 4.0);
+        at = clamp(centre * 0.125, vec2(0.5), vec2(parents) - 0.5);
+        base = 2.0 * textureLod(sampler2D(I4, S1), at / vec2(textureSize(I4, 0)), 0.0).xy;
+    }
+    mediump float r0 = raw(vec2(0.0)), rb = base == vec2(0.0) ? r0 : raw(base);
+    float part = mix(1.0, ADAPT_TO, clamp(r0 * ADAPT - 0.5, 0.0, 1.0));
+    lam *= part;
+    lamP *= part;
+    vec2 v = base;
+    float best = rb + lam * min(length(base), CAP);
+    if (r0 < best) { best = r0; rb = r0; v = vec2(0.0); }
+    for (int k = 0; k < (step > FIRST ? 4 : 0); ++k) {
+        ivec2 n = ivec2(k < 2 ? 2 * k - 1 : 0, k < 2 ? 0 : 2 * k - 5);
+        vec2 c = 2.0 * texelFetch(I4, clamp(ivec2(at) + n, ivec2(0), parents - 1), 0).xy;
+        mediump float r = raw(c);
+        float t = r + lam * min(length(c), CAP) + lamP;
+        if (t < best) { best = t; rb = r; v = c; }
+    }
+    for (int k = 0; k < (step >= HISTORY_FROM ? 2 : 0); ++k) {  // the last pair of frames, kept beside the new field in our own images
+        ivec2 h = g + ivec2(grid.x, 0);
+        vec2 c = unpackVector(k == 0 ? imageLoad(O0, h) : imageLoad(O1, h));
+        mediump float r = raw(c);
+        float t = r + lam * min(length(c), CAP) + LAM_HISTORY;
+        if (t < best) { best = t; rb = r; v = c; }
+    }
+    float s = START;
+    int steps = step == LAST ? STEPS : 2;
+    bool settled = v == vec2(0.0) && best <= lamP * s / float(1 << (steps - 1));
+    for (int it = 0; it < steps && !settled; ++it, s *= 0.5) {
+        vec2 c0 = v;
+        for (int k = 0; k < 9; ++k) {
+            if (k == 4) continue;
+            vec2 o = vec2(k % 3 - 1, k / 3 - 1) * s, c = c0 + o;
+            mediump float r = raw(c);
+            float t = r + lam * min(length(c), CAP) + lamP * length(o);
+            if (t < best) { best = t; rb = r; v = c; }
+        }
+    }
+    imageStore(O0, g, packVector(v));
+    imageStore(O1, g, packCost(vec2(rb, r0)));
+}
+
+#ifdef HUD
+vec2 pairAt(vec2 p) { return vec2(textureLod(sampler2D(I0, S1), p, 0.).r, textureLod(sampler2D(I2, S1), p, 0.).r); }
+
+void stroke(ivec2 g, vec4 frame, bool again) {
+    ivec2 grid = gridOf(ivec2(size), PITCH), coarse = textureSize(I4, 0), parents = gridOf(coarse, 4.0);
+    if (all(lessThan(g, grid))) {  // where the search found no match, for text that changes
+        // The field of this step is not among the inputs here, only the one before: look again around that.
+        centre = (vec2(g) + 0.5) * PITCH;
+        sa = -2.0 * U.timestamp;
+        sb = 2.0 + sa;
+        vec2 at = clamp(centre * 0.125, vec2(0.5), vec2(parents) - 0.5), base = 2.0 * textureLod(sampler2D(I4, S1), at / vec2(coarse), 0.0).xy;
+        float still = raw(vec2(0.0)), cost = still;
+        ivec2 h = g + ivec2(grid.x, 0);  // and around what was found here the last time
+        vec2 old = unpackVector(imageLoad(O0, h));
+        float r = raw(base);
+        cost = min(cost, r);
+        if (raw(old) < r) base = old;
+#ifndef REACH
+#define REACH 2.0
+#endif
+        // A farther vector has to be better by some, as in the search: text that changes finds something like it everywhere.
+        vec2 middle = base;
+        cost = raw(base);
+        float best = cost;
+        if (still < best + REACH * LAM_PARENT) { best = cost = still; base = vec2(0.0); }
+        for (int k = 0; k < 9; ++k) {
+            vec2 o = 0.5 * vec2(k % 3 - 1, k / 3 - 1), c = middle + o;
+            r = raw(c);
+            if (r + REACH * LAM_PARENT * length(o) < best) { best = r + REACH * LAM_PARENT * length(o); cost = r; base = c; }
+        }
+        imageStore(O0, h, packVector(base));
+        imageStore(O1, g, vec4(clamp((cost - max(0.03, 0.35 * still)) * 100.0 + 0.5, 0.0, 1.0), step(max(0.035, 0.35 * still), cost), 0.0, 0.0));
+    }
+    if (frame.y > .5) { imageStore(O2, g, vec4(0)); return; }
+    vec2 p = (vec2(g) + .5) / size, d = (2. / 3.) / size;
+    vec2 v = pairAt(p), box = .25 * (pairAt(p + d) + pairAt(p - d) + pairAt(p + vec2(d.x, -d.y)) + pairAt(p + vec2(-d.x, d.y)));
+    // The four finer means tell thin strokes better than one: take the one with the clearest shared contrast.
+    vec4 fa = texelFetch(I1, g, 0), fb = texelFetch(I3, g, 0), ea = 255. * (fa - box.x), eb = 255. * (fb - box.y);
+    vec4 share = max(min(ea, eb), min(-ea, -eb)), apart = abs(ea - eb), change = abs(fa - fb), score = share - .4 * apart;
+    int n = score.x > score.y ? 0 : 1, m = score.z > score.w ? 2 : 3;
+    n = score[n] > score[m] ? n : m;
+    float same = STROKE_GAIN * share[n], diff = STROKE_GAIN * apart[n], delta = change[n];
+    vec4 f = textureLod(sampler2D(I4, S1), clamp((vec2(g) + .5) * .125, vec2(.5), vec2(parents) - .5) / vec2(coarse), 0.);
+    float follows = clamp((.45 * f.w - f.z + .002) / (.3 * f.w + .002), 0., 1.) * smoothstep(.075, .15, 2. * length(f.xy));
+    float faint = clamp((same - .5 * diff - 2.5) / 6., 0., 1.) * (1. - follows);
+    float strong = clamp((same - .3 * diff - 7.) / 19., 0., 1.) * clamp((36. - 255. * delta) / 24., 0., 1.);
+    float evidence = max(faint, strong);
+    float confidence = imageLoad(O2, g).r;
+    if (!again) confidence = mix(confidence, evidence, .18);
+    float anchor = clamp((confidence - .52) / .22, 0., 1.) * clamp((same - .3 * diff - 1.) / 5., 0., 1.);
+    anchor = max(anchor, min(4. * strong, 1.) * clamp((confidence - .35) / .24, 0., 1.) * clamp((same - .45 * diff - 6.) / 17., 0., 1.));
+    float ink = 0.;
+    delta = abs(v.x - v.y);
+    if (delta > .14 && max(v.x, v.y) > .5) {
+        bool first = v.x > v.y;
+        vec2 r = 2.25 / size;
+        vec2 l = pairAt(p - vec2(r.x, 0.)), e = pairAt(p + vec2(r.x, 0.)), t = pairAt(p - vec2(0., r.y)), b = pairAt(p + vec2(0., r.y));
+        vec4 side = first ? vec4(l.x, e.x, t.x, b.x) : vec4(l.y, e.y, t.y, b.y);
+        ink = step(.14, max(v.x, v.y) - min(max(side.x, side.y), max(side.z, side.w)));
+    }
+    imageStore(O2, g, vec4(confidence, anchor, step(.03, delta), ink));
+}
+#endif
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1;
+    if (any(greaterThan(g, e)) || U.first_iter_s != 0u) return;
+    vec4 frame = vec4(0.0);  // steps done, cut, mean costs
+    if (U.first_iter == 0u) frame = texelFetch(I4, textureSize(I4, 0) - 1, 0);
+    int step = int(frame.x + 0.5);
+    size = vec2(e + 1);
+    if (isMark(imageLoad(O1, e - ivec2(1, 0)), MARK_HUD)) {
+#ifdef HUD
+        if (step != LAST) return;
+        if (g == e) imageStore(O1, e, vec4(frame.y, clamp(frame.zw, 0.0, 1.0), 0.0));
+        // Several pictures per pair: only the first one, with the lowest time, may add to what is remembered. The time of the
+        // last picture comes back from delta2.
+        float before = imageLoad(O1, e - ivec2(2, 0)).x;
+        bool again = before > 0.0 && U.timestamp > before + 0.01;
+        if (g == e) imageStore(O2, e, vec4(U.timestamp, again ? 1.0 : 0.0, 0.0, 0.0));
+        else if (g.y != e.y || g.x < e.x - 2) stroke(g, frame, again);
+#endif
+        return;
+    }
+    if (g == e) imageStore(O0, e, vec4(float(step) / 255.0));
+    else if (step >= FIRST) search(g, step);
+}

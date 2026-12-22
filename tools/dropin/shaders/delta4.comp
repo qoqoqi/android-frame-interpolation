@@ -1,0 +1,5 @@
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), n = cellsOf(imageSize(O0));
+    if (all(lessThan(g, n))) imageStore(O0, g, texelFetch(I1, g + ivec2(0, n.y), 0));
+}

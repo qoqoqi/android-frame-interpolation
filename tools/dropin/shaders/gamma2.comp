@@ -1,0 +1,14 @@
+// Keeps the vectors for the next pair of frames like motion/shaders/keep.comp, beside the field, and leaves the mark.
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1;
+    if (g == e - ivec2(1, 0)) imageStore(O1, g, MARK_SEARCH);
+    int step = int(imageLoad(O0, e).x * 255.0 + 0.5);
+    float pitch = pitchOf(step);
+    ivec2 grid = gridOf(e + 1, pitch);
+    if (step < FIRST || any(greaterThanEqual(g, grid))) return;
+    vec2 v = unpackVector(texelFetch(I0, g, 0));
+    ivec2 p = clamp(ivec2((vec2(g) + 0.5) - 2.0 * v / pitch), ivec2(0), grid - 1), h = g + ivec2(grid.x, 0);
+    imageStore(O0, h, packVector(v));
+    imageStore(O1, h, texelFetch(I0, p, 0));
+}

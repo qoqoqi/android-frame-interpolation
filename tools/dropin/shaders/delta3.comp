@@ -1,0 +1,30 @@
+// The masks, as in motion/shaders/hud_grow.comp: x changing text, y fixed HUD, z stroke support.
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), size = imageSize(O0), n = cellsOf(size), cells = gridOf(size, PITCH);
+    if (any(greaterThanEqual(g, n))) return;
+    float density = 0., activity = 0.;
+    for (int y = -2; y <= 2; y++) {
+        float column[3];
+        for (int x = -4; x <= 4; x++) {
+            vec2 v = imageLoad(O0, clamp(g + ivec2(x, y), ivec2(0), n - 1)).rg;
+            activity += v.g;
+            column[(x + 4) % 3] = v.r;
+            if (x >= -2) density = max(density, (column[0] + column[1] + column[2]) / 3.);
+        }
+    }
+    vec3 mask = vec3(0.);
+    for (int y = -1; y <= 1; y++) {
+        float run = 0.;
+        for (int x = -5; x <= 5; x++) {
+            ivec2 q = g / 2 + ivec2(x, y);
+            bool text = all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, cells)) && texelFetch(I0, q, 0).y > .5;
+            run = text ? run + 1. : 0.;
+            if (run >= 3.) mask.x = 1.;
+        }
+    }
+    mask.y = clamp((density - .08) / .14, 0., 1.) * clamp((activity / 45. - .08) / .14, 0., 1.);
+    mask.z = smoothstep(.005, .065, imageLoad(O0, g).r);
+    mask.z = smoothstep(.004, .018, texelFetch(I1, size - 1, 0).z) * (.1 + .9 * mask.z);
+    imageStore(O1, g + ivec2(0, n.y), vec4(mask, 0.));
+}
