@@ -2,8 +2,9 @@
 
 Any Vulkan device will do; GitHub runs it on the CPU (Mesa's lavapipe) for every push. SPV_DIR comes from motion/build_shaders.py.
 Every scene is played for a few frames, as the search builds on its last result, and the last picture is judged: its mean difference
-from the truth, of 255, must stay close to what was MEASURED before. Drivers round differently, so there is some room (limit()).
-After a change that is meant to alter the pictures, `--measure` prints the table anew: a higher number in it needs a reason."""
+from the truth, of 255, must stay close to what was MEASURED before. The table is that of GitHub's runner, which has no GPU:
+Mesa's lavapipe rounds more coarsely, so a real GPU comes out up to .13 lower and passes too. A run that fails prints its own
+table. After a change that is meant to alter the pictures take it from the log on GitHub; a higher number needs a reason."""
 import sys
 import time
 from pathlib import Path
@@ -22,14 +23,14 @@ PLANS = {'normal': {}, 'light': mplan.LIGHT, 'saver': mplan.SAVE, 'hud': {'hud':
 SCENES = {SIZES[0]: ('pan', 'objects', 'zoom', 'panel'), SIZES[1]: ('pan', 'panel')}
 # Mean differences from the truth, in the order of SCENES; the last one is of the fixed panel alone.
 MEASURED = {
-    (1280, 720, 'normal'): [0.199, 0.437, 0.783, 0.465, 0.03],
-    (1280, 720, 'light'): [0.545, 0.807, 1.125, 0.715, 0.108],
-    (1280, 720, 'saver'): [0.198, 0.38, 0.826, 0.451, 0.019],
-    (1280, 720, 'hud'): [0.322, 0.437, 0.784, 0.579, 0.005],
-    (1207, 543, 'normal'): [0.218, 0.566, 0.041],
-    (1207, 543, 'light'): [0.729, 0.954, 0.111],
-    (1207, 543, 'saver'): [0.233, 0.614, 0.04],
-    (1207, 543, 'hud'): [0.306, 0.576, 0.013],
+    (1280, 720, 'normal'): [0.26, 0.495, 0.846, 0.51, 0.028],
+    (1280, 720, 'light'): [0.63, 0.83, 1.146, 0.777, 0.117],
+    (1280, 720, 'saver'): [0.279, 0.462, 0.866, 0.529, 0.021],
+    (1280, 720, 'hud'): [0.377, 0.495, 0.847, 0.62, 0.005],
+    (1207, 543, 'normal'): [0.345, 0.654, 0.044],
+    (1207, 543, 'light'): [0.853, 1.073, 0.168],
+    (1207, 543, 'saver'): [0.33, 0.681, 0.038],
+    (1207, 543, 'hud'): [0.427, 0.663, 0.013],
 }
 
 
@@ -100,11 +101,9 @@ def opaque(im):
 
 
 def main():
-    measure = '--measure' in sys.argv
-    args = [a for a in sys.argv[1:] if a != '--measure']
-    if len(args) != 1:
+    if len(sys.argv) != 2:
         sys.exit(__doc__)
-    spv, failed, began, table = Path(args[0]), [], time.time(), {}
+    spv, failed, began, table = Path(sys.argv[1]), [], time.time(), {}
 
     def judge(what, value, most):
         ok = value <= most
@@ -147,9 +146,9 @@ def main():
             finally:
                 host.close()
     print(f'{time.time() - began:.0f} s')
-    if measure:
-        for k, v in table.items(): print(f'    {k}: {v},')
-    elif failed:
+    if failed:
+        for k, v in table.items():
+            print(f'    {k}: {v},')
         sys.exit(f'{len(failed)} failed: ' + ', '.join(failed))
 
 
