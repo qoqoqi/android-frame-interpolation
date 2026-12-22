@@ -162,8 +162,11 @@ struct Live : Engine {
     VkDescriptorSetLayout cdsl;
     VkPipelineLayout cpl;
     VkPipeline cpipe;
-    VkCommandBuffer ccb;
-    Fence cfence;
+    VkCommandBuffer ccb, cutCb, clearCb;  // compare, scene-cut flag copy, history clear: each reused only after its fence
+    Fence cfence, cutFence, clearFence;
+    bool cutPending = false, clearPending = false;  // a flag copy / history clear is submitted and not yet waited for
+    VkBuffer cutBuf = VK_NULL_HANDLE;
+    uint16_t* cutFlag = nullptr;  // first texel of the cut image, copied here: x is the scene-cut flag, a half
     VkSemaphore drawn;  // the system has finished drawing the capture
     PFN_vkImportSemaphoreFdKHR importFd = nullptr;
     uint32_t* changed;
@@ -219,11 +222,17 @@ struct Live : Engine {
         void* map;
         count4 = hostBuffer(4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &map);
         changed = static_cast<uint32_t*>(map);
+        void* cutMap;
+        cutBuf = hostBuffer(8, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &cutMap);  // one RGBA16F texel
+        cutFlag = static_cast<uint16_t*>(cutMap);
+        *cutFlag = 0;
         VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         ca.commandPool = pool;
         ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        ca.commandBufferCount = 1;
-        VK(vkAllocateCommandBuffers(dev, &ca, &ccb));
+        ca.commandBufferCount = 3;
+        VkCommandBuffer cbs[3];
+        VK(vkAllocateCommandBuffers(dev, &ca, cbs));
+        ccb = cbs[0], cutCb = cbs[1], clearCb = cbs[2];
         const VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         VK(vkCreateSemaphore(dev, &si, nullptr, &drawn));
         if (fences && !std::getenv("FG_CPUWAIT")) importFd = PFN_vkImportSemaphoreFdKHR(vkGetDeviceProcAddr(dev, "vkImportSemaphoreFdKHR"));
@@ -342,23 +351,84 @@ struct Live : Engine {
         return *changed;
     }
 
-    // Zero the history image (the keep op's output) after a wasted early frame:
-    // zero vectors are harmless history candidates, a duplicate pair's are not.
+    // Zero history images in one submission on `cb`: the HUD confidence (hud_stroke's output, read back by the next
+    // pair), the subtitle "lately" (hud_text's output, likewise) and, with `motionToo`, the motion history (keep's
+    // output). Plans without HUD protection have neither of the first two. Returns the submission's fence, or none
+    // when there was nothing to clear. Same queue as the motion search: lands before the next pair reads them.
+    Fence clearHistories(VkCommandBuffer cb, bool motionToo) {
+        const auto wanted = [&](const Op& o) {
+            if (o.type) return false;
+            const std::string& k = kernels.at(size_t(o.kernel));
+            return k == "hud_stroke" || k == "hud_text" || (motionToo && k == "keep");
+        };
+        bool any = false;
+        for (const auto& o : ops) any = any || wanted(o);
+        if (!any) return Fence{};
+        const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+        VK(vkBeginCommandBuffer(cb, &bi));
+        sync(cb);
+        const VkClearColorValue zero{};
+        for (const auto& o : ops)
+            if (wanted(o)) vkCmdClearColorImage(cb, img[size_t(o.out)].im, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &RNG);
+        sync(cb);
+        VK(vkEndCommandBuffer(cb));
+        batch.cb.push_back(cb);
+        const Fence done = joined();
+        submit();
+        return done;
+    }
+
+    // After a wasted early frame all three histories hold a duplicate pair's: zero vectors are harmless motion
+    // candidates, a duplicate pair's are not, and its HUD confidence and subtitle lately would linger just as long.
     void clearHistory() {
+        if (const Fence done = clearHistories(ccb, true)) wait(done);  // ccb is recorded again by the next take(); duplicates are rare, so waiting is cheap
+    }
+
+    // A pair's motion pass has been submitted. Queue a copy of the scene-cut flag (the cut image's first texel)
+    // behind it, to be read before the next pair: hud_stroke already zeroes its confidence on a cut pair, but
+    // hud_text never looks at the flag, so its lately from the old scene would suppress a subtitle in the new one.
+    // Without HUD protection there is no such history and nothing is queued, so that path pays nothing.
+    void noteCut() {
+        if (cutPending) resolveCut();  // should not happen (the next pair resolves first); never record over a live copy
+        int cut = -1;
+        bool hud = false;
         for (const auto& o : ops) {
-            if (o.type || kernels.at(size_t(o.kernel)) != "keep") continue;
-            const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-            VK(vkBeginCommandBuffer(ccb, &bi));
-            const VkClearColorValue zero{};
-            vkCmdClearColorImage(ccb, img[size_t(o.out)].im, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &RNG);
-            sync(ccb);
-            VK(vkEndCommandBuffer(ccb));
-            batch.cb.push_back(ccb);
-            const Fence done = joined();
-            submit();  // same queue: lands before the next motion search reads it
-            wait(done);  // ccb is recorded again by the next take(); duplicates are rare, so waiting is cheap
-            return;
+            if (o.type) continue;
+            const std::string& k = kernels.at(size_t(o.kernel));
+            if (k == "cut") cut = o.out;
+            hud = hud || k == "hud_stroke" || k == "hud_text";
         }
+        if (cut < 0 || !hud) return;
+        const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
+        VK(vkBeginCommandBuffer(cutCb, &bi));
+        sync(cutCb);  // the cut pass's write, visible to the copy
+        const VkBufferImageCopy c{0, 0, 0, LAY, {0, 0, 0}, {1, 1, 1}};
+        vkCmdCopyImageToBuffer(cutCb, img[size_t(cut)].im, VK_IMAGE_LAYOUT_GENERAL, cutBuf, 1, &c);
+        const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+        vkCmdPipelineBarrier(cutCb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
+        VK(vkEndCommandBuffer(cutCb));
+        batch.cb.push_back(cutCb);
+        cutFence = joined();
+        submit();
+        cutPending = true;
+    }
+
+    // Before the next pair's motion pass is submitted: read the flag noteCut() copied and, on a scene cut, reset
+    // the HUD and subtitle histories. The copy was queued a pair ago, so its fence has normally already signalled;
+    // waiting is what makes the reset land before that pair rather than the one after. A plan swap meanwhile is
+    // harmless: the copy already read the old plan's image, and the new plan's histories are cleared as fresh anyway.
+    void resolveCut() {
+        if (!cutPending) return;
+        wait(cutFence);
+        cutFence.reset();
+        cutPending = false;
+        if ((*cutFlag & 0x8000) || (*cutFlag & 0x7fff) <= 0x3800) return;  // the flag is 0.0 or 1.0 (0x3c00) as a half; 0x3800 is 0.5
+        if (clearPending) {
+            wait(clearFence);  // clearCb is recorded again below
+            clearFence.reset();
+            clearPending = false;
+        }
+        if (const Fence done = clearHistories(clearCb, false)) clearFence = done, clearPending = true;  // no wait: queued ahead of the pair
     }
 
     void swap() {
@@ -641,7 +711,10 @@ struct Live : Engine {
                 slow >= SLOW && toReal <= r && s - leftAt >= leavePause);
             const bool early = interp && !leave && !sift.likely(s, r) &&
                 (immediate || (pace.lead <= EARLY && !(gap < 4 && snap(target) < lastDue + r * 3 / 4)));
+            bool motionSent = false;  // this capture's pair ran the motion pass, so its scene-cut flag is to be copied
             if (early) {
+                resolveCut();  // before this pair is submitted, prepared frame or not: recording order is not execution order
+                motionSent = true;
                 const int64_t before = stamp;
                 stamp = s;
                 real = false;
@@ -664,7 +737,7 @@ struct Live : Engine {
             if (sift.hold(s, r, diff, uint32_t(cells()))) {
                 ++same;
                 wasted += early;
-                if (early) clearHistory();  // its motion pass overwrote the history with a duplicate pair
+                if (early) clearHistory();  // its motion pass overwrote the histories with a duplicate pair; no cut flag to copy from it
                 report();
                 continue;
             }
@@ -680,6 +753,7 @@ struct Live : Engine {
             if (rest.state == Rest::WORK) ease.picture(s, gap);
             if (!bypass && !noRest && rest.picture(gap, s)) change();
             if (rest.state != Rest::WORK) {
+                if (motionSent) noteCut();  // the early pair already ran; its flag is read before the next pair, whenever that is
                 have = true;
                 report();
                 continue;
@@ -702,8 +776,10 @@ struct Live : Engine {
                 }
                 target += toReal;
             } else if (interp) {
+                resolveCut();  // before this pair, as on the early path
                 ++made;
                 pair(toReal);
+                motionSent = true;
             }
             real = true;
             if (early || !interp || skipping) show(false);
@@ -712,6 +788,7 @@ struct Live : Engine {
                 layers(true, true);
                 restart();
             }
+            if (motionSent) noteCut();
             report();
         }
     }
