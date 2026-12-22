@@ -20,5 +20,7 @@ public class UpdateTest {
         is(Update.newer("0.11.1", "0.11"), true);
         is(Update.newer("0.11", "0.11.0"), false);
         is(Update.newer("1.0", "0.99"), true);
+        is(Update.newer("0.18.5.1", "0.18.5"), true);
+        is(Update.newer("0.18.6", "0.18.5.1"), true);
     }
 }
