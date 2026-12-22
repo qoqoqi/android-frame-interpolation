@@ -4,13 +4,13 @@
 // The measure is how far a pixel of T1 is from the colour it would share, as mean squared error of green (close to luma, and one
 // gather reads a whole 2x2 quad). Four quads per tile: two where the tile is, two where the synthesis reads for it.
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(set = 0, binding = 1) uniform mediump sampler2D T1;
+layout(set = 0, binding = 1) uniform highp sampler2D T1;
 layout(set = 0, binding = 2) uniform highp sampler2D T2;
-layout(set = 0, binding = 3) uniform mediump sampler2D T3;
+layout(set = 0, binding = 3) uniform highp sampler2D T3;
 layout(set = 0, binding = 4, r8ui) uniform writeonly mediump uimage2D O0;
 layout(push_constant) uniform PC { ivec4 i[4]; vec4 f[4]; } pc;
 const int TILE = 8;
-const float LIMIT = 0.01;  // of the brightness of the tile plus 16 of 255
+const float LIMIT = 0.01;  // of the brightness of the tile plus 16 of 255. Squared it is too small for half floats: nothing here is mediump
 const ivec2 SPREAD[4] = ivec2[](ivec2(1, 3), ivec2(5, 7), ivec2(3, 5), ivec2(7, 1));
 void main() {
     ivec2 g = ivec2(gl_GlobalInvocationID.xy);
@@ -21,13 +21,13 @@ void main() {
     }
     vec2 size = vec2(pc.i[0].xy);
     vec2 moved = round(textureLod(T2, (vec2(g) + 0.5) * float(TILE) / size * pc.f[0].xy, 0.0).xy * pc.f[0].zw * size);
-    mediump vec3 e[2] = vec3[](vec3(0.0), vec3(0.0));  // sharing 2x2, 2x1, 1x2
-    mediump float sum = 0.0;
+    vec3 e[2] = vec3[](vec3(0.0), vec3(0.0));  // sharing 2x2, 2x1, 1x2
+    float sum = 0.0;
     for (int k = 0; k < 4; ++k) {
-        mediump vec4 v = textureGather(T1, (vec2(g * TILE + SPREAD[k]) + float(k & 1) * moved) / size, 1);  // x: 0,1  y: 1,1  z: 1,0  w: 0,0
-        mediump float m = dot(v, vec4(0.25));
-        mediump vec4 d = v - m;
-        mediump vec2 wide = vec2(v.w - v.z, v.x - v.y), tall = vec2(v.w - v.x, v.z - v.y);
+        vec4 v = textureGather(T1, (vec2(g * TILE + SPREAD[k]) + float(k & 1) * moved) / size, 1);  // x: 0,1  y: 1,1  z: 1,0  w: 0,0
+        float m = dot(v, vec4(0.25));
+        vec4 d = v - m;
+        vec2 wide = vec2(v.w - v.z, v.x - v.y), tall = vec2(v.w - v.x, v.z - v.y);
         e[k & 1] += vec3(dot(d, d), 0.5 * dot(wide, wide), 0.5 * dot(tall, tall));
         sum += m;
     }
