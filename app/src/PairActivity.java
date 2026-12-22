@@ -48,6 +48,7 @@ public class PairActivity extends Activity {
 
         final boolean roomy = getResources().getConfiguration().screenWidthDp >= 560;
         final ScrollView scroll = new ScrollView(this);
+        scroll.setDefaultFocusHighlightEnabled(false);
         scroll.setFillViewport(true);
         scroll.setFitsSystemWindows(true);
         final LinearLayout all = new LinearLayout(this);

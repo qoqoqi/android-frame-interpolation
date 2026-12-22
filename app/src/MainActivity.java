@@ -116,6 +116,7 @@ public class MainActivity extends Activity {
         connection(pages[CONNECTION]);
         app(pages[APP]);
         scroll = new ScrollView(this);
+        scroll.setDefaultFocusHighlightEnabled(false);  // with a gamepad the whole page would turn grey
         scroll.setFillViewport(true);
         final int p = Ui.dp(this, wide ? 28 : 20);
         body.setPadding(p, Ui.dp(this, 20), p, Ui.dp(this, 32));
@@ -159,6 +160,7 @@ public class MainActivity extends Activity {
             rail.addView(ways);
             Ui.gap(ways, 18);
             final ScrollView s = new ScrollView(this);  // for large text on a low screen
+            s.setDefaultFocusHighlightEnabled(false);
             s.setFillViewport(true);
             s.setBackgroundColor(Ui.RAIL);
             s.addView(rail);

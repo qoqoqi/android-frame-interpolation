@@ -122,7 +122,7 @@ final class Health {
 
     private static void open(Activity a, Intent i, String otherwise) {
         try {
-            a.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            a.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));  // cleared: a settings window that is open already would come up as it was left, on some other page
         } catch (RuntimeException e) {  // no such page, or not for apps
             Toast.makeText(a, otherwise, Toast.LENGTH_LONG).show();
         }
