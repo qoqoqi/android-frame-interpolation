@@ -55,14 +55,15 @@ def analysis(W, H, light=False):
 
 def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4.0, lam=0.004, lam_parent=0.006, neighbours=4, steps=2,
           refine=2, median=True, occl=False, fb_level=1, fb_S=8, fb_thr=1.0, fb_soft=1.0, occl_k=0.06,
-          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.2), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0, hud=False, save=False):
+          fixed=True, fallback=True, gate0=0.45, gate1=0.4, gate_floor=1e-3, history=True, static=0.0, static_floor=0.1, cap=2.0, lam_hist=0.01, adapt=(15.0, 0.25), cut=(0.05, 0.2), detail=0.0, packed=True, soft=2.0, around=0.75, fb_b=1.0, hud=False, save=False, far=0.006):
     """S and stride may be lists: one entry per pyramid level, finest first."""
     scale = scale or analysis(W, H, light)
     save = save and not light
     if save: cut = (0.045, 0.2)
-    elif light and cut: cut = (0.05, 0.4)  # like the finer plan: 0.5 missed every seventh change of scene in game videos
-    # The far search finds something alike between two different scenes, too, so the ratio alone no longer tells a cut.
-    far = history and not light  # a camera that starts to turn is followed up to 260 pixels a frame, not 80 (docs/QUALITY_SEARCH.md)
+    # `far`: the coarsest level, a few cells only, looks again four times as far where nothing near fits (as if with this
+    # lam_parent). A camera that starts to turn is followed much farther then. Near first: looking far at once jumps to the next tile
+    # of a pattern. Something alike is found between two different scenes, too, so the ratio alone does not tell a cut.
+    far = far if history else 0
     two = [1] if save and W * H <= 3000000 else []  # only checked at 1/3 of the picture
     imgs, ops = [], []
     Sl = list(S) if isinstance(S, (list, tuple)) else [S] * levels
@@ -103,25 +104,25 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         for l in range(levels - 1, last - 1, -1):
             s = sl[l]
             gw, gh = grid(l, s)
-            for phase in (['search'] + (['median'] if median and not (save and l > last) else []) + (['refine'] if l == last and sub else [])):
+            for phase in (['search'] + (['far'] if far and l == levels - 1 else []) + (['median'] if median and not (save and l > last) else []) + (['refine'] if l == last and sub else [])):
                 for n, (a, b, sa, sb) in enumerate(jobs):
                     o = image(RGBA16F, gw, gh)
                     done = n == len(jobs) - 1
                     if phase == 'median':
                         ops.append(Dispatch('median', gw, gh, [cur[n]], o, [gw, gh], barrier=done))
                     else:
-                        fine = phase == 'refine'
+                        fine, wide = phase == 'refine', phase == 'far'
                         has = cur[n] is not None
-                        sb_ = s if fine or not has else sl[l + 1]
-                        bw, bh = (gw, gh) if fine or not has else grid(l + 1, sb_)
-                        use = hist is not None and not fine
-                        ratio = 1.0 if fine else 0.5
-                        wide = far and not has  # the coarsest level looks twice as far: it is a few cells only
+                        same = fine or wide or not has  # starts from a field of this level
+                        sb_ = s if same else sl[l + 1]
+                        bw, bh = (gw, gh) if same else grid(l + 1, sb_)
+                        use = hist is not None and not fine and not wide
+                        ratio = 1.0 if fine or wide else 0.5
                         ops.append(Dispatch('search4p' if packed else f'search{N}' if fixed else 'search', gw, gh, [L[a][l], L[b][l], cur[n] if has else L[a][l], hist if use else L[a][l]], o,
                                             [gw, gh, *sizes[l], bw, bh, int(has), int(not fine),
-                                             N, 0 if fine or not has else neighbours, sub if fine else 0 if save and l == 0 else steps + wide, int(use)],
+                                             N, 0 if same else neighbours, sub if fine else 0 if save and l == 0 else steps + wide, int(use)],
                                             [s, ratio * s / sb_, 1 / ratio, st[l], sa, sb, 0.0 if fine else lam,
-                                             0.0 if fine else lam_parent, 0.5 if fine else 4.0 if wide else 1.0, 0.5 ** l,
+                                             0.0 if fine else far if wide else lam_parent, 0.5 if fine else 4.0 if wide else 1.0, 0.5 ** l,
                                              *(2 ** l / (sl[0] * g) for g in grid(0, sl[0])), cap, lam_hist, *(adapt if adapt and not fine else (0.0, 0.0))], barrier=done))
                     cur[n] = o
         return cur
@@ -172,7 +173,7 @@ def fine(W, H):
     pick among the vectors around them; fixed text and HUD are a layer of their own; the drawing only reads what `mix` decided."""
     n = 4 if W * H > 3000000 else 3
     aw, ah = int(round(W / n)), int(round(H / n))
-    p = build(W, H, scale=1 / (2 * n), S=(4, 4, 4, 4), stride=[3.0, 3.0, 4.0, 4.0], packed=False, save=True, lam=0.002, lam_hist=0.005)
+    p = build(W, H, scale=1 / (2 * n), S=(4, 4, 4, 4), stride=[3.0, 3.0, 4.0, 4.0], packed=False, save=True, lam=0.002, lam_hist=0.005, far=0.012)
     ops = p.ops
 
     def image(fmt, w, h):
@@ -188,7 +189,7 @@ def fine(W, H):
     ops[:0] = [Dispatch('look', aw, ah, [k], look[k], [aw, ah, W, H], [0.8 * n / 3, 2.0 * n], barrier=k == 1) for k in range(2)]
     # the search reads packed brightness, but for the coarsest level, which is a few cells only
     packed = {}
-    for o in search[1:]:
+    for o in search[2:]:
         for y in o.tex[:2]:
             packed.setdefault(y, None)
     at = ops.index(search[0])
@@ -196,7 +197,7 @@ def fine(W, H):
         _, w, h = p.images[y]
         packed[y] = image(RGBA8, w, h)
         ops.insert(at + k, Dispatch('pack3', w, h, [y], packed[y], [w, h], barrier=k == len(packed) - 1))
-    for o in search[1:]:
+    for o in search[2:]:
         o.kernel, o.tex = 'search4p', [packed.get(t, t) for t in o.tex]
     cut, = kind('cut')
     cut.tex, cut.i[4], cut.f = [cut.tex[0], *look], 8, [0.045, 0.2]

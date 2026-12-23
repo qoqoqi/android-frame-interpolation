@@ -90,7 +90,7 @@ def analyse(trace, warmup):
             windows.append(dict(re.findall(r'(\w+)=(-?[\d.]+)', line)))
         if line.startswith(('REST ', 'refresh now ')):
             notes.add('휴식 또는 주사율 변경 포함')
-        match = re.fullmatch(r'([RM]) (\d+) (\d+) (\d+)', line)
+        match = re.fullmatch(r'([RM]) (\d+) (\d+) (\d+)(?: [\d.]+)?', line)
         if not match:
             continue
         stamp, shown, due = map(int, match.groups()[1:])
