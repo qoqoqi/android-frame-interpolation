@@ -19,7 +19,7 @@ import oracle_vk
 
 PAIRS = 4
 SIZES = (1280, 720), (1207, 543)  # the second divides by nothing: grids and pictures must still line up
-PLANS = {'normal': {}, 'light': mplan.LIGHT, 'saver': mplan.SAVE, 'hud': {'hud': True}}
+PLANS = {'normal': {}, 'light': mplan.LIGHT, 'saver': mplan.SAVE, 'hud': {'hud': True}, 'fine': None}  # fine: the new method
 SCENES = {SIZES[0]: ('pan', 'objects', 'zoom', 'panel'), SIZES[1]: ('pan', 'panel')}
 # Mean differences from the truth, in the order of SCENES; the last one is of the fixed panel alone.
 MEASURED = {
@@ -27,10 +27,12 @@ MEASURED = {
     (1280, 720, 'light'): [0.63, 0.83, 1.146, 0.777, 0.117],
     (1280, 720, 'saver'): [0.279, 0.462, 0.866, 0.529, 0.021],
     (1280, 720, 'hud'): [0.377, 0.495, 0.847, 0.62, 0.005],
+    (1280, 720, 'fine'): [0.349, 0.357, 0.614, 0.386, 0.041],
     (1207, 543, 'normal'): [0.345, 0.654, 0.044],
     (1207, 543, 'light'): [0.853, 1.073, 0.168],
     (1207, 543, 'saver'): [0.33, 0.681, 0.038],
     (1207, 543, 'hud'): [0.427, 0.663, 0.013],
+    (1207, 543, 'fine'): [0.387, 0.388, 0.012],
 }
 
 
@@ -115,7 +117,7 @@ def main():
         for name, options in PLANS.items():
             host = oracle_vk.Host(spv)
             try:
-                host.load(mplan.build(*size, **options))
+                host.load(mplan.fine(*size) if options is None else mplan.build(*size, **options))
                 if size == SIZES[0] and name == 'normal': print(host.name)
 
                 def play(scene, last=None):

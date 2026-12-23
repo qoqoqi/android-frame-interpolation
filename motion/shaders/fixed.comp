@@ -1,0 +1,35 @@
+// Places that show something fixed over a moving picture (text, HUD, see-through panels): the outlines there keep their place and
+// direction in both frames, whatever the brightness behind them does. T0, T1 look.comp of both frames, T2 fine field. Out: x
+// i[0] = grid w, h, level w, h;  i[1].x = margin around a cell
+// f[0] = S, weakest outline, share of outlines that stay: from, to;  f[1] = least amount, motion next to it: from, to; least ratio of the two contrasts
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+const ivec2 NEAR[5] = ivec2[](ivec2(0), ivec2(2, 0), ivec2(-2, 0), ivec2(0, 2), ivec2(0, -2));
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    float moved = 0.0;
+    for (int k = 0; k < 5; ++k) {
+        vec2 v = texelFetch(T2, clamp(g + NEAR[k], ivec2(0), pc.i[0].xy - 1), 0).xy;
+        moved = max(moved, dot(v, v));
+    }
+    moved = smoothstep(pc.f[1].y, pc.f[1].z, sqrt(moved));
+    if (moved == 0.0) {
+        imageStore(O0, g, vec4(0.0));
+        return;
+    }
+    float stay = 0.0, all_ = 0.0;
+    int S = int(pc.f[0].x), R = pc.i[1].x;
+    vec2 inv = 1.0 / vec2(pc.i[0].zw);
+    for (int y = -R; y < S + R; y += 2)
+        for (int x = -R; x < S + R; x += 2) {
+            if (((x + y + 2 * R) & 2) != 0) continue;  // every second quad, like a chess board
+            vec2 p = vec2(g * S + ivec2(x, y) + 1) * inv;
+            vec4 a = textureGather(T0, p), b = textureGather(T1, p);
+            vec4 da = vec4(a.z - a.w, a.y - a.x, a.x - a.w, a.y - a.z), db = vec4(b.z - b.w, b.y - b.x, b.x - b.w, b.y - b.z);
+            vec4 most = max(abs(da), abs(db)), both = max(min(da, db), -max(da, db)), on = step(pc.f[0].y, most);
+            all_ += dot(most, on);
+            stay += dot(both * step(pc.f[1].w * most, both), on);
+        }
+    float s = smoothstep(pc.f[0].z, pc.f[0].w, stay / (all_ + 1e-4)) * smoothstep(0.5 * pc.f[1].x, pc.f[1].x, 2.0 * stay) * moved;
+    imageStore(O0, g, vec4(s, 0.0, 0.0, 0.0));
+}

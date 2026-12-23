@@ -807,13 +807,14 @@ public class Starter extends JobService {
                 + "\n마지막 관찰된 끊김: " + dropped() + eventTransport("droppedTransport")
                 + "\n마지막 연결 시도 실패: " + lastRecoveryFailure() + eventTransport("recoveryFailedTransport")
                 + "\n화면: " + screens(c)
-                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light()) + on("GPU 절약", Link.save())
+                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light()) + on("GPU 절약", Link.save()) + on("새 보간 방식", Link.fine())
                 + on("간격 고르게", Link.even()) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("제스처 바 숨기기", Link.bar())
                 + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
                 + ends(c)
                 + (problem.isEmpty() ? "" : "\n문제: " + problem)
                 + (s == null || s.getString("message", "").isEmpty() ? "" : "\n보간: " + s.getString("message"))
                 + (s == null || s.getString("stat", "").isEmpty() ? "" : "\n" + s.getString("stat"))
+                + (s == null || s.getString("session", "").isEmpty() ? "" : "\n" + s.getString("session"))
                 + "\n열쇠: " + (enrolled() ? Adb.tryKey(c) : "-")
                 + LAST + (log.isEmpty() ? "" : "[연결 프로그램]\n" + log + (log.endsWith("\n") ? "" : "\n")) + "[연결 시도]\n" + Link.prefs.getString("trace", "없음");
     }

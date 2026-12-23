@@ -50,7 +50,7 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     String lead = "auto";
-    boolean marks, fps, hold, light, protectHud, save, even, bar = true;
+    boolean marks, fps, hold, light, protectHud, save, fine, even, bar = true;
     final Rate screen = new Rate();
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
@@ -72,6 +72,15 @@ public class Broker extends Binder {
     int connectFails;        // in a row; the retry waits longer each time
     final ArrayDeque<Object[]> tellQueue = new ArrayDeque<>();  // (child, line) for the writer thread
     boolean tellWriter;
+    /** The stretch of interpolation going on, or the last one. Main thread, but for the answers of SurfaceFlinger, which are only strings. */
+    volatile Session session;
+    /** One question to SurfaceFlinger after the other: the numbers of one session are read before the next resets them. */
+    final java.util.concurrent.ExecutorService asks = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        final Thread t = new Thread(r, "fg-asks");
+        t.setDaemon(true);
+        return t;
+    });
+    String countsBefore = "";  // what SurfaceFlinger had counted for somebody else when the session began; used on `asks` only
     volatile String stat = "", message = "", rate = "", gpu = "";
 
     Broker(String apk) {
@@ -236,6 +245,8 @@ public class Broker extends Binder {
             b.putBoolean("running", running);
             b.putString("stat", running ? stat : "");
             b.putString("message", message);
+            final Session s = session;
+            b.putString("session", s == null ? "" : s.text(SystemClock.elapsedRealtime()));
             b.putInt("heat", running ? heat : 0);
             reply.writeBundle(b);
         }
@@ -245,7 +256,7 @@ public class Broker extends Binder {
     /** The end of our own log, for the diagnostics the user can pass on. */
     static String tail() {
         try (RandomAccessFile f = new RandomAccessFile(DIR + ".log", "r")) {
-            final long from = Math.max(0, f.length() - 1500);
+            final long from = Math.max(0, f.length() - 3000);
             final byte[] b = new byte[(int) (f.length() - from)];
             f.seek(from);
             f.readFully(b);
@@ -260,7 +271,7 @@ public class Broker extends Binder {
         final String requested = b.getString("lead");
         final String l = "3".equals(requested) || "low".equals(requested) ? requested : "auto";
         final boolean restart = !lead.equals(l) || marks != b.getBoolean("marks") ||
-                protectHud != b.getBoolean("hud") || save != b.getBoolean("save") || light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
+                protectHud != b.getBoolean("hud") || save != b.getBoolean("save") || fine != b.getBoolean("fine") || light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
         mode = b.getInt("mode");
         lead = l;
         marks = b.getBoolean("marks");
@@ -270,6 +281,7 @@ public class Broker extends Binder {
         protectHud = b.getBoolean("hud");
         light = b.getBoolean("light");
         save = b.getBoolean("save");
+        fine = b.getBoolean("fine");
         even = b.getBoolean("even");
         bar = b.getBoolean("bar", true);
         final IBinder h = b.getBinder("handle");
@@ -462,7 +474,7 @@ public class Broker extends Binder {
         if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
         try {
-            Files.write(new File(DIR, "plan.bin").toPath(), Plan.build(w, h, light, protectHud, save));
+            Files.write(new File(DIR, "plan.bin").toPath(), fine && !light ? Plan.fine(w, h) : Plan.build(w, h, light, protectHud, save));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
             final File other = new File(DIR, "light.bin");
             if (light) Files.deleteIfExists(other.toPath());
@@ -483,7 +495,7 @@ public class Broker extends Binder {
         if ("low".equals(lead)) p.environment().put("FG_LOW_LATENCY", "1");
         if (!marks) p.environment().put("FG_NOMARKS", "1");
         if (!even) p.environment().put("FG_UNEVEN", "1");
-        if (save && !light && !protectHud) p.environment().put("FG_COARSE", "1");  // the search of the plan is the other half
+        if (save && !light && !protectHud && !fine) p.environment().put("FG_COARSE", "1");  // the search of the plan is the other half
         if (!bar) p.environment().put("FG_KEEPBAR", "1");
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
         // ("1,FG_SPLIT": also this setting of Live)
@@ -495,19 +507,29 @@ public class Broker extends Binder {
         stat = message = rate = "";
         hz = 0;
         slot.started(c);
+        began();
         new Thread(() -> {
             String last = "";
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
                 for (String l; (l = r.readLine()) != null; ) {
                     if (log) System.out.println(l);
+                    if (l.startsWith("window: ")) {
+                        final String line = l;
+                        main.post(() -> {
+                            if (slot.active == c) session.window(line);
+                        });
+                    }
                     if (l.startsWith("GPU: ") || l.startsWith("FPS ") || l.startsWith("STAT ")) {
                         final String line = l;
                         main.post(() -> {
                             if (slot.active != c) return;
                             if (line.startsWith("GPU: ")) gpu = line;
-                            else if (line.startsWith("STAT ")) stat = line;
-                            else {
-                                rate = line;
+                            else if (line.startsWith("STAT ")) {
+                                stat = line;
+                                session.stat(line);
+                            } else {
+                                rate = line.replace(" rest", "");
+                                session.rate(line);
                                 hud();
                             }
                         });
@@ -529,7 +551,69 @@ public class Broker extends Binder {
         }).start();
     }
 
+    /** The words of a system service, or "" after ten seconds or without the right to ask. */
+    static String ask(String... command) {
+        try {
+            final java.lang.Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+            p.getOutputStream().close();
+            final Thread limit = new Thread(() -> {
+                SystemClock.sleep(10000);
+                p.destroy();
+            });
+            limit.setDaemon(true);
+            limit.start();
+            final java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            final byte[] part = new byte[16384];
+            for (int n; (n = p.getInputStream().read(part)) > 0; ) b.write(part, 0, n);
+            return b.toString("UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** For the diagnostics only: nothing here may stop or delay the interpolation. */
+    void began() {
+        final Session s = session = new Session(SystemClock.elapsedRealtime());
+        try {
+            final Class<?> g = Class.forName("android.hardware.display.DisplayManagerGlobal");
+            final Object i = g.getMethod("getDisplayInfo", int.class).invoke(g.getMethod("getInstance").invoke(null), 0);
+            final Class<?> t = i.getClass();
+            final int turn = t.getField("rotation").getInt(i), w = t.getField("logicalWidth").getInt(i), h = t.getField("logicalHeight").getInt(i);
+            final android.view.Display.Mode m = (android.view.Display.Mode) t.getMethod("getMode").invoke(i);
+            int mounted = 0;
+            try {
+                mounted = t.getField("installOrientation").getInt(i);
+            } catch (NoSuchFieldException ignored) {  // Android 12
+            }
+            s.screen = Session.screen(w, h, m.getPhysicalWidth(), m.getPhysicalHeight(), turn, mounted, m.getRefreshRate());
+        } catch (Throwable e) {
+            s.screen = "모름 (" + cause(e) + ")";
+        }
+        asks.execute(() -> {
+            countsBefore = ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-dump", "-maxlayers", "0");
+            if (Session.counts(countsBefore, "").isEmpty()) {
+                countsBefore = "";
+                ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-clear", "-enable");
+            }
+        });
+        main.postDelayed(() -> {
+            if (session == s && s.end == 0) asks.execute(() -> s.layers = Session.layers(ask("/system/bin/dumpsys", "SurfaceFlinger", "--hwclayers")));
+        }, Session.LOOK * 1000);
+    }
+
+    void finished(String why) {
+        final Session s = session;
+        if (s == null || s.end != 0) return;
+        s.end = SystemClock.elapsedRealtime();
+        s.why = why;
+        asks.execute(() -> {
+            s.counts = Session.counts(ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-dump", "-maxlayers", "0"), countsBefore);
+            if (countsBefore.isEmpty()) ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-disable", "-clear");  // as we found it: numbers left behind would look like somebody else's to the next session
+        });
+    }
+
     void ended(java.lang.Process c, String why) {
+        finished(slot.active == c ? why : "");  // asked to stop: no reason to give
         if (slot.stopped(c)) {
             if (moving) moved();
             else {

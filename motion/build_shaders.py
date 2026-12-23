@@ -6,7 +6,7 @@ from mplan import KERNELS
 src, out = Path(__file__).parent / 'shaders', Path(sys.argv[2])
 out.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory() as td:
-    for k in KERNELS + ['synth_frag', 'hud_synth_frag']:  # the synthesis also as a fragment shader
+    for k in KERNELS + ['synth_frag', 'hud_synth_frag', 'mid_frag']:  # the synthesis also as a fragment shader
         f = Path(td) / f'{k}.comp'
         base = k.rstrip('p') if k[-2:-1].isdigit() else k
         define = '\n#define PACKED' if base != k else ''
@@ -20,4 +20,4 @@ with tempfile.TemporaryDirectory() as td:
         subprocess.run([sys.argv[1], '-V', '--target-env', 'vulkan1.1', '-S', stage, '-Os', '-o', str(out / f'{k}.spv'), str(f)], check=True)
         if len(sys.argv) > 3:
             subprocess.run([sys.argv[3], '--target-env', 'vulkan1.1', str(out / f'{k}.spv')], check=True)
-print('compiled', len(KERNELS) + 2, 'shaders')
+print('compiled', len(KERNELS) + 3, 'shaders')

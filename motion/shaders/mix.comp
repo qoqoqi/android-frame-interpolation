@@ -1,0 +1,18 @@
+// What the drawing does with a cell, so that a pixel needs one read for it. T0 fine field, T1 fixed.comp, T2 cut.comp
+// Out: x = the warp is not trusted, y = something fixed, z = share of the older frame (a warp does not read from under something
+// fixed), w = .5 changing caption, 1 another scene
+// i[0].xy = grid w, h;  f[0] = S, trust: start, width, floor
+layout(set = 0, binding = 4, rgba8) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), size = textureSize(T2, 0);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    vec4 m = texelFetch(T0, g, 0);
+    vec2 grid = vec2(pc.i[0].xy), p = vec2(g) + 0.5, d = m.xy / pc.f[0].x;
+    float a = 1.0 - textureLod(T1, (p - d) / grid, 0.0).x, b = 1.0 - textureLod(T1, (p + d) / grid, 0.0).x;
+    a = a * a + 0.01;
+    b = b * b + 0.01;
+    ivec2 tile = min(ivec2(p * pc.f[0].x / 8.0), size - 1);
+    bool caption = tile != ivec2(0) && p.y > 0.64 * grid.y && m.z > 0.32 * m.w && texelFetch(T2, tile, 0).w > 0.05;
+    bool cut = texelFetch(T2, ivec2(0), 0).x > 0.5;
+    imageStore(O0, g, vec4(clamp((m.z - pc.f[0].y * m.w) / (pc.f[0].z * m.w + pc.f[0].w), 0.0, 1.0), texelFetch(T1, g, 0).x, a / (a + b), cut ? 1.0 : caption ? 0.5 : 0.0));
+}

@@ -6,7 +6,7 @@ Images: (format, w, h). Image 0 = A, 1 = B, 2 = output.
 import math
 from dataclasses import dataclass, field
 
-KERNELS = ['luma', 'half', 'search', 'search4', 'search5', 'search6', 'search8', 'median', 'occl', 'synth', 'keep', 'pack', 'search4p', 'cut', 'hud_stroke', 'hud_reduce', 'hud_grow', 'hud_synth', 'hud_text']
+KERNELS = ['luma', 'half', 'search', 'search4', 'search5', 'search6', 'search8', 'median', 'occl', 'synth', 'keep', 'pack', 'search4p', 'cut', 'hud_stroke', 'hud_reduce', 'hud_grow', 'hud_synth', 'hud_text', 'look', 'pack3', 'pick1', 'pick', 'fixed', 'mix', 'mid']
 # searchN = search.comp with the sample count fixed at compile time, p = reads packed luma
 RGBA8, R16F, RGBA16F = 0, 1, 2
 
@@ -161,3 +161,56 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
         ops.append(Dispatch('keep', gw, gh, [V], hist, [gw, gh], [0.0, 0.0, Sl[0]]))
         ops.append(Mark('history'))
     return Plan(W, H, imgs, ops)
+
+
+def fine(W, H):
+    """The finer plan (docs/QUALITY_SEARCH.md): the search ends at half the analysis size, then cells of 4x4 pixels at analysis size
+    pick among the vectors around them; fixed text and HUD are a layer of their own; the drawing only reads what `mix` decided."""
+    n = 4 if W * H > 3000000 else 3
+    aw, ah = int(round(W / n)), int(round(H / n))
+    p = build(W, H, scale=1 / (2 * n), S=(4, 4, 4, 4), stride=[3.0, 3.0, 4.0, 4.0], packed=False, save=True, lam=0.002, lam_hist=0.005)
+    ops = p.ops
+
+    def image(fmt, w, h):
+        p.images.append((fmt, w, h))
+        return len(p.images) - 1
+
+    kind = lambda k: [o for o in ops if isinstance(o, Dispatch) and o.kernel == k]
+    search = kind('search4')
+    search[-2].i[10] = 2  # local steps on the last level too: there is no finer one
+    look = [image(RGBA8, aw, ah) for _ in range(2)]
+    for o, y in zip(kind('luma'), look):
+        o.kernel, o.tex, o.i = 'half', [y], [o.w, o.h]
+    ops[:0] = [Dispatch('look', aw, ah, [k], look[k], [aw, ah, W, H], [0.8 * n / 3, 2.0 * n], barrier=k == 1) for k in range(2)]
+    # the search reads packed brightness, but for the coarsest level, which is a few cells only
+    packed = {}
+    for o in search[1:]:
+        for y in o.tex[:2]:
+            packed.setdefault(y, None)
+    at = ops.index(search[0])
+    for k, y in enumerate(packed):
+        _, w, h = p.images[y]
+        packed[y] = image(RGBA8, w, h)
+        ops.insert(at + k, Dispatch('pack3', w, h, [y], packed[y], [w, h], barrier=k == len(packed) - 1))
+    for o in search[1:]:
+        o.kernel, o.tex = 'search4p', [packed.get(t, t) for t in o.tex]
+    cut, = kind('cut')
+    cut.tex, cut.i[4] = [cut.tex[0], *look], 8
+    synth, = kind('synth')
+    V = synth.tex[2]
+    gw, gh = p.images[V][1:]
+    w, h = math.ceil(aw / 4), math.ceil(ah / 4)
+    fields = [image(RGBA16F, w, h) for _ in range(5)]
+    calm = image(RGBA16F, w, h)
+    still, how = image(RGBA16F, w, h), image(RGBA8, w, h)
+    v = fields[-1]  # still holds the field of the pair before when pick1 reads it
+    new = [Dispatch('pick1', w, h, [*look, V, v], fields[0], [w, h, aw, ah, gw, gh], [4, 8, 2.0, 0.001])]
+    for k, jump in enumerate((8, 4, 2, 1)):
+        if jump == 1:  # single cells that differ from all around them tear flat places and thin lines
+            new.append(Dispatch('median', w, h, [fields[k]], calm, [w, h]))
+        new.append(Dispatch('pick', w, h, [*look, calm if jump == 1 else fields[k]], fields[k + 1], [w, h, aw, ah, w, h, jump], [4, 4, 1.0, 0.002, 0.03]))
+    new += [Dispatch('fixed', w, h, [*look, v], still, [w, h, aw, ah, 2], [4, 0.03, 0.25, 0.45, 0.4, 1.0, 2.5, 0.3]),
+            Dispatch('mix', w, h, [v, still, cut.out], how, [w, h], [4, 0.4, 0.4, 1e-3])]
+    at = ops.index(synth)
+    ops[at:at + 1] = [*new, Dispatch('mid', W, H, [0, 1, v, how], 2, [W, H], [aw / (4 * w), ah / (4 * h), 1 / aw, 1 / ah])]
+    return p

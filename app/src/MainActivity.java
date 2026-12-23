@@ -350,6 +350,7 @@ public class MainActivity extends Activity {
         toggle(in, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.", "even", Link.even());
         Ui.section(this, in, "화질");
         toggle(in, "HUD 보호 (실험)", "고정된 글자와 HUD의 찢어짐을 줄입니다. 가벼운 처리 중에는 적용되지 않습니다.", "hud", Link.hud());
+        toggle(in, "새 보간 방식 (실험)", "움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 기존 방식이 나을 수 있습니다. 켜면 HUD 보호와 GPU 절약은 적용되지 않습니다.", "fine", Link.fine());
         toggle(in, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
         toggle(in, "GPU 절약 (실험)", "화질을 거의 지키면서 보간에 드는 GPU 부담을 조금 줄입니다. 빠르게 움직이는 물체의 윤곽이 조금 거칠어질 수 있습니다. 가벼운 처리 중에는 적용되지 않습니다.", "save", Link.save());
         Ui.section(this, in, "화면");
@@ -418,10 +419,40 @@ public class MainActivity extends Activity {
             refresh();
         });
         Ui.note(this, in, "누를 때만 GitHub에서 최신 버전 번호를 확인합니다. 기기 정보나 사용 기록은 보내지 않습니다.", 8);
-        Ui.section(this, in, "문제 알리기");
-        Ui.note(this, in, "기기, 화면, 앱 설정, 연결 상태와 최근 오류 기록을 복사합니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 게임 이름은 들어가지 않습니다. 'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. 직접 등록해야 올라가며 누구나 볼 수 있고, GitHub 로그인이 필요합니다.", 4);
+        Ui.section(this, in, "의견 보내기");
+        if (!Feedback.FORM.isEmpty()) {
+            Ui.note(this, in, "'로그인 없이 보내기'는 내용을 채운 구글 설문지를 엽니다. 잘 된다는 답도 도움이 됩니다. 답은 만든 사람만 봅니다.", 4);
+            Ui.button(this, in, "로그인 없이 보내기", true).setOnClickListener(v -> feedback());
+        }
+        Ui.note(this, in, "'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. GitHub 로그인이 필요하고, 직접 등록해야 올라가며 누구나 볼 수 있습니다.", 8);
         Ui.button(this, in, "GitHub에 알리기", false).setOnClickListener(v -> tell(true));
         Ui.button(this, in, "진단 정보 복사", false).setOnClickListener(v -> tell(false));
+        Ui.note(this, in, "세 버튼 모두 기기, 화면, 앱 설정, 연결 상태, 마지막 보간의 상태와 최근 오류 기록을 담습니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 게임 이름은 들어가지 않습니다.", 8);
+    }
+
+    /** Shows what would go into the feedback form, then opens it filled in. Google gets it when the form opens, so this asks first. */
+    private void feedback() {
+        new Thread(() -> {
+            final String r = Starter.report(getApplicationContext());
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                new AlertDialog.Builder(this).setTitle("이 내용을 채워 설문지를 열까요?")
+                        .setMessage("설문지가 열릴 때 아래 내용이 구글로 전달됩니다. 답은 설문지에서 제출을 눌러야 들어갑니다.\n\n" + r)
+                        .setPositiveButton("열기", (d, w) -> {
+                            String said = "";
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Feedback.address(Feedback.FORM, Feedback.DEVICE, Feedback.DIAG,
+                                        Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", 앱 " + Update.installed(this), r, r.indexOf(Starter.LAST) + Starter.LAST.length()))));
+                            } catch (ActivityNotFoundException e) {
+                                said = "브라우저가 없습니다.";
+                            } catch (java.io.IOException e) {  // packing into memory: cannot happen
+                                said = "설문지를 열지 못했습니다: " + e.getMessage();
+                            }
+                            if (!said.isEmpty()) Toast.makeText(this, said, Toast.LENGTH_LONG).show();
+                        })
+                        .setNegativeButton("취소", null).show();
+            });
+        }).start();
     }
 
     /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
