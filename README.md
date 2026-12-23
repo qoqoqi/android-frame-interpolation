@@ -67,7 +67,7 @@ Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(0.19)에�
 직접 시험하지 않고 보내 주신 의견으로 확인한 기기입니다. 서로 다른 두 대 이상에서 잘 된다고 하고, 진단 기록에서도 프레임이 두 배 가까이 나온 기기만 적습니다. 게임이나 설정에 따라 다를 수 있습니다.
 
 <!-- 사용자 확인 시작: tools/feedback/devices.py -->
-아직 없습니다.
+아직 없습니다. 써 보셨다면 [의견을 보내 주세요](#의견-보내기와-문제-알리기).
 <!-- 사용자 확인 끝 -->
 
 ## 알아 둘 점
@@ -85,6 +85,7 @@ Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(0.19)에�
 - 앱은 adb(USB 디버깅) 권한으로 화면을 읽고 보간한 화면을 띄웁니다. **화면은 기기 안에서만 처리하고, 저장하거나 보내지 않습니다.**
 - 기기를 다시 켠 뒤 PC 없이 쓰려면 "자동 연결"을 등록할 수 있습니다. 앱에서 하는 등록과 설치 도구로 하는 등록은 같은 등록입니다. 이때 앱은 adb로 할 수 있는 일을 모두 할 수 있는 열쇠와, 무선 디버깅을 켜고 끄는 데 쓰는 시스템 설정 변경 권한을 갖습니다. 등록은 선택이고 앱에서 해제할 수 있습니다. 이 열쇠는 앱이 침해되면 함께 넘어가는 권한이므로, 등록할지는 그 점을 알고 정하세요.
 - 앱은 **업데이트 확인**을 누를 때만 이 저장소의 최신 릴리스 번호를 확인하고, **지금 업데이트**를 누르면 새 버전을 받습니다. 설치 도구도 실행할 때 한 번 확인합니다. 기기 정보나 사용 기록은 보내지 않습니다. 웹사이트를 열 때처럼 GitHub에 IP 주소는 보입니다. 자동으로 확인하지는 않습니다.
+- **로그인 없이 보내기**를 누르면 앱이 보낼 내용을 먼저 보여 줍니다. **열기**를 누르면 구글 설문지가 열리면서 그 내용이 구글로 전달되고, 설문지에서 **제출**을 눌러야 답으로 들어갑니다. 들어가는 것은 기기, 화면, 앱 설정, 연결 상태와 최근 오류 기록입니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 게임 이름은 들어가지 않습니다. 답은 만든 사람만 보고, 공개에 동의한 답의 기기 이름, 칩, 버전과 결과만 [기기 목록](#사용자가-확인한-기기)에 적습니다.
 - 무엇을 왜 갖는지는 [동작 방식](docs/HOW_IT_WORKS.md#권한)에 적었습니다.
 
 ## 소스
@@ -110,7 +111,8 @@ Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(0.19)에�
 
 *The overall structure of the engine is informed by MAKO FG: its public documents, and the names and call order of functions and stages seen by decompiling its closed runtime. The code and shaders here are newly written; no code, shaders or models of MAKO or other products are included. Not affiliated with or endorsed by its author.*
 
-## 문제 알리기
+## 의견 보내기와 문제 알리기
+- **GitHub 계정이 없으면**: [의견 보내기 설문지](<https://docs.google.com/forms/d/e/1FAIpQLSfeIXsDC8ASa5yOdLksh405l2qR5708f8IS955q8WLQNR0YjQ/viewform>)에 적어 주세요. 로그인은 필요 없습니다. 다음 버전부터는 앱의 **앱 정보** → **로그인 없이 보내기**를 누르면 진단 기록이 채워진 설문지가 열립니다. 잘 된다는 답도 도움이 됩니다.
 - **앱이 열리면**: 앱 맨 아래의 **GitHub에 알리기**를 누르세요. 아래 기록이 채워진 이슈 화면이 브라우저로 열립니다. GitHub를 쓰지 않으면 **진단 정보 복사**를 누르세요. (0.10부터)
 - **설치나 등록이 안 되면**: 설치 도구 아래쪽의 **기록 복사**를 누르고 [이슈](../../issues/new?template=problem.yml)에 붙여 넣으세요. (0.10부터)
 - **0.9를 쓰고 있으면**: [이슈](../../issues/new?template=problem.yml)에 기기 이름, Android 버전, 게임 이름, 앱 맨 위의 상태 문구를 적어 주세요.

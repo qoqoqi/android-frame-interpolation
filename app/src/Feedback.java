@@ -12,8 +12,8 @@ import java.util.zip.GZIPOutputStream;
  * packed: tools/feedback/devices.py unpacks them. Nothing Android in here, so that tools/test.sh can run it.
  */
 final class Feedback {
-    /** What tools/feedback/form.gs printed. While FORM is empty there is no form yet, and the app shows no button for it. */
-    static final String FORM = "", DEVICE = "", DIAG = "";
+    /** What tools/feedback/form.gs printed. */
+    static final String FORM = "https://docs.google.com/forms/d/e/1FAIpQLSfeIXsDC8ASa5yOdLksh405l2qR5708f8IS955q8WLQNR0YjQ/viewform", DEVICE = "entry.484374718", DIAG = "entry.1622681009";
 
     static final int LONGEST = 7500;
     private static final String CUT = "(앞부분 생략)\n";
