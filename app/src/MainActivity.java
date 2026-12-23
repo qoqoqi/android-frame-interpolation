@@ -418,10 +418,39 @@ public class MainActivity extends Activity {
             refresh();
         });
         Ui.note(this, in, "누를 때만 GitHub에서 최신 버전 번호를 확인합니다. 기기 정보나 사용 기록은 보내지 않습니다.", 8);
-        Ui.section(this, in, "문제 알리기");
+        Ui.section(this, in, "의견 보내기");
         Ui.note(this, in, "기기, 화면, 앱 설정, 연결 상태와 최근 오류 기록을 복사합니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 게임 이름은 들어가지 않습니다. 'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. 직접 등록해야 올라가며 누구나 볼 수 있고, GitHub 로그인이 필요합니다.", 4);
+        if (!Feedback.FORM.isEmpty()) {
+            Ui.note(this, in, "'로그인 없이 보내기'는 내용을 채운 구글 설문지를 엽니다. 잘 된다는 답도 도움이 됩니다. 답은 만든 사람만 봅니다.", 8);
+            Ui.button(this, in, "로그인 없이 보내기", true).setOnClickListener(v -> feedback());
+        }
         Ui.button(this, in, "GitHub에 알리기", false).setOnClickListener(v -> tell(true));
         Ui.button(this, in, "진단 정보 복사", false).setOnClickListener(v -> tell(false));
+    }
+
+    /** Shows what would go into the feedback form, then opens it filled in. Google gets it when the form opens, so this asks first. */
+    private void feedback() {
+        new Thread(() -> {
+            final String r = Starter.report(getApplicationContext());
+            main.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                new AlertDialog.Builder(this).setTitle("이 내용을 채워 설문지를 열까요?")
+                        .setMessage("설문지가 열릴 때 아래 내용이 구글로 전달됩니다. 답은 설문지에서 제출을 눌러야 들어갑니다.\n\n" + r)
+                        .setPositiveButton("열기", (d, w) -> {
+                            String said = "";
+                            try {
+                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Feedback.address(Feedback.FORM, Feedback.DEVICE, Feedback.DIAG,
+                                        Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", 앱 " + Update.installed(this), r, r.indexOf(Starter.LAST) + Starter.LAST.length()))));
+                            } catch (ActivityNotFoundException e) {
+                                said = "브라우저가 없습니다.";
+                            } catch (java.io.IOException e) {  // packing into memory: cannot happen
+                                said = "설문지를 열지 못했습니다: " + e.getMessage();
+                            }
+                            if (!said.isEmpty()) Toast.makeText(this, said, Toast.LENGTH_LONG).show();
+                        })
+                        .setNegativeButton("취소", null).show();
+            });
+        }).start();
     }
 
     /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
