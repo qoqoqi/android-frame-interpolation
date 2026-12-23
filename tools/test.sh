@@ -226,5 +226,9 @@ echo "== pairing"
 # The pairing client of 'PC 없이 등록' (Spake2, Pairing) is plain Java; tools/pair_interop/run.sh checks it against BoringSSL and the real adb.
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Spake2.java app/src/Pairing.java app/test/PairingTest.java
 java -cp out/test/classes local.fg.control.PairingTest
+echo "== feedback"
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Feedback.java app/test/FeedbackTest.java
+java -cp out/test/classes local.fg.control.FeedbackTest
+python3 tools/feedback/devices_test.py
 echo "== frame probe"
 python3 tools/frame_probe_test.py
