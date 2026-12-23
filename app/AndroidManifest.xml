@@ -17,6 +17,7 @@
   <!-- given by the app itself over adb when it is registered; used to switch wireless debugging on for a moment -->
   <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
   <queries>
+    <intent><action android:name="android.settings.panel.action.WIFI"/></intent>
     <intent>
       <action android:name="android.intent.action.MAIN"/>
       <category android:name="android.intent.category.LAUNCHER"/>
@@ -31,6 +32,7 @@
     </activity>
     <!-- registration without a PC; not exported, so only this app opens it and only its own field takes the pairing code -->
     <activity android:name=".PairActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"/>
+    <activity android:name=".Recovery" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"/>
     <activity android:name=".GamesActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"/>
     <service android:name=".Tile" android:exported="true" android:label="프레임 보간" android:icon="@drawable/tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>

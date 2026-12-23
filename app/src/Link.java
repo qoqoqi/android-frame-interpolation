@@ -33,6 +33,7 @@ final class Link {
     private static boolean statusBusy;  // guarded by Link.class
     private static int asked;  // which question the answer belongs to; guarded by Link.class
     private static int replaced;  // the question whose missing answer replace() has dealt with; guarded by Link.class
+    private static volatile IBinder hung;  // the broker whose silence was written down as a drop; its end is the same drop
     private static volatile boolean revokeSent;
     private static volatile long lastRevokeAt;
 
@@ -51,7 +52,8 @@ final class Link {
                 broker = null;
                 handle.gone();
                 final long lived = SystemClock.elapsedRealtime() - since;
-                final boolean ours = Starter.ended(app, lived);
+                final boolean ours = Starter.ended(app, lived, b == hung);
+                hung = null;
                 final long wait;
                 synchronized (Link.class) {
                     shortLives = lived < 60000 ? shortLives + 1 : 0;
@@ -114,8 +116,11 @@ final class Link {
      * once: after the device or this process slept, the time has passed while nobody could answer.
      */
     private static void replace() {
+        final IBinder b = broker;
         SystemClock.sleep(3000);
-        if (!stuck()) return;
+        if (!stuck() || b == null || b != broker) return;
+        hung = b;  // before the new one is started: that ends this one first
+        Starter.unresponsive(app);
         Starter.note("연결 프로그램이 응답하지 않음");
         if (!Starter.enrolled() || !auto() || Starter.forgotten() || !Starter.start(app)) Starter.tellDropped(app);
     }
@@ -307,6 +312,7 @@ final class Link {
                 if (mine != asked) return;  // from a broker that has been replaced meanwhile
                 lastStatus = s;
                 statusBusy = false;
+                if (s != null) hung = null;  // it answers again: a later end is a drop of its own
             }
             if (done != null && app != null) app.getMainExecutor().execute(done);
         }, "fg-status").start();
