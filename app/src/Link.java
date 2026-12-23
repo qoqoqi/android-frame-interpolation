@@ -172,7 +172,7 @@ final class Link {
         return prefs.getBoolean("hold", true);
     }
 
-    /** Search the motion at a lower size: less work for the GPU. */
+    /** Show the pictures at the beat of the game, not as they come. */
     static boolean even() {
         return prefs.getBoolean("even", true);
     }
@@ -181,6 +181,7 @@ final class Link {
         return prefs.getBoolean("hud", false);
     }
 
+    /** Search the motion at a lower size: less work for the GPU. */
     static boolean light() {
         return prefs.getBoolean("light", false);
     }
@@ -193,6 +194,11 @@ final class Link {
     /** The finer plan (Plan.fine): another way of matching, with fixed text as a layer of its own. HUD protection and the saver belong to the usual one. */
     static boolean fine() {
         return prefs.getBoolean("fine", false);
+    }
+
+    /** Work at a lower size than the screen and let the display hardware draw it larger (Plan.smaller). */
+    static boolean small() {
+        return prefs.getBoolean("small", false);
     }
 
     static boolean fps() {
@@ -238,6 +244,7 @@ final class Link {
         b.putBoolean("light", light());
         b.putBoolean("save", save());
         b.putBoolean("fine", fine());
+        b.putBoolean("small", small());
         b.putBoolean("even", even());
         b.putBoolean("bar", bar());
         b.putBinder("handle", handle);

@@ -23,6 +23,7 @@ import java.lang.reflect.Method;
 public class Live {
     static final int DISPLAY = 0;
     static int W, H;  // the size the plan was built for
+    static int screenW, screenH;  // that of the screen: the same, or larger, and then the display hardware draws our picture larger
 
     static native Surface open(String dir, Surface out, int low, int high, boolean bypass, boolean trace);
 
@@ -160,12 +161,14 @@ public class Live {
             drawHud(null, 0, 0, 0, 0);
             hudText = "";
         } else {
-            final int w = Integer.parseInt(s[3]), h = Integer.parseInt(s[4]);
-            hudX = Math.round(Float.parseFloat(s[1]));
-            hudY = Math.round(Float.parseFloat(s[2]));
+            // from pixels of the screen to ours
+            final float across = W / (float) screenW, down = H / (float) screenH;
+            final int w = Math.max(1, Math.round(Integer.parseInt(s[3]) * across)), h = Math.max(1, Math.round(Integer.parseInt(s[4]) * down));
+            hudX = Math.round(Float.parseFloat(s[1]) * across);
+            hudY = Math.round(Float.parseFloat(s[2]) * down);
             final String text = s[6] + " " + s[7] + " " + w + "x" + h;
             final boolean fresh = !hudText.equals(text);
-            if (fresh) paint(w, h, Float.parseFloat(s[5]), s[6], s[7]);
+            if (fresh) paint(w, h, Float.parseFloat(s[5]) * across, s[6], s[7]);
             hudInside = drawHud(fresh ? hudPixels : null, hudX, hudY, w, h);
             hudText = text;
         }
@@ -220,6 +223,7 @@ public class Live {
                 tc.getMethod("setTrustedOverlay", SurfaceControl.class, boolean.class).invoke(t, hud, true);
                 if (apps != null) tc.getMethod("setRelativeLayer", SurfaceControl.class, SurfaceControl.class, int.class).invoke(t, hud, apps, 2);
                 else t.setLayer(hud, 0x7ffffff1);
+                stretch(t, hud);
                 layerX = Integer.MIN_VALUE;
             }
             if (!hudDrawn.equals(hudText)) {
@@ -240,7 +244,9 @@ public class Live {
                 hudDrawn = hudText;
             }
             if (layerX != hudX || layerY != hudY) {
-                t.setPosition(hud, layerX = hudX, layerY = hudY);
+                layerX = hudX;
+                layerY = hudY;
+                t.setPosition(hud, hudX * (screenW / (float) W), hudY * (screenH / (float) H));
                 any = true;
             }
         }
@@ -262,6 +268,13 @@ public class Live {
             }
             t.apply();
         }
+    }
+
+    // One of our pixels covers this much of the screen.
+    static void stretch(SurfaceControl.Transaction t, SurfaceControl s) throws Throwable {
+        if (W == screenW && H == screenH) return;
+        SurfaceControl.Transaction.class.getMethod("setMatrix", SurfaceControl.class, float.class, float.class, float.class, float.class)
+                .invoke(t, s, screenW / (float) W, 0f, 0f, screenH / (float) H);
     }
 
     // A Surface which has never received a scheduled Vulkan timestamp.
@@ -331,9 +344,9 @@ public class Live {
                 Class<?> tc = SurfaceControl.Transaction.class;
                 tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, root, STACK);
                 t.reparent(copy, root).setVisibility(copy, true).setVisibility(root, true);  // the copy starts without a parent, off screen
-                Rect r = new Rect(0, 0, W, H);
+                Rect from = new Rect(0, 0, screenW, screenH), to = new Rect(0, 0, W, H);
                 tc.getMethod("setDisplaySurface", IBinder.class, Surface.class).invoke(t, d, in);
-                tc.getMethod("setDisplayProjection", IBinder.class, int.class, Rect.class, Rect.class).invoke(t, d, 0, r, r);
+                tc.getMethod("setDisplayProjection", IBinder.class, int.class, Rect.class, Rect.class).invoke(t, d, 0, from, to);
                 tc.getMethod("setDisplayLayerStack", IBinder.class, int.class).invoke(t, d, STACK);
                 t.apply();
             }
@@ -370,10 +383,13 @@ public class Live {
         Class<?> g = Class.forName("android.hardware.display.DisplayManagerGlobal");
         Object info = g.getMethod("getDisplayInfo", int.class).invoke(g.getMethod("getInstance").invoke(null), DISPLAY);
         int w = info.getClass().getField("logicalWidth").getInt(info), h = info.getClass().getField("logicalHeight").getInt(info);
-        if (w != W || h != H) {
+        if (Math.abs(w * (long) H - h * (long) W) > w + h) {  // another shape; the same one within a pixel is fine
             System.out.println("display is " + w + "x" + h + ", this build needs " + W + "x" + H + " (landscape)");
             System.exit(2);
         }
+        screenW = w;
+        screenH = h;
+        if (w != W) System.out.println("working at " + W + "x" + H + " for a screen of " + w + "x" + h);
         System.load(a[0] + "/liblive.so");
 
         SurfaceControl.Builder b = new SurfaceControl.Builder().setName("fg_live").setBufferSize(W, H).setFormat(PixelFormat.RGBA_8888).setOpaque(true);
@@ -384,6 +400,7 @@ public class Live {
             tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, sc, DISPLAY);
             // without this Android drops touches that pass through a layer of another app ("untrusted touch")
             tc.getMethod("setTrustedOverlay", SurfaceControl.class, boolean.class).invoke(t, sc, true);
+            stretch(t, sc);
             findApps();
             // right above the apps: system bars, volume and notifications are not in the copy, so they have to stay visible
             if (apps != null) tc.getMethod("setRelativeLayer", SurfaceControl.class, SurfaceControl.class, int.class).invoke(t, sc, apps, 1);

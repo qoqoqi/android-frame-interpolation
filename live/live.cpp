@@ -17,7 +17,9 @@
 #include <sys/resource.h>
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
+#include <thread>
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
@@ -565,6 +567,22 @@ struct Live : Engine {
         const bool tight = !real && Pace::tightPair(pairSpan, due - stamp, int64_t(refresh), dense);
         shots[pid] = {due, stamp, immediate ? now() : 0, real, pace.lead, tight, !real && dense, immediate};
         return immediate ? 0 : due;
+    }
+
+    // Before a present on a device that neither holds a picture back until its time nor says when it was shown. Every picture
+    // is shown then, one a refresh. That suits a doubled 60 fps game; at 30 the real picture has to wait here, or the
+    // interpolated one would be gone after one refresh and the real one stay for three.
+    int64_t midSent = 0;
+    void blind() override {
+        const int64_t r = int64_t(refresh);
+        if (!real) midSent = now();
+        else if (pairSpan >= 2 * r) {
+            const int64_t wait = midSent + pairSpan - r / 2 - now();
+            if (wait > 0 && wait < 8 * r) std::this_thread::sleep_for(std::chrono::nanoseconds(wait));
+        }
+        if (trace) std::printf("U %d %lld\n", int(real), static_cast<long long>(now()));
+        ++count;
+        ++fpsOut;
     }
 
     void shown(uint32_t id, int64_t at) override {

@@ -50,7 +50,7 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     String lead = "auto";
-    boolean marks, fps, hold, light, protectHud, save, fine, even, bar = true;
+    boolean marks, fps, hold, light, protectHud, save, fine, small, even, bar = true;
     final Rate screen = new Rate();
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
@@ -271,7 +271,7 @@ public class Broker extends Binder {
         final String requested = b.getString("lead");
         final String l = "3".equals(requested) || "low".equals(requested) ? requested : "auto";
         final boolean restart = !lead.equals(l) || marks != b.getBoolean("marks") ||
-                protectHud != b.getBoolean("hud") || save != b.getBoolean("save") || fine != b.getBoolean("fine") || light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
+                protectHud != b.getBoolean("hud") || save != b.getBoolean("save") || fine != b.getBoolean("fine") || small != b.getBoolean("small") || light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
         mode = b.getInt("mode");
         lead = l;
         marks = b.getBoolean("marks");
@@ -282,6 +282,7 @@ public class Broker extends Binder {
         light = b.getBoolean("light");
         save = b.getBoolean("save");
         fine = b.getBoolean("fine");
+        small = b.getBoolean("small");
         even = b.getBoolean("even");
         bar = b.getBoolean("bar", true);
         final IBinder h = b.getBinder("handle");
@@ -474,11 +475,12 @@ public class Broker extends Binder {
         if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
         try {
-            Files.write(new File(DIR, "plan.bin").toPath(), fine && !light ? Plan.fine(w, h) : Plan.build(w, h, light, protectHud, save));
+            final int[] at = small ? Plan.smaller(w, h) : new int[]{w, h};
+            Files.write(new File(DIR, "plan.bin").toPath(), fine && !light ? Plan.fine(at[0], at[1]) : Plan.build(at[0], at[1], light, protectHud, save));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
             final File other = new File(DIR, "light.bin");
             if (light) Files.deleteIfExists(other.toPath());
-            else Files.write(other.toPath(), Plan.build(w, h, true));
+            else Files.write(other.toPath(), Plan.build(at[0], at[1], true));
             start();
             childW = w;
             childH = h;

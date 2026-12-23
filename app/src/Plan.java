@@ -34,6 +34,12 @@ final class Plan {
         return new Plan().encodeFine(w, h, w * h > 3000000 ? 4 : 3);
     }
 
+    /** The size to work at instead of a screen of w x h: the display hardware draws the result larger. About 1080p for a tablet, 3/4 of a smaller screen. */
+    static int[] smaller(int w, int h) {
+        final double by = w * h > 3000000 ? 2 / 3. : 3 / 4.;
+        return new int[]{2 * (int) Math.rint(w * by / 2), 2 * (int) Math.rint(h * by / 2)};
+    }
+
     private int image(int format, int w, int h) {
         images.add(new int[]{format, w, h});
         return images.size() - 1;

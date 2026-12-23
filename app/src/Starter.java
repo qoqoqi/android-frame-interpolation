@@ -224,9 +224,9 @@ public class Starter extends JobService {
      * forgot our key.
      *
      * Any app can send the wake intent as often as it likes, so wakes are coalesced and the token is looked for at
-     * most once every two seconds, backing off to thirty after refusals (no token, a stale or a bad one): each look
-     * writes enroll-result and a trace line. A wake is delayed, never dropped, and thirty seconds is well inside the
-     * token's two minutes, so the PC tool's own wake still gets through after a burst of foreign ones.
+     * most once every two seconds, backing off to eight after refusals (no token, a stale or a bad one): each look
+     * writes enroll-result and a trace line. A wake is delayed, never dropped, and eight seconds is well inside the
+     * twenty the PC tool waits for an answer, so its own wake still gets through after a burst of foreign ones.
      */
     private static final Object WAKE_LOCK = new Object();
     private static boolean wakePending, wakeAgain;  // a look is scheduled or running; another wake came while it ran
@@ -273,7 +273,7 @@ public class Starter extends JobService {
                         again = false;
                     } else {
                         wakeNext = wakeLast + wakeWait;
-                        wakeWait = Math.min(30000, wakeWait * 2);
+                        wakeWait = Math.min(8000, wakeWait * 2);
                         again = wakeAgain;
                         if (!again) wakePending = false;
                     }
@@ -807,7 +807,7 @@ public class Starter extends JobService {
                 + "\n마지막 관찰된 끊김: " + dropped() + eventTransport("droppedTransport")
                 + "\n마지막 연결 시도 실패: " + lastRecoveryFailure() + eventTransport("recoveryFailedTransport")
                 + "\n화면: " + screens(c)
-                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light()) + on("GPU 절약", Link.save()) + on("새 보간 방식", Link.fine())
+                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light()) + on("GPU 절약", Link.save()) + on("새 보간 방식", Link.fine()) + on("해상도 줄여 처리", Link.small())
                 + on("간격 고르게", Link.even()) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("제스처 바 숨기기", Link.bar())
                 + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
                 + ends(c)

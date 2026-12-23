@@ -139,6 +139,7 @@ struct Engine : Work {
 
     virtual ~Engine() = default;
     virtual int64_t plan() = 0;  // wanted display time (ns) of the frame being presented
+    virtual void blind() {}  // instead of it, without display timing
     virtual void above(VkCommandBuffer, bool /*coarse pass*/) {}  // draw over the finished picture of the window; its images are turned
 
     VkExtent2D upright() const { return turn & 1 ? VkExtent2D{ex.height, ex.width} : ex; }  // the window as one sees it
@@ -491,7 +492,7 @@ struct Engine : Work {
         for (const char* name : de)
             if (!hasExt(have, name)) DIE("missing device extension %s", name);
         // Optional: each only turns its own feature off (untimed presents, CPU fence waits, normal queue priority).
-        displayTiming = hasExt(have, "VK_GOOGLE_display_timing");
+        displayTiming = hasExt(have, "VK_GOOGLE_display_timing") && !std::getenv("FG_NOTIMING");
         fences = hasExt(have, "VK_KHR_external_semaphore_fd");
         high = hasExt(have, "VK_EXT_global_priority");
         if (!displayTiming) std::printf("display timing: off, VK_GOOGLE_display_timing missing\n");
@@ -1231,9 +1232,10 @@ struct Engine : Work {
         if (!sc) DIE("present with no window");
         // plan() keys its bookkeeping by the pid being presented, so it runs before pid moves on.
         // Without display timing there is no wanted time to give and no feedback to key, so the
-        // present goes out untimed and plan() is not called; pid still advances and never repeats.
+        // present goes out untimed and blind() is called instead; pid still advances and never repeats.
         VkPresentTimeGOOGLE pt{pid, 0};
         if (displayTiming) pt.desiredPresentTime = uint64_t(plan());
+        else blind();
         ++pid;
         const VkPresentTimesInfoGOOGLE ti{VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, nullptr, 1, &pt};
         VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -1245,7 +1247,8 @@ struct Engine : Work {
         const VkResult pres = vkQueuePresentKHR(q, &pi);
         const bool rebuild = stale.presented(pres == VK_ERROR_OUT_OF_DATE_KHR);
         // SUBOPTIMAL is no reason to rebuild: Android answers it to every present whose swapchain is not turned like the panel
-        // (libvulkan swapchain.cpp), and ours never is on a portrait panel, see preTransform. A rebuild would not change that.
+        // (libvulkan swapchain.cpp). Ours is not without `turns`, and no longer after the device was turned upside down, but then
+        // the picture is still right and only needs a flip, which costs the display hardware nothing.
         if (pres != VK_ERROR_OUT_OF_DATE_KHR && pres != VK_SUCCESS && pres != VK_SUBOPTIMAL_KHR) DIE("present %d", int(pres));
         sentAt = now();
         feedback();
