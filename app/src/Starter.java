@@ -535,13 +535,17 @@ public class Starter extends JobService {
                 : "다시 등록해 주세요.");
     }
 
-    /** The broker ended by itself. True when it was right after we switched wireless debugging off: some systems may end it with that. */
-    static boolean ended(Context c, long lived) {
+    /**
+     * The broker ended by itself. True when it was right after we switched wireless debugging off: some systems may end it with that.
+     * `hung`: it had stopped answering, which is already written down, and ends now because a new one replaces it. That
+     * must not turn the record into an ordinary end.
+     */
+    static boolean ended(Context c, long lived, boolean hung) {
         died = true;
         if (!enrolled()) problem = LOST;
         final boolean ours = off != 0 && now() - off < 5000;
-        recordDrop(c, lived, ours ? "연결 프로그램 종료 (무선 디버깅을 끈 직후)" : "연결 프로그램 종료");
-        note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (ours ? ", 무선 디버깅을 끈 직후" : "") + ", " + usb(c));
+        if (!hung) recordDrop(c, lived, ours ? "연결 프로그램 종료 (무선 디버깅을 끈 직후)" : "연결 프로그램 종료");
+        note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (hung ? ", 응답이 없던 것" : "") + (ours ? ", 무선 디버깅을 끈 직후" : "") + ", " + usb(c));
         return ours;
     }
 

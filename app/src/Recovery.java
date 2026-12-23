@@ -43,7 +43,11 @@ public final class Recovery extends Activity {
                 return;
             case WIFI: Health.fix(this, Health.Need.WIFI); break;
             case USB: Health.fix(this, Health.Need.USB); break;
-            case REGISTER: Health.fix(this, Health.Need.REGISTERED); break;
+            case REGISTER:
+                // Into the app's own task. This activity's task is kept out of the recent apps, and stays so after finish(), but
+                // registering means going to the settings and coming back. One that is open already is brought forward as it is.
+                startActivity(new Intent(this, PairActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                break;
             default: break; // already connected or recovering
         }
         finish();
