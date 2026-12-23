@@ -190,6 +190,11 @@ final class Link {
         return prefs.getBoolean("save", false);
     }
 
+    /** The finer plan (Plan.fine): another way of matching, with fixed text as a layer of its own. HUD protection and the saver belong to the usual one. */
+    static boolean fine() {
+        return prefs.getBoolean("fine", false);
+    }
+
     static boolean fps() {
         return prefs.getBoolean("fps", true);
     }
@@ -232,6 +237,7 @@ final class Link {
         b.putBoolean("hud", hud());
         b.putBoolean("light", light());
         b.putBoolean("save", save());
+        b.putBoolean("fine", fine());
         b.putBoolean("even", even());
         b.putBoolean("bar", bar());
         b.putBinder("handle", handle);

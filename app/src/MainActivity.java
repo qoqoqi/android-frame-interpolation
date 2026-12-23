@@ -350,6 +350,7 @@ public class MainActivity extends Activity {
         toggle(in, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.", "even", Link.even());
         Ui.section(this, in, "화질");
         toggle(in, "HUD 보호 (실험)", "고정된 글자와 HUD의 찢어짐을 줄입니다. 가벼운 처리 중에는 적용되지 않습니다.", "hud", Link.hud());
+        toggle(in, "새 보간 방식 (실험)", "움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 기존 방식이 나을 수 있습니다. 켜면 HUD 보호와 GPU 절약은 적용되지 않습니다.", "fine", Link.fine());
         toggle(in, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다.", "light", Link.light());
         toggle(in, "GPU 절약 (실험)", "화질을 거의 지키면서 보간에 드는 GPU 부담을 조금 줄입니다. 빠르게 움직이는 물체의 윤곽이 조금 거칠어질 수 있습니다. 가벼운 처리 중에는 적용되지 않습니다.", "save", Link.save());
         Ui.section(this, in, "화면");

@@ -50,3 +50,4 @@ jobs:
           pip install vulkan==1.3.275.1
       - run: python3 tools/pixel_test.py out/motion/spv
       - run: python3 tools/overlay_test.py out/motion/spv
+      - run: python3 tools/turn_test.py ~/.cache/fg-tools/glslang/bin/glslang out/motion/spv

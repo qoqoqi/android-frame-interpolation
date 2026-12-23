@@ -28,6 +28,8 @@ public class Live {
 
     static native void run(double seconds, String dump);
 
+    static native boolean drawHud(java.nio.ByteBuffer px, int x, int y, int w, int h);  // in our own picture; false: too large
+
     static native void refresh(double hz);  // the screen runs at another rate now
 
     static final int STACK = 0x4647;  // any number no display uses
@@ -139,82 +141,125 @@ public class Live {
         }
     }
 
-    // The frame rate window, right above our own picture: so it is neither captured nor covered. Touches go to a window
-    // of the app at the same place.
+    // The frame rate window. While our picture is shown it is drawn into it (live.cpp), so the system has one layer less and
+    // nothing to arrange anew: as a layer that changes every second it made a Xiaomi tablet flash black. Only while our
+    // picture is away it is a layer. Neither is captured. Touches go to a window of the app at the same place.
     static SurfaceControl hud;
     static Surface hudSurface;
-    static String hudText = "";
-    static boolean hudOff;
+    static android.graphics.Bitmap hudPicture;
+    static java.nio.ByteBuffer hudPixels;
+    static String hudText = "", hudDrawn = "";  // what the picture and the layer show
+    static boolean hudOff, hudWanted, hudVisible, hudInside = true;
+    static boolean overlayShown = true;
+    static int hudX, hudY, layerX, layerY;
 
-    static void hud(String[] s) throws Throwable {
+    static synchronized void hud(String[] s) throws Throwable {
         if (hudOff || !s[0].equals("HUD")) return;
+        hudWanted = s.length >= 8;
+        if (!hudWanted) {
+            drawHud(null, 0, 0, 0, 0);
+            hudText = "";
+        } else {
+            final int w = Integer.parseInt(s[3]), h = Integer.parseInt(s[4]);
+            hudX = Math.round(Float.parseFloat(s[1]));
+            hudY = Math.round(Float.parseFloat(s[2]));
+            final String text = s[6] + " " + s[7] + " " + w + "x" + h;
+            final boolean fresh = !hudText.equals(text);
+            if (fresh) paint(w, h, Float.parseFloat(s[5]), s[6], s[7]);
+            hudInside = drawHud(fresh ? hudPixels : null, hudX, hudY, w, h);
+            hudText = text;
+        }
         // closed right away: once a second, each left for the garbage collector held native memory until it ran
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
-            hud(s, t);
+            if (hudLayer(t)) t.apply();
         }
     }
 
-    static void hud(String[] s, SurfaceControl.Transaction t) throws Throwable {
-        if (s.length < 8) {
-            if (hud != null) t.setVisibility(hud, false).apply();
-            hudText = "";
-            return;
-        }
-        final int w = Integer.parseInt(s[3]), h = Integer.parseInt(s[4]);
-        if (hud == null) {
+    static void paint(int w, int h, float dp, String in, String out) throws Throwable {
+        if (hudPicture == null) {
             // apps get their fonts from the process they are forked from; drawing text without any ends the process
             fonts();
             if (android.graphics.Typeface.DEFAULT == null || android.graphics.Typeface.DEFAULT_BOLD == null) throw new IllegalStateException("no fonts");
-            SurfaceControl.Builder b = new SurfaceControl.Builder().setName("fg_hud").setBufferSize(w, h).setFormat(PixelFormat.RGBA_8888);
-            SurfaceControl.Builder.class.getMethod("setCallsite", String.class).invoke(b, "Live");
-            hud = b.build();
-            hudSurface = new Surface(hud);
-            Class<?> tc = SurfaceControl.Transaction.class;
-            tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, hud, DISPLAY);
-            tc.getMethod("setTrustedOverlay", SurfaceControl.class, boolean.class).invoke(t, hud, true);
-            if (apps != null) tc.getMethod("setRelativeLayer", SurfaceControl.class, SurfaceControl.class, int.class).invoke(t, hud, apps, 2);
-            else t.setLayer(hud, 0x7ffffff1);
         }
-        if (!hudText.equals(s[6] + " " + s[7])) {
-            hudText = s[6] + " " + s[7];
-            final float dp = Float.parseFloat(s[5]);
-            android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            // Drawn by the GPU: the display hardware cannot rotate what lockCanvas makes (seen on the Duo), and one such layer
-            // sends the whole screen through the GPU.
-            android.graphics.Canvas c;
-            try {
-                c = hudSurface.lockHardwareCanvas();
-            } catch (RuntimeException e) {
-                c = hudSurface.lockCanvas(null);
+        if (hudPicture == null || hudPicture.getWidth() != w || hudPicture.getHeight() != h) {
+            hudPicture = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            hudPixels = java.nio.ByteBuffer.allocateDirect(w * h * 4);
+        }
+        final android.graphics.Canvas c = new android.graphics.Canvas(hudPicture);
+        final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        c.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
+        p.setColor(0xD90E1514);
+        c.drawRoundRect(0, 0, w, h, 12 * dp, 12 * dp, p);
+        p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        p.setTextSize(25 * dp);
+        p.setColor(0xFF4DD0C4);
+        c.drawText(out, 12 * dp, 27 * dp, p);
+        final float n = p.measureText(out);
+        p.setTypeface(android.graphics.Typeface.DEFAULT);
+        p.setTextSize(13 * dp);
+        c.drawText("fps", 16 * dp + n, 27 * dp, p);
+        p.setTextSize(12 * dp);
+        p.setColor(0xFFC6D3D0);
+        c.drawText("원본 " + in, 12 * dp, 44 * dp, p);
+        hudPixels.rewind();
+        hudPicture.copyPixelsToBuffer(hudPixels);  // R, G, B, A, colour times alpha
+    }
+
+    // The layer, if it is needed now. Says whether the transaction has something to apply.
+    static boolean hudLayer(SurfaceControl.Transaction t) throws Throwable {
+        final boolean show = hudWanted && !hudText.isEmpty() && !(overlayShown && hudInside);
+        boolean any = show != hudVisible;
+        if (show) {
+            if (hud == null) {
+                SurfaceControl.Builder b = new SurfaceControl.Builder().setName("fg_hud").setBufferSize(hudPicture.getWidth(), hudPicture.getHeight()).setFormat(PixelFormat.RGBA_8888);
+                SurfaceControl.Builder.class.getMethod("setCallsite", String.class).invoke(b, "Live");
+                hud = b.build();
+                hudSurface = new Surface(hud);
+                Class<?> tc = SurfaceControl.Transaction.class;
+                tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, hud, DISPLAY);
+                tc.getMethod("setTrustedOverlay", SurfaceControl.class, boolean.class).invoke(t, hud, true);
+                if (apps != null) tc.getMethod("setRelativeLayer", SurfaceControl.class, SurfaceControl.class, int.class).invoke(t, hud, apps, 2);
+                else t.setLayer(hud, 0x7ffffff1);
+                layerX = Integer.MIN_VALUE;
             }
-            try {
-                c.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
-                p.setColor(0xD90E1514);
-                c.drawRoundRect(0, 0, w, h, 12 * dp, 12 * dp, p);
-                p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-                p.setTextSize(25 * dp);
-                p.setColor(0xFF4DD0C4);
-                c.drawText(s[7], 12 * dp, 27 * dp, p);
-                final float n = p.measureText(s[7]);
-                p.setTypeface(android.graphics.Typeface.DEFAULT);
-                p.setTextSize(13 * dp);
-                c.drawText("fps", 16 * dp + n, 27 * dp, p);
-                p.setTextSize(12 * dp);
-                p.setColor(0xFFC6D3D0);
-                c.drawText("원본 " + s[6], 12 * dp, 44 * dp, p);
-            } finally {
-                hudSurface.unlockCanvasAndPost(c);
+            if (!hudDrawn.equals(hudText)) {
+                // Drawn by the GPU: the display hardware cannot rotate what lockCanvas makes (seen on the Duo), and one such layer
+                // sends the whole screen through the GPU.
+                android.graphics.Canvas c;
+                try {
+                    c = hudSurface.lockHardwareCanvas();
+                } catch (RuntimeException e) {
+                    c = hudSurface.lockCanvas(null);
+                }
+                try {
+                    c.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
+                    c.drawBitmap(hudPicture, 0, 0, null);
+                } finally {
+                    hudSurface.unlockCanvasAndPost(c);
+                }
+                hudDrawn = hudText;
+            }
+            if (layerX != hudX || layerY != hudY) {
+                t.setPosition(hud, layerX = hudX, layerY = hudY);
+                any = true;
             }
         }
-        t.setPosition(hud, Float.parseFloat(s[1]), Float.parseFloat(s[2]));
-        t.setVisibility(hud, true).apply();
+        if (hud != null) t.setVisibility(hud, show);
+        hudVisible = show;
+        return any && hud != null;
     }
 
     // Called by run(): with nothing to interpolate the overlay goes away, and the mirror most of the time.
-    static void layers(boolean overlay, boolean mirror) {
+    static synchronized void layers(boolean overlay, boolean mirror) {
         if (stopping) return;  // finish() has put the screen back; the frames still in flight must not show it again
+        overlayShown = overlay;
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction().setVisibility(sc, overlay)) {
             if (root != null) t.setVisibility(root, mirror);
+            try {
+                if (!hudOff) hudLayer(t);
+            } catch (Throwable e) {  // the picture matters more
+                System.out.println("frame rate window: " + (e.getCause() != null ? e.getCause() : e));
+            }
             t.apply();
         }
     }
@@ -368,7 +413,10 @@ public class Live {
                         }
                     } catch (Throwable e) {  // the picture matters more; one bad line must not end the window for good
                         System.out.println("frame rate window: " + (e.getCause() != null ? e.getCause() : e));
-                        if (!s[0].equals("HZ") && ++hudFails >= 5) hudOff = true;
+                        if (!s[0].equals("HZ") && ++hudFails >= 5) {
+                            hudOff = true;
+                            drawHud(null, 0, 0, 0, 0);
+                        }
                     }
                 }
                 finish();

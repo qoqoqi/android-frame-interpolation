@@ -1,0 +1,51 @@
+// The finer field: no search, every cell takes the best of the vectors around it, judged by five samples of the matching
+// pictures. pick1 (FIXED_N) brings the coarse field to the fine grid, next to standing still and the vector this cell had for
+// the pair before; pick passes good vectors on, ever nearer. Reads that lie apart are what costs on a mobile GPU, so a cell
+// that already fits is left alone.
+// T0, T1 look.comp of both frames, T2 field to take from, T3 (pick1) the final field of the pair before. Out: vector, its cost,
+// cost of standing still
+// i[0] = grid w, h, level w, h;  i[1] = grid of T2 w, h, distance of the neighbours (pick)
+// f[0] = S, S of T2, scale of its vectors, penalty of another vector;  f[1].x = good enough
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+const vec2 AT[5] = vec2[](vec2(0.0), vec2(2.0, 1.0), vec2(-2.0, -1.0), vec2(-1.0, 2.0), vec2(1.0, -2.0));
+#ifndef FIXED_N
+const ivec2 SIDE[4] = ivec2[](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+#endif
+vec2 inv, centre;
+
+float raw(vec2 v) {
+    float s = 0.0;  // not mediump: a desktop driver (NVIDIA) crashes on that when it builds pick1
+    for (int k = 0; k < 5; ++k) {
+        vec2 p = centre + AT[k];
+        s += dot(abs(textureLod(T0, (p - v) * inv, 0.0) - textureLod(T1, (p + v) * inv, 0.0)), vec4(1.0, 2.0, 2.0, 2.0));
+    }
+    return s / 5.0;
+}
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), size = pc.i[1].xy;
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    inv = 1.0 / vec2(pc.i[0].zw);
+    centre = (vec2(g) + 0.5) * pc.f[0].x;
+#ifdef FIXED_N
+    vec2 v = textureLod(T2, centre / pc.f[0].y / vec2(size), 0.0).xy * pc.f[0].z, q = texelFetch(T3, g, 0).xy;
+    float cost = raw(v), still = raw(vec2(0.0)), r = raw(q);
+    if (still < cost) { cost = still; v = vec2(0.0); }
+    if (r + pc.f[0].w < cost) { cost = r; v = q; }
+#else
+    vec4 m = texelFetch(T2, g, 0);
+    if (m.z < pc.f[1].x) {
+        imageStore(O0, g, m);
+        return;
+    }
+    vec2 v = m.xy;
+    float cost = m.z, still = m.w, best = cost;
+    for (int k = 0; k < 4; ++k) {
+        vec2 q = texelFetch(T2, clamp(g + SIDE[k] * pc.i[1].z, ivec2(0), size - 1), 0).xy;
+        if (q == v) continue;
+        float r = raw(q), t = r + pc.f[0].w;
+        if (t < best) { best = t; cost = r; v = q; }
+    }
+#endif
+    imageStore(O0, g, vec4(v, cost, still));
+}

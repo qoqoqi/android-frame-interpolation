@@ -31,6 +31,7 @@ run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.contro
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PairingTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PolicyTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.FeedbackTest')
+run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.SessionTest')
 plans.check(f'{cls}{os.pathsep}{test}')
 run('java', '-cp', bt / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '31', '--lib', jar, '--output', work, *sorted(cls.rglob('*.class')))
 

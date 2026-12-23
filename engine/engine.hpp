@@ -63,6 +63,7 @@ struct Work {
     std::vector<VkDescriptorSet> sets[2];
     std::vector<int> twin;  // image to use instead when the slots have changed roles
     std::vector<int> side;  // per op: 0, 1 = belongs to the pyramid of the older, newer frame, -1 = neither
+    std::vector<int> kept;  // images a pair reads as the pair before left them
     bool pyramid[2]{};      // per slot: its pyramid is made and still fits
     bool fresh = true;      // nothing in its images yet
 };
@@ -93,7 +94,7 @@ struct Engine : Work {
     VkImageView view[2]{};  // what the slots show
     Pic pic[2];             // the captured buffers behind them
     VkRenderPass pass, passOff;  // into the window, into an image to be copied
-    VkPipeline drawMid, drawReal, drawHud = VK_NULL_HANDLE;
+    VkPipeline drawMid, drawReal, drawOwn = VK_NULL_HANDLE;  // drawOwn: for a plan whose last kernel is not synth
     std::vector<VkFramebuffer> fb;
     // Draw interpolated frames with one colour for up to 2x2 pixels where the picture has no fine detail (rate.comp).
     bool coarse = false;  // wanted; set before init(), which clears it where that does not work
@@ -112,7 +113,9 @@ struct Engine : Work {
     VkSurfaceKHR surf = VK_NULL_HANDLE;
     VkSwapchainKHR sc = VK_NULL_HANDLE;
     ANativeWindow* win = nullptr;  // the window behind surf, owned by the caller; kept to rebuild the swapchain
-    VkExtent2D ex{};
+    VkExtent2D ex{};       // of its images
+    bool turns = false;    // draw the picture the way the panel lies, where the system says how; set before openWindow()
+    int turn = 0;          // quarter turns to the right in the images of the window
     std::vector<VkImageView> fbViews;  // every view framebuffer() made, the offscreen one included
     std::vector<VkImageView> scViews;  // the subset belonging to sc; only these die with it
     std::vector<VkImage> si;
@@ -136,6 +139,16 @@ struct Engine : Work {
 
     virtual ~Engine() = default;
     virtual int64_t plan() = 0;  // wanted display time (ns) of the frame being presented
+    virtual void above(VkCommandBuffer, bool /*coarse pass*/) {}  // draw over the finished picture of the window; its images are turned
+
+    VkExtent2D upright() const { return turn & 1 ? VkExtent2D{ex.height, ex.width} : ex; }  // the window as one sees it
+
+    // Where a rectangle of an upright window of size `full` lies after t quarter turns to the right.
+    static VkRect2D turned(const VkRect2D& r, const VkExtent2D& full, int t) {
+        const int32_t x = r.offset.x, y = r.offset.y, w = int32_t(r.extent.width), h = int32_t(r.extent.height), W = int32_t(full.width), H = int32_t(full.height);
+        const VkOffset2D o = t == 1 ? VkOffset2D{H - y - h, x} : t == 2 ? VkOffset2D{W - x - w, H - y - h} : t == 3 ? VkOffset2D{y, W - x - w} : r.offset;
+        return {o, t & 1 ? VkExtent2D{r.extent.height, r.extent.width} : r.extent};
+    }
     virtual void shown(uint32_t id, int64_t at) = 0;
 
     uint32_t pid = 1;
@@ -227,7 +240,7 @@ struct Engine : Work {
         return p;
     }
 
-    VkPipeline drawing(const std::string& frag, bool tiles = false) {
+    VkPipeline drawing(const std::string& frag, bool tiles = false, VkPipelineLayout over = VK_NULL_HANDLE) {  // over: blended, with a layout of its own
         const VkShaderModule v = module(load("window.spv")), f = module(load(frag));
         VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
         st[0].stage = VK_SHADER_STAGE_VERTEX_BIT, st[0].module = v;
@@ -244,6 +257,13 @@ struct Engine : Work {
         ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
         VkPipelineColorBlendAttachmentState ba{};
         ba.colorWriteMask = 15;
+        if (over) {
+            ba.blendEnable = VK_TRUE;
+            ba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        }
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         cb.attachmentCount = 1;
         cb.pAttachments = &ba;
@@ -261,12 +281,12 @@ struct Engine : Work {
         ci.pMultisampleState = &ms;
         ci.pColorBlendState = &cb;
         ci.pDynamicState = &ds;
-        ci.layout = pl;
+        ci.layout = over ? over : pl;
         ci.renderPass = tiles ? passCoarse : pass;
         VkPipelineFragmentShadingRateStateCreateInfoKHR fr{VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR};
         fr.fragmentSize = {1, 1};
         fr.combinerOps[0] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
-        fr.combinerOps[1] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
+        fr.combinerOps[1] = over ? VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
         if (tiles) ci.pNext = &fr;
         VkPipeline p;
         VK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p));
@@ -562,13 +582,14 @@ struct Engine : Work {
         pass = renderPass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         passOff = renderPass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         drawMid = drawing("synth_frag.spv");
-        if (kernels.at(size_t(synth->kernel)) == "hud_synth") drawHud = drawing("hud_synth_frag.spv");
+        if (const std::string& k = kernels.at(size_t(synth->kernel)); k != "synth") drawOwn = drawing(k + "_frag.spv");  // hud_synth, mid
         drawReal = drawing("show.spv");
-        // Not with HUD protection (its shader was not checked with it) nor with the light plan, which has less to gain.
+        // Not with HUD protection or the finer plan (their shaders were not checked with it) nor with the light plan, which has less to gain.
         if (coarse) std::printf("VRS: %s\n", fits(*synth) ? "on" : "off with this plan");
         coarse = coarse && fits(*synth);
         if (coarse) {
-            rate = {3, int32_t((uint32_t(W) + TILE - 1) / TILE), int32_t((uint32_t(H) + TILE - 1) / TILE)};
+            const int32_t side = int32_t((uint32_t(std::max(W, H)) + TILE - 1) / TILE);  // square: for the window either way up
+            rate = {3, side, side};
             image(rate);
             passCoarse = coarsePass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             passCoarseOff = coarsePass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -586,7 +607,7 @@ struct Engine : Work {
     bool fits(const Op& s) const { return kernels[size_t(s.kernel)] == "synth" && !s.pc[5]; }  // pc[5]: light
 
     void read(Work& to, const char* name) {
-        auto& [id, img, synth, first, ops, sets, twin, side, pyramid, fresh] = to;
+        auto& [id, img, synth, first, ops, sets, twin, side, kept, pyramid, fresh] = to;
         const auto file = load(name);
         int32_t h[7];
         std::memcpy(h, file.data(), sizeof h);
@@ -623,6 +644,14 @@ struct Engine : Work {
             if (!pyr) continue;
             owner[size_t(o.out)] = side.back();
             made[side.back()].push_back(o.out);
+        }
+        std::vector<bool> written(img.size());
+        written[0] = written[1] = true;
+        for (const auto& o : ops) {
+            if (o.type) continue;
+            for (int k = 0; k < o.ntex; ++k)
+                if (!written[size_t(o.tex[k])] && std::find(kept.begin(), kept.end(), o.tex[k]) == kept.end()) kept.push_back(o.tex[k]);
+            written[size_t(o.out)] = true;
         }
         if (!synth || !first[0] || !first[1] || made[0].size() != made[1].size()) DIE("bad plan");
         for (size_t k = 0; k < made[0].size(); ++k) twin[size_t(made[0][k])] = made[1][k], twin[size_t(made[1][k])] = made[0][k];
@@ -828,15 +857,22 @@ struct Engine : Work {
         if (c.maxImageCount) ci.minImageCount = std::min(ci.minImageCount, c.maxImageCount);
         ci.imageFormat = fmt.format;
         ci.imageColorSpace = fmt.colorSpace;
+        // The panel of most devices stands upright. Drawn lying, every picture has to be turned by the display hardware, which has a
+        // limit; past it the GPU puts the screen together. The system's own windows come turned already, and so do ours.
+        // A surface that takes no unturned picture gets a turned one in any case.
+        const bool plain = c.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        const VkSurfaceTransformFlagBitsKHR way = turns || !plain ? c.currentTransform : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        turn = way == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ? 1 : way == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ? 2 : way == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR ? 3 : 0;
+        // Opened a second time the window may still say the turned size of the first (low latency mode goes back and forth).
+        if (W != H && ex.width == uint32_t(H) && ex.height == uint32_t(W)) std::swap(ex.width, ex.height);
+        if (turn & 1) std::swap(ex.width, ex.height);
         ci.imageExtent = ex;
         ci.imageArrayLayers = 1;
         // Drawn by a render pass. With STORAGE, to write it from a compute shader, the display hardware refuses the buffer
         // (seen on the Duo), and then the whole screen is composed on the GPU.
         ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        // Identity lets the compositor rotate the portrait panel; only if the surface refuses it, take its
-        // current transform (the picture then comes out unrotated, but at least the swapchain exists).
-        ci.preTransform = c.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : c.currentTransform;
+        ci.preTransform = turn || !plain ? way : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;  // a mirrored screen, which nothing has: left to the system
         if (!(c.supportedTransforms & ci.preTransform)) DIE("no supported surface transform (%x)", c.supportedTransforms);
         ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
         for (const VkCompositeAlphaFlagBitsKHR want : {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
@@ -860,14 +896,15 @@ struct Engine : Work {
             fb.push_back(framebuffer(im, ex.width, ex.height));
             scViews.push_back(fbViews.back());
             // the tiles of the rate are those of the picture: only without scaling
-            if (coarse && ex.width == uint32_t(W) && ex.height == uint32_t(H)) fbCoarse.push_back(framebuffer(im, ex.width, ex.height, true));
+            if (coarse && upright().width == uint32_t(W) && upright().height == uint32_t(H)) fbCoarse.push_back(framebuffer(im, ex.width, ex.height, true));
         }
         const VkSemaphoreCreateInfo sm{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         for (auto& s : done) VK(vkCreateSemaphore(dev, &sm, nullptr, &s));
         VkRefreshCycleDurationGOOGLE rc{};
         if (displayTiming && cycle(dev, sc, &rc) == VK_SUCCESS && rc.refreshDuration) refresh = rc.refreshDuration;
-        LOG("window %ux%u, %u images, format %d, colour space %d, present mode %d, refresh %.3f ms",
-            ex.width, ex.height, n, int(fmt.format), int(fmt.colorSpace), int(mode), double(refresh) / 1e6);
+        std::printf("window: %ux%u, turned %d of %d\n", ex.width, ex.height, turn * 90, int(c.currentTransform));
+        LOG("window %ux%u, turned %d, %u images, format %d, colour space %d, present mode %d, refresh %.3f ms",
+            ex.width, ex.height, turn * 90, n, int(fmt.format), int(fmt.colorSpace), int(mode), double(refresh) / 1e6);
     }
 
     void destroySwapchainViews() {
@@ -1122,6 +1159,8 @@ struct Engine : Work {
         const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
         VK(vkBeginCommandBuffer(f.render, &bi));
         sync(f.render, true);
+        const int t = off ? 0 : turn;
+        const VkExtent2D ext = off ? VkExtent2D{uint32_t(W), uint32_t(H)} : ex, full = off ? ext : upright();  // off is plan-sized, not window-sized
         const VkFramebuffer tiles = !f.timed || !fits(*synth) ? VK_NULL_HANDLE : off ? offCoarse : idx < fbCoarse.size() ? fbCoarse[idx] : VK_NULL_HANDLE;
         if (tiles) {
             const VkDescriptorImageInfo ri{VK_NULL_HANDLE, rate.view, VK_IMAGE_LAYOUT_GENERAL};
@@ -1133,13 +1172,15 @@ struct Engine : Work {
             barrier(f.render, rate.im, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_COMPUTE, ratePipe);
             vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &f.ds, 0, nullptr);
-            vkCmdPushConstants(f.render, pl, STAGES, 0, 128, synth->pc);
-            vkCmdDispatch(f.render, uint32_t(rate.w + 7) / 8, uint32_t(rate.h + 7) / 8, 1);
+            int32_t pc[32];
+            std::copy(synth->pc, synth->pc + 32, pc);
+            pc[12] = t;
+            vkCmdPushConstants(f.render, pl, STAGES, 0, 128, pc);
+            vkCmdDispatch(f.render, (ext.width + 8 * TILE - 1) / (8 * TILE), (ext.height + 8 * TILE - 1) / (8 * TILE), 1);
             barrier(f.render, rate.im, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR);
         }
-        const VkExtent2D ext = off ? VkExtent2D{uint32_t(W), uint32_t(H)} : ex;  // off is plan-sized, not window-sized
-        const double s = std::min(double(ext.width) / W, double(ext.height) / H);
-        const int32_t vw = int32_t(W * s + .5), vh = int32_t(H * s + .5), x = (int32_t(ext.width) - vw) / 2, y = (int32_t(ext.height) - vh) / 2;
+        const double s = std::min(double(full.width) / W, double(full.height) / H);
+        const int32_t vw = int32_t(W * s + .5), vh = int32_t(H * s + .5), x = (int32_t(full.width) - vw) / 2, y = (int32_t(full.height) - vh) / 2;
         VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         ri.renderPass = tiles ? off ? passCoarseOff : passCoarse : off ? passOff : pass;
         ri.framebuffer = tiles ? tiles : off ? off : fb[idx];
@@ -1153,17 +1194,18 @@ struct Engine : Work {
         };
         if (x || y) rect.push_back({{{0, 0}, ext}, 0, 1});
         clear(0);
-        const VkViewport vp{float(x), float(y), float(vw), float(vh), 0, 1};
-        const VkRect2D sc2{{x, y}, {uint32_t(vw), uint32_t(vh)}};
+        const VkRect2D sc2 = turned({{x, y}, {uint32_t(vw), uint32_t(vh)}}, full, t);
+        const VkViewport vp{float(sc2.offset.x), float(sc2.offset.y), float(sc2.extent.width), float(sc2.extent.height), 0, 1};
         vkCmdSetViewport(f.render, 0, 1, &vp);
         vkCmdSetScissor(f.render, 0, 1, &sc2);
-        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, tiles ? drawCoarse : f.timed ? (drawHud && kernels[size_t(synth->kernel)] == "hud_synth" ? drawHud : drawMid) : drawReal);
+        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, tiles ? drawCoarse : f.timed ? (drawOwn && kernels[size_t(synth->kernel)] != "synth" ? drawOwn : drawMid) : drawReal);
         vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
         vkCmdPushConstants(f.render, pl, STAGES, 0, 128, synth->pc);
-        vkCmdDraw(f.render, 3, 1, 0, 0);
-        for (int k = 0; k < marks; ++k) rect.push_back({{{32 + 36 * k, 32}, {24, 24}}, 0, 1});
-        if (bar) rect.push_back({{{32, 68}, {24, 8}}, 0, 1});
+        vkCmdDraw(f.render, 3, 1, 0, uint32_t(t));
+        for (int k = 0; k < marks; ++k) rect.push_back({turned({{32 + 36 * k, 32}, {24, 24}}, full, t), 0, 1});
+        if (bar) rect.push_back({turned({{32, 68}, {24, 8}}, full, t), 0, 1});
         clear(1);
+        if (!off) above(f.render, tiles);
         vkCmdEndRenderPass(f.render);
         vkCmdWriteTimestamp(f.render, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, uint32_t(&f - ring) * 3 + 2);
         VK(vkEndCommandBuffer(f.render));

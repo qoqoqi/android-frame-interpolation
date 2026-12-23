@@ -4,17 +4,31 @@
 #endif
 // The first step of ../motion/shaders (luma.comp: capture -> brightness at analysis size), which also counts the texels
 // that differ from the capture before. T0 capture, T1 brightness of the one before; pc = dst w, h, src w, h, two reads instead of four (see there)
+// With LOOK the first step of the finer plan instead (look.comp); then pc.more.xy = its f[0].xy as bits.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform highp sampler2D T0;
 layout(set = 0, binding = 1) uniform highp sampler2D T1;
 layout(set = 0, binding = 2) buffer R { uint changed; };
+#ifdef LOOK
+layout(set = 0, binding = 4, rgba8) uniform writeonly highp image2D O0;
+#else
 layout(set = 0, binding = 4, r16f) uniform writeonly highp image2D O0;
+#endif
 layout(push_constant) uniform PC { ivec4 size; ivec4 more; } pc;
 void main() {
     ivec2 g = ivec2(gl_GlobalInvocationID.xy);
     uint n = 0u;
     if (all(lessThan(g, pc.size.xy))) {
         vec2 ds = vec2(pc.size.xy), ss = vec2(pc.size.zw), ratio = ss / ds;
+#ifdef LOOK
+        const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+        vec2 p = (vec2(g) + 0.5) / ds, near = intBitsToFloat(pc.more.x) / ss, far = 0.75 * intBitsToFloat(pc.more.y) * vec2(1.0, -1.0) / ss;
+        vec3 c = 0.5 * (textureLod(T0, p - near, 0.0).rgb + textureLod(T0, p + near, 0.0).rgb);
+        float y = dot(c, LUMA), around = dot(0.5 * (textureLod(T0, p - far, 0.0).rgb + textureLod(T0, p + far, 0.0).rgb), LUMA);
+        vec4 l = round(255.0 * clamp(vec4(y, 0.5 + 0.25 * (c.b - c.r), 0.5 + 0.25 * (c.g - 0.5 * (c.r + c.b)), 0.5 + 0.5 * (y - around)), 0.0, 1.0));
+        imageStore(O0, g, l / 255.0);
+        if (any(greaterThan(abs(l - 255.0 * texelFetch(T1, g, 0)), vec4(0.5)))) n = 1u;
+#else
         vec2 c = (vec2(g) + 0.5) / ds, o = 0.5 * max(ratio - 1.0, 0.0) / ss * vec2(ratio.x > 2.5 ? 2.0 / 3.0 : 1.0, ratio.y > 2.5 ? 2.0 / 3.0 : 1.0);
         mediump vec3 s;
         if (pc.more.x != 0) s = 2.0 * (textureLod(T0, c - o, 0.0).rgb + textureLod(T0, c + o, 0.0).rgb);
@@ -23,6 +37,7 @@ void main() {
         float l = dot(s, vec3(0.299, 0.587, 0.114)) * 0.25;
         imageStore(O0, g, vec4(l));
         if (abs(l - texelFetch(T1, g, 0).r) > 0.001) n = 1u;  // two steps of a half float near 1
+#endif
     }
 #ifdef PLAIN
     if (n > 0u) atomicAdd(changed, n);

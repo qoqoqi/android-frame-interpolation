@@ -68,6 +68,7 @@ bash tools/test.sh
 ```
 python tools/pixel_test.py out/motion/spv      # 움직임, 장면 전환, 멈춘 화면, 고정된 표시. 10초쯤
 python tools/overlay_test.py out/motion/spv    # HUD 보호: 바뀌는 자막, 반투명 선. 1분쯤
+python tools/turn_test.py <glslang.exe> out/motion/spv    # 패널 방향으로 돌려 그린 그림. 30초쯤
 ```
 기준값은 GitHub의 CPU에서 잰 것이고, 그래픽카드에서는 조금 더 낮게 나옵니다. 실패하면 새로 잰 값의 표가 로그에 찍힙니다. 그림을 일부러 바꿨다면 GitHub 로그의 표로 기준값을 바꾸고, 값이 커졌다면 PR에 까닭을 적어 주세요. 합성 장면이라 실제 게임의 화질이나 기기에서만 생기는 문제는 잡지 못합니다.
 

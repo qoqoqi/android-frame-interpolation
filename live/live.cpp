@@ -17,6 +17,7 @@
 #include <sys/resource.h>
 
 #include <atomic>
+#include <mutex>
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
@@ -161,7 +162,8 @@ struct Live : Engine {
     // first step of the plan for a new capture, with the duplicate check (take.comp)
     VkDescriptorSetLayout cdsl;
     VkPipelineLayout cpl;
-    VkPipeline cpipe;
+    VkPipeline cpipe[2]{};  // makes the brightness alone, or the matching picture of the finer plan
+    bool grouped;           // the GPU can add up over a group of threads
     VkCommandBuffer ccb, cutCb, clearCb;  // compare, scene-cut flag copy, history clear: each reused only after its fence
     Fence cfence, cutFence, clearFence;
     bool cutPending = false, clearPending = false;  // a flag copy / history clear is submitted and not yet waited for
@@ -209,8 +211,7 @@ struct Live : Engine {
         VkPhysicalDeviceSubgroupProperties sg{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
         VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sg, {}};
         vkGetPhysicalDeviceProperties2(pd, &p2);
-        const bool add = sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT && sg.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT && !std::getenv("FG_PLAIN");
-        cpipe = pipeline(load(add ? "take.spv" : "take_plain.spv"), cpl);
+        grouped = sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT && sg.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT && !std::getenv("FG_PLAIN");
         // Two sets per imported buffer per plan (EXT_MAX buffers): sized past that sum.
         const VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256}};
         VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -236,6 +237,84 @@ struct Live : Engine {
         const VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         VK(vkCreateSemaphore(dev, &si, nullptr, &drawn));
         if (fences && !std::getenv("FG_CPUWAIT")) importFd = PFN_vkImportSemaphoreFdKHR(vkGetDeviceProcAddr(dev, "vkImportSemaphoreFdKHR"));
+    }
+
+    // The frame rate window is part of our own picture while that is shown. As a layer of its own, with something new every
+    // second, it made a Xiaomi tablet flash black. Pixels come from Live.java; each text gets the next place in the buffer,
+    // so frames under way keep theirs (a new text comes once a second).
+    static constexpr int64_t STILL = 300000000;  // so long without a frame
+    static constexpr int HUDS = 8, HUD_MAX = 512 * 256;
+    struct Hud {
+        int x = 0, y = 0, w = 0, h = 0, slot = 0;
+    } hud;
+    std::mutex hudLock;
+    std::atomic<bool> hudNew{false};  // not in any frame yet
+    uint8_t* hudMap = nullptr;
+    VkDescriptorSet hudSet;
+    VkPipelineLayout hudPl = VK_NULL_HANDLE;
+    VkPipeline hudPipe[2]{};
+
+    void initHud() {
+        const VkDescriptorSetLayoutBinding b{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        li.bindingCount = 1;
+        li.pBindings = &b;
+        VkDescriptorSetLayout l;
+        VK(vkCreateDescriptorSetLayout(dev, &li, nullptr, &l));
+        const VkPushConstantRange r{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+        VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pi.setLayoutCount = pi.pushConstantRangeCount = 1;
+        pi.pSetLayouts = &l;
+        pi.pPushConstantRanges = &r;
+        VK(vkCreatePipelineLayout(dev, &pi, nullptr, &hudPl));
+        void* map;
+        const VkBuffer px = hostBuffer(VkDeviceSize(HUDS) * HUD_MAX * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &map);
+        VkDescriptorSetAllocateInfo sa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        sa.descriptorPool = cdp;
+        sa.descriptorSetCount = 1;
+        sa.pSetLayouts = &l;
+        VK(vkAllocateDescriptorSets(dev, &sa, &hudSet));
+        const VkDescriptorBufferInfo bi{px, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = hudSet;
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        w.pBufferInfo = &bi;
+        vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
+        hudPipe[0] = drawing("hud.spv", false, hudPl);
+        if (coarse) hudPipe[1] = drawing("hud.spv", true, hudPl);
+        hudMap = static_cast<uint8_t*>(map);
+    }
+
+    // Any thread. px: new pixels, or null if only the place changes. w = 0: no window.
+    void setHud(const void* px, int x, int y, int w, int h) {
+        const std::lock_guard<std::mutex> g(hudLock);
+        const int slot = px ? (hud.slot + 1) % HUDS : hud.slot;
+        if (px) std::memcpy(hudMap + size_t(slot) * HUD_MAX * 4, px, size_t(w) * size_t(h) * 4);
+        if (px || x != hud.x || y != hud.y || w != hud.w) hudNew = true;
+        hud = {x, y, w, h, slot};
+    }
+
+    void above(VkCommandBuffer cb, bool tiles) override {
+        Hud u;
+        {
+            const std::lock_guard<std::mutex> g(hudLock);
+            u = hud;
+            hudNew = false;
+        }
+        const VkExtent2D full = upright();
+        const int fw = int(full.width), fh = int(full.height), x0 = std::max(u.x, 0), y0 = std::max(u.y, 0), x1 = std::min(u.x + u.w, fw), y1 = std::min(u.y + u.h, fh);
+        if (u.w <= 0 || x1 <= x0 || y1 <= y0) return;
+        const VkRect2D cut = turned({{x0, y0}, {uint32_t(x1 - x0), uint32_t(y1 - y0)}}, full, turn);
+        // Which pixel of the frame rate window belongs to the first one of the image, and how that changes to the right and down.
+        const int px = turn >= 2 ? fw - 1 : 0, py = turn == 1 || turn == 2 ? fh - 1 : 0;
+        const int right = turn == 1 ? -u.w : turn == 2 ? -1 : turn == 3 ? u.w : 1, down = turn == 1 ? 1 : turn == 2 ? -u.w : turn == 3 ? -1 : u.w;
+        const int32_t pc[4] = {u.slot * HUD_MAX + (py - u.y) * u.w + px - u.x, right, down, 0};
+        vkCmdSetScissor(cb, 0, 1, &cut);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe[tiles]);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPl, 0, 1, &hudSet, 0, nullptr);
+        vkCmdPushConstants(cb, hudPl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, pc);
+        vkCmdDraw(cb, 3, 1, 0, 0);
     }
 
     // The newest capture. Not AImageReader_acquireLatestImageAsync: when several are waiting it hands out a fence it has
@@ -305,11 +384,17 @@ struct Live : Engine {
         view[slot] = e.view;
         pyramid[slot] = false;
         *changed = 0;
-        vkCmdBindPipeline(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, cpipe);
+        const bool looks = kernels[size_t(first[slot]->kernel)] == "look";
+        VkPipeline& pp = cpipe[looks];
+        if (!pp) pp = pipeline(load(std::string(looks ? "take_look" : "take") + (grouped ? ".spv" : "_plain.spv")), cpl);
+        vkCmdBindPipeline(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, pp);
         const auto shrink = [&](Ext& x, size_t s) {
             const VkDescriptorSet ds = setFor(x, s);
             vkCmdBindDescriptorSets(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, cpl, 0, 1, &ds, 0, nullptr);
-            vkCmdPushConstants(ccb, cpl, VK_SHADER_STAGE_COMPUTE_BIT, 0, 32, first[s]->pc);
+            int32_t pc[8];
+            std::copy_n(first[s]->pc, 8, pc);
+            if (looks) std::copy_n(first[s]->pc + 16, 2, pc + 4);  // its two distances
+            vkCmdPushConstants(ccb, cpl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
             vkCmdDispatch(ccb, uint32_t(first[s]->gx), uint32_t(first[s]->gy), 1);
         };
         if (seed && behind[slot ^ 1]) {  // the frame before this one was made with the other plan
@@ -352,24 +437,22 @@ struct Live : Engine {
     }
 
     // Zero history images in one submission on `cb`: the HUD confidence (hud_stroke's output, read back by the next
-    // pair), the subtitle "lately" (hud_text's output, likewise) and, with `motionToo`, the motion history (keep's
-    // output). Plans without HUD protection have neither of the first two. Returns the submission's fence, or none
-    // when there was nothing to clear. Same queue as the motion search: lands before the next pair reads them.
+    // pair), the subtitle "lately" (hud_text's output, likewise) and, with `motionToo`, the vectors a pair takes over from
+    // the one before (`kept`). Plans without HUD protection have neither of the first two. Returns the submission's fence,
+    // or none when there was nothing to clear. Same queue as the motion search: lands before the next pair reads them.
     Fence clearHistories(VkCommandBuffer cb, bool motionToo) {
-        const auto wanted = [&](const Op& o) {
-            if (o.type) return false;
+        std::vector<int> old = motionToo ? kept : std::vector<int>{};
+        for (const auto& o : ops) {
+            if (o.type) continue;
             const std::string& k = kernels.at(size_t(o.kernel));
-            return k == "hud_stroke" || k == "hud_text" || (motionToo && k == "keep");
-        };
-        bool any = false;
-        for (const auto& o : ops) any = any || wanted(o);
-        if (!any) return Fence{};
+            if (k == "hud_stroke" || k == "hud_text") old.push_back(o.out);
+        }
+        if (old.empty()) return Fence{};
         const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
         VK(vkBeginCommandBuffer(cb, &bi));
-        sync(cb);
+        sync(cb, true);  // the drawing reads the vectors of the finer plan
         const VkClearColorValue zero{};
-        for (const auto& o : ops)
-            if (wanted(o)) vkCmdClearColorImage(cb, img[size_t(o.out)].im, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &RNG);
+        for (int k : old) vkCmdClearColorImage(cb, img[size_t(k)].im, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &RNG);
         sync(cb);
         VK(vkEndCommandBuffer(cb));
         batch.cb.push_back(cb);
@@ -378,7 +461,7 @@ struct Live : Engine {
         return done;
     }
 
-    // After a wasted early frame all three histories hold a duplicate pair's: zero vectors are harmless motion
+    // After a wasted early frame all histories hold a duplicate pair's: zero vectors are harmless motion
     // candidates, a duplicate pair's are not, and its HUD confidence and subtitle lately would linger just as long.
     void clearHistory() {
         if (const Fence done = clearHistories(ccb, true)) wait(done);  // ccb is recorded again by the next take(); duplicates are rare, so waiting is cheap
@@ -678,6 +761,14 @@ struct Live : Engine {
                 if (ahead) prepare();
                 report();
                 if (pending) continue;
+                if (have && hudNew && rest.state == Rest::WORK && now() - sentAt > STILL) {
+                    // the screen stands still, but not the frame rate window: the same picture again
+                    target = now() + 2 * r;
+                    pairSpan = 0, dense = false, real = true;
+                    marks = quiet ? 0 : 1;
+                    show(false);
+                    shots.erase(pid - 1);  // says nothing about the pace
+                }
                 // until the next capture, but the system needs its buffers back, and we the next frame recorded
                 pollfd p{bell, POLLIN, 0};
                 poll(&p, 1, busy || (ahead && !(held && heldCur == cur)) ? 2 : 10);
@@ -849,6 +940,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     live.even.on = !std::getenv("FG_UNEVEN");
     live.coarse = std::getenv("FG_COARSE") && !std::getenv("FG_NOCOARSE");
     live.images = 6;  // a frame can be sent five refreshes ahead
+    live.turns = !std::getenv("FG_NOTURN");
     live.init();
     if (access((folder + "light.bin").c_str(), R_OK) == 0) {
         live.spare.id = 1;
@@ -864,6 +956,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
         };
     }
     live.initCompare();
+    live.initHud();
     std::printf("GPU priority: %s\n", live.high ? "high" : "normal");
     // Qualcomm's allocator compresses a buffer for the GPU only if asked by this bit of its own (the GPU driver sets it for the
     // windows of apps). Every read and the system's own drawing of the capture get cheaper: 49 -> 38 % load on the Duo.
@@ -877,6 +970,13 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     live.outputWindow = ANativeWindow_fromSurface(env, out);
     live.openWindow(live.outputWindow);
     return ANativeWindow_toSurface(env, in);
+}
+
+// px: a direct buffer with w * h pixels, or null to only move the window; w = 0: no window. False: too large to be part of the picture.
+extern "C" JNIEXPORT jboolean JNICALL Java_Live_drawHud(JNIEnv* env, jclass, jobject px, jint x, jint y, jint w, jint h) {
+    if (w < 0 || h < 0 || int64_t(w) * h > Live::HUD_MAX) return JNI_FALSE;
+    live.setHud(px ? env->GetDirectBufferAddress(px) : nullptr, x, y, w, h);
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_Live_refresh(JNIEnv*, jclass, jdouble hz) {

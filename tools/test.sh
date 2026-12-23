@@ -143,6 +143,9 @@ java -cp out/test/classes local.fg.control.LifecycleTest
 echo "== policy"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Policy.java app/src/RecoveryStep.java app/test/PolicyTest.java
 java -cp out/test/classes local.fg.control.PolicyTest
+echo "== diagnostics"
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Session.java app/test/SessionTest.java
+java -cp out/test/classes local.fg.control.SessionTest
 echo "== update"
 # Update.java needs android.jar to compile, which this script must not require. Its pure logic
 # (version parsing/comparison, session protection) is what UpdateTest checks, so compile it against
