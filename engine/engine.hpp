@@ -51,7 +51,7 @@ using Pic = std::shared_ptr<AImage>;  // a buffer of the system, given back when
 Pic own(AImage* i) { return Pic(i, AImage_delete); }
 using Fence = std::shared_ptr<VkFence_T>;  // shared by all that went to the GPU together, used again when nobody asks any more
 // cb: motion, render: the pass that draws into the window
-struct Frame { VkCommandBuffer cb, render; VkDescriptorSet ds; Fence fence; VkSemaphore acquired; Pic use[2]; bool timed, busy; };
+struct Frame { VkCommandBuffer cb, render; VkDescriptorSet ds; Fence fence; VkSemaphore acquired; Pic use[2]; bool timed, busy, again; };  // again: one more picture from the search of the frame before
 
 // A plan and what belongs to it. There can be two, to change from one to the other between two frames (../live).
 struct Work {
@@ -133,6 +133,7 @@ struct Engine : Work {
     int64_t sentAt = 0;  // when the last frame was handed to the system
     std::vector<double> gpu;  // GPU ms of the motion search
     std::vector<double> out[2];  // GPU ms of drawing into the window: real frames, interpolated ones
+    float when = .5f;  // which moment between the two frames to draw (0 to 1); only a plan with `mid` can do others than the middle
     int marks = 0;  // white squares at the top left
     bool bar = false;
     std::function<std::vector<uint8_t>(const std::string&)> load;
@@ -607,6 +608,8 @@ struct Engine : Work {
 
     bool fits(const Op& s) const { return kernels[size_t(s.kernel)] == "synth" && !s.pc[5]; }  // pc[5]: light
 
+    bool anyTime() const { return kernels[size_t(synth->kernel)] == "mid"; }
+
     void read(Work& to, const char* name) {
         auto& [id, img, synth, first, ops, sets, twin, side, kept, pyramid, fresh] = to;
         const auto file = load(name);
@@ -980,7 +983,7 @@ struct Engine : Work {
         for (auto& u : f.use) u.reset();
         double ms[2];
         times(uint32_t(&f - ring), ms);
-        if (f.timed) gpu.push_back(ms[0]);
+        if (f.timed && !f.again) gpu.push_back(ms[0]);
         out[f.timed].push_back(ms[1]);
     }
 
@@ -1121,6 +1124,7 @@ struct Engine : Work {
         sync(f.cb, true);
         const uint32_t q0 = uint32_t(&f - ring) * 3;
         f.timed = interp;
+        f.again = false;
         vkCmdResetQueryPool(f.cb, qp, q0, 3);
         vkCmdWriteTimestamp(f.cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, qp, q0);
         if (input) {
@@ -1201,7 +1205,10 @@ struct Engine : Work {
         vkCmdSetScissor(f.render, 0, 1, &sc2);
         vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, tiles ? drawCoarse : f.timed ? (drawOwn && kernels[size_t(synth->kernel)] != "synth" ? drawOwn : drawMid) : drawReal);
         vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
-        vkCmdPushConstants(f.render, pl, STAGES, 0, 128, synth->pc);
+        int32_t pc[32];
+        std::copy(synth->pc, synth->pc + 32, pc);
+        if (anyTime()) std::memcpy(pc + 20, &when, 4);
+        vkCmdPushConstants(f.render, pl, STAGES, 0, 128, pc);
         vkCmdDraw(f.render, 3, 1, 0, uint32_t(t));
         for (int k = 0; k < marks; ++k) rect.push_back({turned({{32 + 36 * k, 32}, {24, 24}}, full, t), 0, 1});
         if (bar) rect.push_back({turned({{32, 68}, {24, 8}}, full, t), 0, 1});

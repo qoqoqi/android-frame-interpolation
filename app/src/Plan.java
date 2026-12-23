@@ -198,7 +198,7 @@ final class Plan {
         }
         run(FIXED, cw, ch, new int[]{look[0], look[1], last}, still, true, new int[]{cw, ch, aw, ah, 2}, 4, .03, .25, .45, .4, 1, 2.5, .3);
         run(MIX, cw, ch, new int[]{last, still, cut}, how, true, new int[]{cw, ch}, 4, .4, .4, 1e-3);
-        run(MID, W, H, new int[]{a, b, last, how}, out, true, new int[]{W, H}, aw / (4. * cw), ah / (4. * ch), 1. / aw, 1. / ah);
+        run(MID, W, H, new int[]{a, b, last, how}, out, true, new int[]{W, H}, aw / (4. * cw), ah / (4. * ch), 1. / aw, 1. / ah, .5);
         mark("synthesis");
         run(KEEP, gw[0], gh[0], new int[]{v}, history, true, new int[]{gw[0], gh[0]}, 0, 0, 4);
         mark("history");

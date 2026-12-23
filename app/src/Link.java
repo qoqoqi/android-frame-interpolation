@@ -201,6 +201,11 @@ final class Link {
         return prefs.getBoolean("small", false);
     }
 
+    /** A picture for every refresh from a game at 30 to 45 fps, not one between two of its own. Needs fine(). */
+    static boolean more() {
+        return prefs.getBoolean("more", false);
+    }
+
     static boolean fps() {
         return prefs.getBoolean("fps", true);
     }
@@ -245,6 +250,7 @@ final class Link {
         b.putBoolean("save", save());
         b.putBoolean("fine", fine());
         b.putBoolean("small", small());
+        b.putBoolean("more", more());
         b.putBoolean("even", even());
         b.putBoolean("bar", bar());
         b.putBinder("handle", handle);

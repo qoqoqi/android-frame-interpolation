@@ -212,5 +212,5 @@ def fine(W, H):
     new += [Dispatch('fixed', w, h, [*look, v], still, [w, h, aw, ah, 2], [4, 0.03, 0.25, 0.45, 0.4, 1.0, 2.5, 0.3]),
             Dispatch('mix', w, h, [v, still, cut.out], how, [w, h], [4, 0.4, 0.4, 1e-3])]
     at = ops.index(synth)
-    ops[at:at + 1] = [*new, Dispatch('mid', W, H, [0, 1, v, how], 2, [W, H], [aw / (4 * w), ah / (4 * h), 1 / aw, 1 / ah])]
+    ops[at:at + 1] = [*new, Dispatch('mid', W, H, [0, 1, v, how], 2, [W, H], [aw / (4 * w), ah / (4 * h), 1 / aw, 1 / ah, 0.5])]
     return p

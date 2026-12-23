@@ -12,8 +12,14 @@ struct Even {
     static constexpr size_t WINDOW = 24;
     static constexpr int CALM = 60, CALM_MAX = 960, BACK = 4;
 
-    struct Slot { int mid, real; };  // when to show them; mid < 0: no interpolated frame
+    // When to show them; mid < 0: no interpolated frame. `from`: when the real frame before was shown.
+    struct Slot { int mid, real, from = 0; };
     bool on = true;
+    // A new picture in every refresh, not one between two real frames: at 30 fps three of them. For that the real frame waits a
+    // refresh more, as nothing can be shown before it was captured. Up to MORE refreshes a beat; a slower game gets one picture.
+    bool more = false;
+    static constexpr double MORE = 4.5;
+    bool fills() const { return more && !gaps.empty() && beat() > 2.5 && beat() <= MORE; }
 
     std::vector<int> gaps;
     size_t at = 0;
@@ -69,10 +75,11 @@ struct Even {
             under = over = 0;
             wait = CALM;
             look();
-            return {gap == 2 && start < 0 ? 0 : -1, before};
+            return {gap == 2 && start < 0 ? 0 : -1, before, start};
         }
         const double p = beat();
-        const int half = int(p / 2);
+        const bool fill = more && p > 2.5 && p <= MORE;
+        const int half = fill ? int(std::ceil(p - .01)) - 1 : int(p / 2);  // the usual delay of the real frame
         const double least = std::min(0, 1 - half);
         double e = late + p - gap;
         if (e < least - .01) {  // too late even for the slack
@@ -100,12 +107,12 @@ struct Even {
             if (before > 0 && gap == p + 1 && *range.first == p - 1 && *range.second == gap)
                 held = true;
         }
-        int mid = std::max(0, real - (real - start) / 2);
+        int mid = std::max(0, fill ? start + 1 : real - (real - start) / 2);
         if (real - start < 2 || mid <= start || mid >= real) mid = -1;
         ++n, lo = std::min(lo, e), hi = std::max(hi, e);
         under = e <= -.6 ? under + 1 : 0, over = e >= .6 ? over + 1 : 0;
         // not jitter but a game a little slower or faster than the screen
-        if (under >= BACK || (over >= BACK && !held)) {
+        if (under >= (fill ? BACK / 2 : BACK) || (over >= BACK && !held)) {
             e += under ? 1 : -1;
             under = over = 0;
             look();
@@ -118,6 +125,6 @@ struct Even {
             look();
         }
         late = e, before = real;
-        return {mid, real};
+        return {mid, real, start};
     }
 };
