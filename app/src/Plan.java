@@ -105,8 +105,8 @@ final class Plan {
                     final boolean fine = phase == 2, has = v >= 0, own = fine || !has;  // own: starts from a field of this level
                     final double ratio = fine ? 1 : .5, up = 1 << l;
                     run(SEARCH, gw, gh, new int[]{packed[0][l], packed[1][l], has ? v : packed[0][l], fine ? packed[0][l] : history}, o, true,
-                            new int[]{gw, gh, w[l], h[l], own ? gw : blocks(w[l + 1], l + 1), own ? gh : blocks(h[l + 1], l + 1), has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, !fine && save && l == 0 ? 0 : 2, fine ? 0 : 1},
-                            S[l], ratio * S[l] / (own ? S[l] : S[l + 1]), 1 / ratio, 4, -1, 1, fine ? 0 : .004, fine ? 0 : .006, fine ? .5 : 1, 1 / up, up / (S[0] * fw), up / (S[0] * fh), 2, .01, fine ? 0 : 15, fine ? 0 : .25);
+                            new int[]{gw, gh, w[l], h[l], own ? gw : blocks(w[l + 1], l + 1), own ? gh : blocks(h[l + 1], l + 1), has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, !fine && save && l == 0 ? 0 : has || light ? 2 : 3, fine ? 0 : 1},
+                            S[l], ratio * S[l] / (own ? S[l] : S[l + 1]), 1 / ratio, 4, -1, 1, fine ? 0 : .004, fine ? 0 : .006, fine ? .5 : has || light ? 1 : 4, 1 / up, up / (S[0] * fw), up / (S[0] * fh), 2, .01, fine ? 0 : 15, fine ? 0 : .25);
                 }
                 v = o;
             }
@@ -114,7 +114,7 @@ final class Plan {
         mark("motion");
         final int cut = image(RGBA16F, fw, fh);
         // One 8x8 workgroup per row of the motion grid.
-        run(CUT, 8, 8 * fh, new int[]{v, luma[0][0], luma[1][0]}, cut, true, new int[]{20, 12, fw, fh, S[0]}, save ? .038 : .05, save || light ? .4 : .5);
+        run(CUT, 8, 8 * fh, new int[]{v, luma[0][0], luma[1][0]}, cut, true, new int[]{20, 12, fw, fh, S[0]}, save ? .045 : .05, light ? .4 : .2);
         mark("occlusion");
         int mask = cut;
         double maskX = 1, maskY = 1;
@@ -180,12 +180,12 @@ final class Plan {
             final double ratio = fine ? 1 : .5, up = 1 << l;
             final int o = has ? v + 1 : v;
             run(has ? SEARCH : SEARCH4, gw[l], gh[l], new int[]{packed[0][l], packed[1][l], has ? v : packed[0][l], fine ? packed[0][l] : history}, o, true,
-                    new int[]{gw[l], gh[l], w[l], h[l], own ? gw[l] : gw[l + 1], own ? gh[l] : gh[l + 1], has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, 2, fine ? 0 : 1},
-                    4, ratio, 1 / ratio, l < 2 ? 3 : 4, -1, 1, fine ? 0 : .002, fine ? 0 : .006, fine ? .5 : 1, 1 / up, up / (4 * gw[0]), up / (4 * gh[0]), 2, .005, fine ? 0 : 15, fine ? 0 : .25);
+                    new int[]{gw[l], gh[l], w[l], h[l], own ? gw[l] : gw[l + 1], own ? gh[l] : gh[l + 1], has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, has ? 2 : 3, fine ? 0 : 1},
+                    4, ratio, 1 / ratio, l < 2 ? 3 : 4, -1, 1, fine ? 0 : .002, fine ? 0 : .006, fine ? .5 : has ? 1 : 4, 1 / up, up / (4 * gw[0]), up / (4 * gh[0]), 2, .005, fine ? 0 : 15, fine ? 0 : .25);
             v = o;
         }
         mark("motion");
-        run(CUT, 8, 8 * gh[0], new int[]{v, look[0], look[1]}, cut, true, new int[]{20, 12, gw[0], gh[0], 8}, .045, .3);
+        run(CUT, 8, 8 * gh[0], new int[]{v, look[0], look[1]}, cut, true, new int[]{20, 12, gw[0], gh[0], 8}, .045, .2);
         mark("occlusion");
         final int cw = (aw + 3) / 4, ch = (ah + 3) / 4;
         final int[] cells = new int[5], jump = {8, 4, 2, 1};
