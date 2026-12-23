@@ -60,6 +60,7 @@ def build(W, H, scale=None, light=False, levels=4, S=(8, 4, 4, 4), N=4, stride=4
     scale = scale or analysis(W, H, light)
     save = save and not light
     if save: cut = (0.038, 0.4)
+    elif light and cut: cut = (0.05, 0.4)  # like the finer plan: 0.5 missed every seventh change of scene in game videos
     two = [1] if save and W * H <= 3000000 else []  # only checked at 1/3 of the picture
     imgs, ops = [], []
     Sl = list(S) if isinstance(S, (list, tuple)) else [S] * levels
@@ -195,7 +196,8 @@ def fine(W, H):
     for o in search[1:]:
         o.kernel, o.tex = 'search4p', [packed.get(t, t) for t in o.tex]
     cut, = kind('cut')
-    cut.tex, cut.i[4] = [cut.tex[0], *look], 8
+    # Its vectors fit better, those between two different scenes, too: a ratio of 0.4 missed every fourth change of scene.
+    cut.tex, cut.i[4], cut.f = [cut.tex[0], *look], 8, [0.045, 0.3]
     synth, = kind('synth')
     V = synth.tex[2]
     gw, gh = p.images[V][1:]

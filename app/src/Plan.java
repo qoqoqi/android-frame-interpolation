@@ -114,7 +114,7 @@ final class Plan {
         mark("motion");
         final int cut = image(RGBA16F, fw, fh);
         // One 8x8 workgroup per row of the motion grid.
-        run(CUT, 8, 8 * fh, new int[]{v, luma[0][0], luma[1][0]}, cut, true, new int[]{20, 12, fw, fh, S[0]}, save ? .038 : .05, save ? .4 : .5);
+        run(CUT, 8, 8 * fh, new int[]{v, luma[0][0], luma[1][0]}, cut, true, new int[]{20, 12, fw, fh, S[0]}, save ? .038 : .05, save || light ? .4 : .5);
         mark("occlusion");
         int mask = cut;
         double maskX = 1, maskY = 1;
@@ -185,7 +185,7 @@ final class Plan {
             v = o;
         }
         mark("motion");
-        run(CUT, 8, 8 * gh[0], new int[]{v, look[0], look[1]}, cut, true, new int[]{20, 12, gw[0], gh[0], 8}, .038, .4);
+        run(CUT, 8, 8 * gh[0], new int[]{v, look[0], look[1]}, cut, true, new int[]{20, 12, gw[0], gh[0], 8}, .045, .3);
         mark("occlusion");
         final int cw = (aw + 3) / 4, ch = (ah + 3) / 4;
         final int[] cells = new int[5], jump = {8, 4, 2, 1};
