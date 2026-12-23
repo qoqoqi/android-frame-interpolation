@@ -453,20 +453,26 @@ struct Live : Engine {
             return show(false);
         }
         uint32_t idx[2];
-        for (int k = 0; k < 2; ++k) {
+        int n = 0;  // frames that got a window image (window(): none when it went out of date with an image held)
+        for (; n < 2; ++n) {
             Frame& f = ring[head];
+            idx[n] = window(f);
+            if (idx[n] == NO_IMAGE) break;
             head = (head + 1) % RING;
-            idx[k] = window(f);
-            motion(f, nullptr, !k);
-            draw(f, idx[k]);
-            add(f, idx[k]);
+            motion(f, nullptr, !n);
+            draw(f, idx[n]);
+            add(f, idx[n]);
         }
-        submit();
+        if (n) submit();
         real = false;
-        present(idx[0]);
+        if (n) present(idx[0]);
         target += toReal;
         real = true;
-        present(idx[1]);
+        if (n > 1) return present(idx[1]);
+        // The window went out of date between the two. The real frame must not be missing: if the game stops now, no capture
+        // follows and the interpolated picture would stay. The present above has rebuilt the swapchain, unless a prepared
+        // frame still holds an image: then this is left out too and flushHeld() shows the real one.
+        show(false);
     }
 
     int64_t plan() override {
@@ -617,12 +623,27 @@ struct Live : Engine {
         if (!held) {
             if (f.busy && vkGetFenceStatus(dev, f.fence.get()) != VK_SUCCESS) return;
             heldIdx = window(f);
+            if (heldIdx == NO_IMAGE) return;
             held = true;
         }
         heldCur = cur;
         cur ^= 1;
         motion(f, nullptr, true);
         cur ^= 1;
+    }
+
+    // The window went out of date while the prepared frame holds its image: the swapchain can only be rebuilt once that
+    // image is back, and frames are left out until then (Engine::window()). So the image goes out now with the newest
+    // real frame, not the prepared interpolation, whose input may never come; its motion pass is recorded again empty,
+    // so nothing of it reaches the histories. That present rebuilds the swapchain.
+    void flushHeld() {
+        Frame& f = ring[RING];
+        held = false;
+        heldCur = -1;
+        motion(f, nullptr, false);
+        real = true;
+        draw(f, heldIdx);
+        send(f, heldIdx);
     }
 
     void run(double seconds) {
@@ -643,6 +664,7 @@ struct Live : Engine {
                 std::printf("refresh now %.3f ms\n", double(r) / 1e6);
                 clear();
             }
+            if (held && stale.stale) flushHeld();
             const bool busy = collect();
             if (rest.time(now())) change();
             AImage* in = nullptr;
