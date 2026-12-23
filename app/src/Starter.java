@@ -65,6 +65,11 @@ public class Starter extends JobService {
         later(c, 0);
     }
 
+    static void autoChanged(Context c, boolean enabled) {
+        if (!enabled) c.getSystemService(JobScheduler.class).cancel(1);
+        else if (!Link.alive()) schedule(c);
+    }
+
     /** The same, but not before `wait` ms have passed. */
     static void later(Context c, long wait) {
         tidyWireless(c);
@@ -128,6 +133,7 @@ public class Starter extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters p) {
+        if (!Link.auto() || !enrolled() || forgotten()) return false; // the preference may have changed while the job waited for Wi-Fi
         new Thread(() -> {
             final boolean ok = start(this);
             if (!ok) tellDropped(this);
@@ -154,11 +160,15 @@ public class Starter extends JobService {
             }
             begin("연결 시작");
             boolean mine = Link.prefs.getBoolean("wireless", false);  // left on when the app was ended in the middle
+            String phase = "등록 및 설정 변경 권한 확인";
             try {
                 if (!enrolled() || !allowed(c)) throw new IllegalStateException("등록이 온전하지 않습니다. 다시 등록해 주세요.");
+                phase = "USB 디버깅 확인";
                 // The broker ends together with the adb daemon, which without this would stop as soon as wireless debugging goes off.
                 if (setting(c, Settings.Global.ADB_ENABLED) != 1) throw new IllegalStateException("개발자 옵션에서 USB 디버깅을 켜 두세요. 꺼져 있으면 연결이 유지되지 않습니다.");
+                phase = "와이파이 연결 확인";
                 if (!wifi(c)) throw new IllegalStateException("와이파이에 연결되어 있지 않습니다.");
+                phase = "무선 디버깅 켜기";
                 if (setting(c, WIRELESS) != 1) {
                     mine = true;
                     synchronized (WIRELESS_LOCK) {
@@ -166,14 +176,18 @@ public class Starter extends JobService {
                         Settings.Global.putInt(c.getContentResolver(), WIRELESS, 1);
                     }
                 }
+                phase = "무선 디버깅 허용 및 접속 포트 찾기";
                 final int port = port(c, false);
+                phase = "ADB 연결";
                 try (Adb a = new Adb(c, port, false)) {
                     note("adb 접속됨");
                     if (Link.prefs.contains("refused")) Link.prefs.edit().remove("refused").apply();
                     if (died) note("끝난 연결 프로그램의 기록: " + last(c, a));
                     died = false;
+                    phase = "연결 프로그램 실행";
                     final String said = a.run(c, Adb.Cmd.START_BROKER).trim();
                     note("연결 프로그램 실행" + (said.isEmpty() ? "" : ": " + said));
+                    phase = "연결 프로그램 응답 대기";
                     for (int i = 0; i < 50 && !Link.alive(); ++i) Thread.sleep(100);
                     if (!Link.alive()) note("시작되지 않은 연결 프로그램의 기록: " + last(c, a));
                 }
@@ -183,6 +197,7 @@ public class Starter extends JobService {
                 return true;
             } catch (Exception e) {
                 Log.w(TAG, "start", e);
+                recoveryFailed(c, e instanceof Adb.Refused ? "ADB 등록 거부" : phase);
                 note("실패: " + chain(e));
                 if (e instanceof Adb.Refused) Link.prefs.edit().putInt("refused", Link.prefs.getInt("refused", 0) + 1).apply();
                 problem = e instanceof IllegalStateException ? e.getMessage() : e instanceof Adb.Refused ? refused(c) : "연결하지 못했습니다: " + e.getMessage();
@@ -525,9 +540,36 @@ public class Starter extends JobService {
         died = true;
         if (!enrolled()) problem = LOST;
         final boolean ours = off != 0 && now() - off < 5000;
-        Link.prefs.edit().putLong("droppedAt", System.currentTimeMillis()).putLong("droppedAfter", lived).apply();
+        recordDrop(c, lived, ours ? "연결 프로그램 종료 (무선 디버깅을 끈 직후)" : "연결 프로그램 종료");
         note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (ours ? ", 무선 디버깅을 끈 직후" : "") + ", " + usb(c));
         return ours;
+    }
+
+    /** Only observed loss, not a failed attempt to reconnect; a missing reply does not establish why it hung. */
+    static void unresponsive(Context c) {
+        recordDrop(c, -1, "연결 프로그램 응답 없음");
+    }
+
+    private static void recordDrop(Context c, long lived, String why) {
+        final long at = System.currentTimeMillis();
+        Link.prefs.edit().putLong("droppedAt", at).putLong("droppedAfter", lived)
+                .putString("droppedWhy", why).putString("droppedTransport", transport(c)).apply();
+    }
+
+    private static void recoveryFailed(Context c, String phase) {
+        final long at = System.currentTimeMillis();
+        Link.prefs.edit().putLong("recoveryFailedAt", at).putString("recoveryFailedPhase", phase)
+                .putString("recoveryFailedTransport", transport(c)).apply();
+    }
+
+    /** Snapshot only the transport/USB flags at the event; never retain the network name, address, or exception message. */
+    private static String transport(Context c) {
+        String w = "모름", a = "모름", d = "모름", u = "USB 상태 모름";
+        try { w = wifi(c) ? "연결됨" : "없음"; } catch (RuntimeException ignored) { }
+        try { a = Integer.toString(setting(c, Settings.Global.ADB_ENABLED)); } catch (RuntimeException ignored) { }
+        try { d = Integer.toString(setting(c, WIRELESS)); } catch (RuntimeException ignored) { }
+        try { u = usb(c); } catch (RuntimeException ignored) { }
+        return "와이파이: " + w + ", USB 디버깅: " + a + ", 무선 디버깅: " + d + ", " + u;
     }
 
     /** The adb daemon restarts, and the broker ends with it, when the USB mode changes: worth knowing after a drop. */
@@ -551,9 +593,13 @@ public class Starter extends JobService {
         final NotificationChannel h = new NotificationChannel(DROP_CHANNEL, "연결 끊김", NotificationManager.IMPORTANCE_DEFAULT);
         h.setSound(null, null);
         m.createNotificationChannel(h);
-        final String why = problem.isEmpty() ? "앱을 열어 다시 연결하세요." : problem;
+        final RecoveryStep next = Recovery.step(c);
+        final String why = next == RecoveryStep.WIFI ? (Link.auto() ? "등록은 유지됩니다. 와이파이에 연결되면 다시 시도합니다." : "자동 연결이 꺼져 있습니다. 와이파이에 연결한 뒤 직접 다시 연결하세요.")
+                : problem.isEmpty() ? "앱을 열어 연결 상태를 확인하세요." : problem;
         m.notify(DROP_ID, new Notification.Builder(c, DROP_CHANNEL).setSmallIcon(PairNotice.icon(c)).setContentTitle("보간 연결이 끊겼습니다").setContentText(why)
                 .setStyle(new Notification.BigTextStyle().bigText(why)).setAutoCancel(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_STATUS)
+                .addAction(new Notification.Action.Builder(null, next.label, PendingIntent.getActivity(c, 1,
+                        new Intent(c, Recovery.class), PendingIntent.FLAG_IMMUTABLE)).build())
                 .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build());
     }
 
@@ -753,7 +799,9 @@ public class Starter extends JobService {
                 + "\nAndroid " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n연결: " + (s != null ? "됨" : "안 됨") + ", 등록: " + (enrolled() ? "함" : "안 함") + ", 설정 변경 권한: " + (allowed(c) ? "있음" : "없음")
                 + "\nUSB 디버깅: " + setting(c, Settings.Global.ADB_ENABLED) + ", 무선 디버깅: " + setting(c, WIRELESS) + ", 와이파이: " + (wifi(c) ? "연결됨" : "없음")
-                + "\n등록 만료: " + expiry(c) + ", 마지막 끊김: " + dropped() + ", " + usb(c)
+                + "\n등록 만료: " + expiry(c) + ", 현재 " + usb(c)
+                + "\n마지막 관찰된 끊김: " + dropped() + eventTransport("droppedTransport")
+                + "\n마지막 연결 시도 실패: " + lastRecoveryFailure() + eventTransport("recoveryFailedTransport")
                 + "\n화면: " + screens(c)
                 + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light()) + on("GPU 절약", Link.save())
                 + on("간격 고르게", Link.even()) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("제스처 바 숨기기", Link.bar())
@@ -775,7 +823,24 @@ public class Starter extends JobService {
     /** When the connection was last lost, and how long it had held. */
     static String dropped() {
         final long at = Link.prefs.getLong("droppedAt", 0), lived = Link.prefs.getLong("droppedAfter", 0), after = lived / 60000;
-        return at == 0 ? "없음" : new SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new Date(at)) + " (" + (after >= 60 ? after / 60 + "시간 " : "") + (after == 0 ? lived / 1000 + "초" : after % 60 + "분") + " 만에)";
+        if (at == 0) return "없음";
+        final String why = Link.prefs.getString("droppedWhy", "");
+        return eventTime(at) + (why.isEmpty() ? "" : " " + why) + (lived < 0 ? "" :
+                " (" + (after >= 60 ? after / 60 + "시간 " : "") + (after == 0 ? lived / 1000 + "초" : after % 60 + "분") + " 만에)");
+    }
+
+    static String lastRecoveryFailure() {
+        final long at = Link.prefs.getLong("recoveryFailedAt", 0);
+        return at == 0 ? "없음" : eventTime(at) + " " + Link.prefs.getString("recoveryFailedPhase", "단계 모름");
+    }
+
+    private static String eventTime(long at) {
+        return new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date(at));
+    }
+
+    private static String eventTransport(String key) {
+        final String state = Link.prefs.getString(key, "");
+        return state.isEmpty() ? "" : " [" + state + "]";
     }
 
     private static String on(String name, boolean v) {

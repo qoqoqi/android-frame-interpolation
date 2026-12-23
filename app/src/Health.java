@@ -36,6 +36,10 @@ final class Health {
     }
 
     static Item of(Context c, Need n) {
+        return of(c, n, false); // registration always requires Wi-Fi, even if a broker is already running
+    }
+
+    static Item of(Context c, Need n, boolean live) {
         switch (n) {
             case DEVELOPER: {
                 final boolean on = Starter.setting(c, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED) == 1 || Starter.setting(c, Settings.Global.ADB_ENABLED) == 1;
@@ -47,15 +51,16 @@ final class Health {
             }
             case WIFI: {
                 final boolean on = Starter.wifi(c);
-                return new Item(n, on, "와이파이", on ? "연결되어 있습니다." : "연결을 시작할 때 필요합니다. 연결된 뒤에는 꺼도 됩니다.", "와이파이 설정 열기");
+                return new Item(n, on || live, "와이파이", on ? "연결되어 있습니다." : live ? "연결 유지에는 필요하지 않습니다. 다시 연결할 때 필요합니다."
+                        : "연결을 시작할 때 필요합니다. 와이파이가 없으면 USB로 PC의 설치 도구를 이용하세요.", "와이파이 설정 열기");
             }
             case NOTICE: {
                 final boolean on = PairNotice.allowed(c);
                 return new Item(n, on, "알림", on ? "허용되어 있습니다." : "페어링 코드를 알림에 넣고, 연결이 끊기면 알려 주는 데 씁니다.", "알림 허용");
             }
             case REGISTERED: {
-                final boolean on = Starter.enrolled() && !Starter.forgotten();
-                return new Item(n, on, "이 기기에 등록", on ? "끊겨도 와이파이에서 스스로 다시 연결합니다." : Starter.enrolled() ? "기기가 등록을 지웠습니다. 다시 등록하세요."
+                final boolean on = Starter.enrolled() && !Starter.forgotten() && Starter.allowed(c);
+                return new Item(n, on, "이 기기에 등록", on ? Link.auto() ? "끊겨도 와이파이에서 스스로 다시 연결합니다." : "등록되어 있습니다. 자동 연결은 꺼져 있습니다." : Starter.enrolled() ? "등록이 풀렸거나 권한이 온전하지 않습니다. 다시 등록하세요."
                         : "등록하지 않으면 끊겼을 때 스스로 돌아오지 못합니다.", Starter.enrolled() ? "다시 등록" : "등록하기");
             }
             case KEY: {
@@ -91,7 +96,11 @@ final class Health {
                 developer(a, "adb_authorization_timeout");
                 break;
             case WIFI:
-                open(a, new Intent(Settings.ACTION_WIFI_SETTINGS), "설정에서 와이파이를 직접 여세요.");
+                try {
+                    a.startActivity(Recovery.wifiPanel(a));
+                } catch (RuntimeException e) {
+                    open(a, new Intent(Settings.ACTION_WIFI_SETTINGS), "설정에서 와이파이를 직접 여세요.");
+                }
                 break;
             case NOTICE:
                 // the system asks at most twice; after that only its own page helps

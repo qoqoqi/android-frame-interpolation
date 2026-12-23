@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
     // home
     private LinearLayout fresh, help, helpRows, viaPc, advice;
     private TextView freshTitle, freshHow, helpTitle, helpHow, adviceTitle, adviceHow, modeAbout;
-    private Button update, connect, pair, adviceFix;
+    private Button update, connect, adviceFix;
     private Ui.Row helpUsb, helpWifi;
     private RadioGroup mode, pace;
     private Button games;
@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
     private Ui.Row[] rows;
     private static final Health.Need[] NEEDS = {Health.Need.REGISTERED, Health.Need.USB, Health.Need.WIFI, Health.Need.KEY, Health.Need.NOTICE, Health.Need.BATTERY};
     private Switch auto;
-    private TextView dropped, rights, paceAbout, updNow;
+    private TextView dropped, pcFallback, rights, paceAbout, updNow;
     private Button reconnect, withdraw, trust, check;
 
     @Override
@@ -257,15 +257,13 @@ public class MainActivity extends Activity {
         Ui.gap(helpRows, 6);
         helpUsb = new Ui.Row(this, helpRows, Health.Need.USB, "!", roomy());
         helpWifi = new Ui.Row(this, helpRows, Health.Need.WIFI, "!", roomy());
-        pair = Ui.button(this, help, "이 기기에서 등록하기", true);
-        pair.setOnClickListener(v -> startActivity(new Intent(this, PairActivity.class)));
         connect = Ui.button(this, help, "지금 연결", true);
-        connect.setOnClickListener(v -> connect());
+        connect.setOnClickListener(v -> recover());
         viaPc = Ui.column(this);
         help.addView(viaPc);
         Ui.gap(viaPc, 18);
         viaPc.addView(Ui.bold(this, "Windows PC로 하기", 15, Ui.TEXT));
-        Ui.note(this, viaPc, "GitHub 릴리스의 zip을 PC에 풀고 '프레임보간 설치도구'를 실행하세요. 와이파이가 없거나 위 방법이 안 될 때 쓰세요.", 2);
+        Ui.note(this, viaPc, "USB 케이블로 기기를 PC에 연결하세요. GitHub 릴리스의 zip을 PC에 풀고 '프레임보간 설치도구'에서 ‘지금 USB로 연결’을 누르세요. 와이파이가 없거나 위 방법이 안 될 때 쓰세요.", 2);
 
         advice = Ui.panel(this, in);
         adviceTitle = Ui.bold(this, "", 16, Ui.TEXT);
@@ -308,10 +306,32 @@ public class MainActivity extends Activity {
         toggle(in, "120Hz 유지", "시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 120Hz를 지키지만 더 뜨거울 수 있습니다.", "hold", Link.hold());
     }
 
-    private void connect() {
-        Link.again();
-        if (!Starter.busy) new Thread(() -> Starter.start(getApplicationContext())).start();
+    /** A rendered action may be stale when the network or broker changes; resolve it again when pressed. */
+    private void recover() {
+        switch (Recovery.step(this)) {
+            case REGISTER: Health.fix(this, Health.Need.REGISTERED); break;
+            case USB: Health.fix(this, Health.Need.USB); break;
+            case WIFI: Health.fix(this, Health.Need.WIFI); break;
+            case RETRY:
+                Link.again();
+                new Thread(() -> Starter.start(getApplicationContext())).start();
+                break;
+            case LIVE:
+            case BUSY:
+                break;
+        }
         main.postDelayed(this::refresh, 100);
+    }
+
+    private static String recoveryButton(RecoveryStep step) {
+        switch (step) {
+            case REGISTER: return "이 기기에서 등록하기";
+            case USB: return "개발자 옵션 열기";
+            case WIFI: return "와이파이 설정 열기";
+            case RETRY: return "지금 연결";
+            case BUSY: return "연결하는 중";
+            default: return "연결됨";
+        }
     }
 
     // ---- picture ----
@@ -343,13 +363,20 @@ public class MainActivity extends Activity {
         Ui.heading(this, in, "연결");
         dropped = Ui.note(this, in, "", 4);
         reconnect = Ui.button(this, in, "지금 연결", true);
-        reconnect.setOnClickListener(v -> connect());
+        reconnect.setOnClickListener(v -> recover());
+        pcFallback = Ui.note(this, in, "와이파이가 없으면 USB로 Windows PC에 연결하고 설치도구의 ‘지금 USB로 연결’을 누르세요.", 6);
         final LinearLayout list = Ui.column(this);
         in.addView(list);
         Ui.gap(list, 10);
         rows = new Ui.Row[NEEDS.length];
         for (int i = 0; i < NEEDS.length; ++i) rows[i] = new Ui.Row(this, list, NEEDS[i], "!", roomy());
         auto = toggle(in, "자동으로 연결", "기기를 켠 뒤나 연결이 끊긴 뒤 와이파이에서 스스로 연결합니다. 무선 디버깅을 잠깐 켰다가 끕니다.", "auto", false);
+        auto.setOnCheckedChangeListener((v, c) -> {
+            if (filling) return;
+            Link.set("auto", c);
+            Starter.autoChanged(this, c);
+            refresh();
+        });
 
         Ui.section(this, in, "등록과 권한");
         final LinearLayout more = Ui.fold(this, in, "앱이 가진 권한 보기");
@@ -489,12 +516,14 @@ public class MainActivity extends Activity {
     };
 
     private void refresh() {
-        final boolean known = Starter.enrolled(), again = Starter.forgotten();
+        final boolean known = Starter.enrolled(), again = Starter.forgotten() || known && !Starter.allowed(this);
+        final RecoveryStep recovery = Recovery.step(this);
+        final boolean live = recovery == RecoveryStep.LIVE;
         final Bundle s = Link.statusCached(this::refresh);  // fetched off the main thread; refresh again when it lands
         filling = true;  // the tile may have changed it
         for (int i = 0; i < MODES.length; ++i) if (MODES[i] == Link.mode()) mode.check(MODE + i);
         pace.check(PACE + (Link.stable() ? 2 : Link.lowLatency() ? 1 : 0));
-        auto.setChecked(known && Link.auto());
+        auto.setChecked(known && !again && Link.auto());
         filling = false;
 
         // home
@@ -504,15 +533,23 @@ public class MainActivity extends Activity {
         Ui.say(games, chosen.isEmpty() ? "게임 고르기" : "게임 고르기 (" + chosen.size() + ")");
         icons(chosen);
         news();
-        Ui.show(help, s == null);
-        if (s == null) help(known, again);
-        advise(s != null, known);
+        Ui.show(help, !live);
+        if (!live) help(recovery, again);
+        advise(live, known && !again);
 
         // the state, in view on every page
-        if (s == null) {
+        if (!live) {
             frames.set(false, false);
-            if (Starter.busy) say("연결하는 중", Starter.step.isEmpty() ? "몇 초 걸립니다." : Starter.step, Ui.TEXT);
-            else say("연결 안 됨", Starter.problem.isEmpty() ? known ? "'지금 연결'을 누르세요." : "먼저 한 번 등록하세요." : Starter.problem, Ui.WARN);
+            switch (recovery) {
+                case BUSY: say("연결하는 중", Starter.step.isEmpty() ? "몇 초 걸립니다." : Starter.step, Ui.TEXT); break;
+                case REGISTER: say("연결 안 됨", again ? "다시 등록하세요." : "먼저 한 번 등록하세요.", Ui.WARN); break;
+                case USB: say("연결 안 됨", "USB 디버깅을 켜세요.", Ui.WARN); break;
+                case WIFI: say("연결 안 됨", Link.auto() ? "와이파이에 연결되면 자동 연결을 시도합니다." : "와이파이에 연결한 뒤 지금 연결을 누르세요.", Ui.WARN); break;
+                default: say("연결 안 됨", Starter.problem.isEmpty() ? "'지금 연결'을 누르세요." : Starter.problem, Ui.WARN); break;
+            }
+        } else if (s == null) {
+            frames.set(true, false);
+            say("연결됨", "보간 상태 확인 중", Ui.TEXT);
         } else if (!s.getBoolean("running")) {
             frames.set(true, false);
             final String why = s.getString("message", "");
@@ -538,21 +575,23 @@ public class MainActivity extends Activity {
                 : Link.stable() ? "지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 써 보세요." : "지연을 가능한 만큼 줄이되, 화면이 걸리면 여유를 늘립니다.");
 
         // connection
-        Ui.say(dropped, (s != null ? "연결되어 있습니다." : Starter.busy ? "연결하는 중입니다." : "연결되어 있지 않습니다.") + (Link.prefs.contains("droppedAt") ? " 마지막 끊김: " + Starter.dropped() + "." : ""));
-        Ui.show(reconnect, s == null && known);
-        reconnect.setEnabled(!Starter.busy);
+        Ui.say(dropped, (live ? "연결되어 있습니다." : recovery == RecoveryStep.BUSY ? "연결하는 중입니다." : "연결되어 있지 않습니다.") + (Link.prefs.contains("droppedAt") ? " 마지막 끊김: " + Starter.dropped() + "." : ""));
+        Ui.show(reconnect, !live);
+        Ui.say(reconnect, recoveryButton(recovery));
+        reconnect.setEnabled(recovery != RecoveryStep.BUSY);
+        Ui.show(pcFallback, !live && recovery != RecoveryStep.BUSY);
         for (int i = 0; i < rows.length; ++i) {
             final boolean of = NEEDS[i] != Health.Need.KEY && NEEDS[i] != Health.Need.BATTERY || known;  // both only matter to a registration
             Ui.show(rows[i], of);
-            if (of) rows[i].set(Health.of(this, NEEDS[i]), "!");
+            if (of) rows[i].set(Health.of(this, NEEDS[i], live), "!");
         }
-        Ui.show(auto, known);
+        Ui.show(auto, known && !again);
         Ui.show(withdraw, known);
         withdraw.setEnabled(!Starter.busy);
         Ui.show(trust, !known && keyed);
         trust.setEnabled(!Starter.busy);
         Ui.say(rights, String.join("\n\n",
-                right("보간 프로그램 (adb 권한)", s != null, "화면을 읽고 보간한 화면을 띄웁니다. 이 앱의 요청만 받고, 기기를 끄거나 앱을 지우면 끝납니다. USB 디버깅이 꺼지거나 다시 시작되어도 끝납니다."),
+                right("보간 프로그램 (adb 권한)", live, "화면을 읽고 보간한 화면을 띄웁니다. 이 앱의 요청만 받고, 기기를 끄거나 앱을 지우면 끝납니다. USB 디버깅이 꺼지거나 다시 시작되어도 끝납니다."),
                 right("자동 연결용 adb 열쇠", known || keyed, "adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 정해 둔 몇 가지 명령(설정 변경 권한 받기, 보간 프로그램 시작, 그 기록 읽기)에만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다."),
                 right("시스템 설정 변경", Starter.allowed(this), "자동으로 연결할 때 무선 디버깅을 잠깐 켰다 끄는 데 씁니다."),
                 right("다른 앱 위에 표시", Settings.canDrawOverlays(this), "프레임 표시창을 손가락으로 옮기는 데 씁니다."),
@@ -566,22 +605,40 @@ public class MainActivity extends Activity {
     }
 
     /** Not connected: the one thing to do next, first. */
-    private void help(boolean known, boolean again) {
+    private void help(RecoveryStep step, boolean again) {
         final Health.Item usb = Health.of(this, Health.Need.USB), wifi = Health.of(this, Health.Need.WIFI);
-        final boolean reconnects = known && !again;
-        Ui.say(helpTitle, reconnects ? "다시 연결하기" : again ? "다시 등록해야 합니다" : Link.prefs.contains("droppedAt") ? "연결이 끊겼습니다" : "처음 한 번 등록하세요");
-        Ui.say(helpHow, reconnects ? "와이파이에서 앱이 스스로 연결합니다. 바로 하려면 아래를 누르세요."
-                : again ? "기기가 이 앱의 등록을 지웠습니다. 한 번 더 등록하면 됩니다."
-                : "PC 없이 이 기기에서 바로 할 수 있습니다. 와이파이가 필요합니다. 등록하면 기기를 다시 켜도 앱이 스스로 연결합니다.");
+        switch (step) {
+            case BUSY:
+                Ui.say(helpTitle, "연결하는 중");
+                Ui.say(helpHow, Starter.step.isEmpty() ? "몇 초 걸립니다." : Starter.step);
+                break;
+            case REGISTER:
+                Ui.say(helpTitle, again ? "다시 등록해야 합니다" : "처음 한 번 등록하세요");
+                Ui.say(helpHow, again ? "등록이 풀렸거나 권한이 온전하지 않습니다. 다시 등록하세요." : "PC 없이 이 기기에서 등록할 수 있습니다. 와이파이가 필요합니다.");
+                break;
+            case USB:
+                Ui.say(helpTitle, "USB 디버깅을 켜세요");
+                Ui.say(helpHow, "USB 디버깅이 꺼져 있으면 연결이 유지되지 않습니다. 개발자 옵션에서 켜 주세요.");
+                break;
+            case WIFI:
+                Ui.say(helpTitle, "와이파이에 연결하세요");
+                Ui.say(helpHow, Link.auto() ? "와이파이에 연결되면 앱이 자동 연결을 시도합니다. 와이파이가 없으면 USB로 PC의 설치 도구를 이용하세요."
+                        : "와이파이에 연결한 뒤 지금 연결을 누르세요. 와이파이가 없으면 USB로 PC의 설치 도구를 이용하세요.");
+                break;
+            default:
+                Ui.say(helpTitle, "다시 연결하기");
+                Ui.say(helpHow, Link.auto() ? "앱이 자동 연결을 시도합니다. 바로 하려면 아래를 누르세요." : "자동 연결이 꺼져 있습니다. 아래를 눌러 연결하세요.");
+                break;
+        }
         helpUsb.set(usb, "!");
         helpWifi.set(wifi, "!");
-        Ui.show(helpUsb, reconnects && !usb.ok);
-        Ui.show(helpWifi, reconnects && !wifi.ok);
-        Ui.show(connect, reconnects);
-        Ui.show(pair, !reconnects);
-        Ui.show(viaPc, !reconnects);
-        connect.setEnabled(!Starter.busy);
-        pair.setEnabled(!Starter.busy);
+        // The primary action already opens the corresponding settings; show other missing prerequisites only.
+        Ui.show(helpUsb, step == RecoveryStep.REGISTER && !usb.ok);
+        Ui.show(helpWifi, (step == RecoveryStep.REGISTER || step == RecoveryStep.USB) && !wifi.ok);
+        Ui.say(connect, recoveryButton(step));
+        Ui.show(connect, step != RecoveryStep.BUSY);
+        connect.setEnabled(step != RecoveryStep.BUSY);
+        Ui.show(viaPc, step != RecoveryStep.BUSY);
     }
 
     /** Connected, but it will not last: said before it breaks, because in a game nobody can do anything about it. */
@@ -594,7 +651,7 @@ public class MainActivity extends Activity {
         final Health.Need need = known ? Health.Need.KEY : Health.Need.REGISTERED;
         final Health.Item i = Health.of(this, need);
         Ui.say(adviceTitle, known ? "등록이 곧 풀립니다" : "이 연결은 끊기면 돌아오지 않습니다");
-        Ui.say(adviceHow, known ? i.about : "기기를 다시 켜거나 USB 상태가 바뀌면 끊길 수 있습니다. 이 기기에 등록해 두면 PC 없이 앱이 스스로 다시 연결합니다.");
+        Ui.say(adviceHow, known ? i.about : "기기를 다시 켜거나 USB 상태가 바뀌면 끊길 수 있습니다. 이 기기에 등록해 자동 연결을 켜 두면 와이파이에서 PC 없이 다시 연결할 수 있습니다.");
         Ui.say(adviceFix, i.button);
         adviceFix.setOnClickListener(v -> Health.fix(this, need));
     }

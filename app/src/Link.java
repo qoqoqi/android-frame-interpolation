@@ -116,6 +116,7 @@ final class Link {
     private static void replace() {
         SystemClock.sleep(3000);
         if (!stuck()) return;
+        Starter.unresponsive(app);
         Starter.note("연결 프로그램이 응답하지 않음");
         if (!Starter.enrolled() || !auto() || Starter.forgotten() || !Starter.start(app)) Starter.tellDropped(app);
     }

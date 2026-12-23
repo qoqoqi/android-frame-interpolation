@@ -8,6 +8,18 @@ public class PolicyTest {
     }
 
     public static void main(String[] args) {
+        // Live always wins (even with Wi-Fi and USB off); a second tap never starts another active attempt.
+        for (int mask = 0; mask < 32; mask++) {
+            boolean live = (mask & 1) != 0, busy = (mask & 2) != 0, registered = (mask & 4) != 0;
+            boolean usb = (mask & 8) != 0, wifi = (mask & 16) != 0;
+            RecoveryStep step = RecoveryStep.choose(live, busy, registered, usb, wifi);
+            check((step == RecoveryStep.RETRY) == (!live && !busy && registered && usb && wifi));
+            check((step == RecoveryStep.WIFI) == (!live && !busy && registered && usb && !wifi));
+            check((step == RecoveryStep.USB) == (!live && !busy && registered && !usb));
+            check((step == RecoveryStep.REGISTER) == (!live && !busy && !registered));
+            check((step == RecoveryStep.BUSY) == (!live && busy));
+            check((step == RecoveryStep.LIVE) == live);
+        }
         final long minute = 60 * 1000L;
         check(Policy.retryDelay(0) == 0 && Policy.retryDelay(2) == 0);
         check(Policy.retryDelay(3) == 10 * minute && Policy.retryDelay(4) == 20 * minute);
