@@ -631,7 +631,7 @@ struct Live : Engine {
             if (s >= 1) {
                 const double hz = 1e9 / double(refresh) / rest.mean;  // at rest only a few pictures are seen
                 if (fpsStart && rest.state == Rest::WORK) std::printf("FPS %.0f %.0f\n", fpsIn / s, fpsOut / s);
-                else if (fpsStart) std::printf("FPS %.0f %.0f\n", hz, hz);
+                else if (fpsStart) std::printf("FPS %.0f %.0f rest\n", hz, hz);
                 std::fflush(stdout);
                 fpsIn = fpsOut = 0;
                 fpsStart = now();

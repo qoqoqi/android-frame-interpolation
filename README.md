@@ -4,7 +4,7 @@
 
 *Frame interpolation for the screen of unrooted Android devices: 30 to 60 and 60 to 120 fps for any game or video. The app and its manual are in Korean; code comments are in English.*
 
-개인이 만든 앱이며 지금 버전은 **0.20.2** 입니다(베타. 정식 최신 버전은 [여기](https://github.com/qoqoqi/android-frame-interpolation/releases/latest)에 있습니다). 모든 기기에서의 동작은 보장하지 못합니다.
+개인이 만든 앱이며 지금 버전은 **0.21** 입니다. 모든 기기에서의 동작은 보장하지 못합니다.
 
 ![앱 첫 화면](app/guide/app.png)
 
@@ -57,8 +57,8 @@ Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(0.19)에�
 ### 확인한 기기
 | 기기 | Android | 확인한 버전 |
 |---|---|---|
-| Retroid Pocket Duo | 16 | 0.20 |
-| Retroid Pocket Nova | 13 | 0.20 |
+| Retroid Pocket Duo | 16 | 0.21 |
+| Retroid Pocket Nova | 13 | 0.20.1 베타 |
 | 레노버 태블릿 TB324ZC | 16 | 0.9 직전 시험판 (이후 버전은 미시험) |
 
 모두 스냅드래곤(Adreno) 기기입니다. 다른 회사의 GPU에서는 시험하지 못했습니다.
@@ -75,6 +75,7 @@ Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(0.19)에�
 - **빠른 물체 주변이 번지거나 겹쳐 보일 수 있습니다.** 장면이 확 바뀌는 순간에는 두 장면이 잠깐 섞일 수 있습니다. 0.10에서 줄였지만 어둡고 흐린 화면에서는 남아 있습니다. 가만히 있는 자막과 HUD 글자가 겹쳐 보이는 것은 0.16에서 줄였습니다.
 - **고정된 HUD나 글자가 찢어져 보이면** 앱의 **화질**에서 **HUD 보호**를 켜 보세요(0.18.5부터, 기본 꺼짐). 실험 기능이라 게임에 따라 깜빡일 수 있습니다. 가벼운 처리 중에는 적용되지 않습니다. Duo에서 GPU 시간이 프레임당 약 0.23ms 늘었습니다.
 - **보간에 드는 GPU를 줄이려면** 앱의 **화질**에서 **GPU 절약**을 켜 보세요(0.20부터, 기본 꺼짐). 실험 기능이며, 시험 무늬에서 보간의 GPU 시간이 15~19% 줄었습니다. 빠른 물체의 윤곽이 조금 거칠어질 수 있습니다. 실제 게임에서는 아직 확인하지 못했습니다. [자세히](docs/GPU_SAVER.md)
+- **움직이는 물체의 윤곽이 깨져 보이면** 앱의 **화질**에서 **새 보간 방식**을 켜 보세요(0.21부터, 기본 꺼짐). 실험 기능이며, 시험 무늬에서 보간의 GPU 시간도 25~30% 줄었습니다. 철망이나 타일처럼 같은 무늬가 반복되는 화면은 기존 방식이 낫습니다. 켜면 HUD 보호와 GPU 절약은 적용되지 않습니다. 실제 게임에서는 아직 확인하지 못했습니다. [자세히](docs/QUALITY_SEARCH.md)
 - **배터리와 발열이 늘 수 있습니다.** 얼마나 느는지는 재지 않았습니다.
 - **온라인 게임에서는 쓰지 않는 것을 권합니다.** 운영 정책에 따라 제재 대상이 될 수 있습니다.
 - **60fps 게임의 표시 지연을 줄이려면** 120Hz 화면에서 앱의 **화질**에서 **저지연 모드**를 골라 보세요(0.18.5부터, 기본 꺼짐). 표시 대기열이 길어지면 일부 보간 프레임을 생략합니다.
@@ -112,7 +113,7 @@ Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(0.19)에�
 *The overall structure of the engine is informed by MAKO FG: its public documents, and the names and call order of functions and stages seen by decompiling its closed runtime. The code and shaders here are newly written; no code, shaders or models of MAKO or other products are included. Not affiliated with or endorsed by its author.*
 
 ## 의견 보내기와 문제 알리기
-- **GitHub 계정이 없으면**: [의견 보내기 설문지](<https://docs.google.com/forms/d/e/1FAIpQLSfeIXsDC8ASa5yOdLksh405l2qR5708f8IS955q8WLQNR0YjQ/viewform>)에 적어 주세요. 로그인은 필요 없습니다. 다음 버전부터는 앱의 **앱 정보** → **로그인 없이 보내기**를 누르면 진단 기록이 채워진 설문지가 열립니다. 잘 된다는 답도 도움이 됩니다.
+- **GitHub 계정이 없으면**: [의견 보내기 설문지](<https://docs.google.com/forms/d/e/1FAIpQLSfeIXsDC8ASa5yOdLksh405l2qR5708f8IS955q8WLQNR0YjQ/viewform>)에 적어 주세요. 로그인은 필요 없습니다. 0.21부터는 앱의 **앱 정보** → **로그인 없이 보내기**를 누르면 진단 기록이 채워진 설문지가 열립니다. 잘 된다는 답도 도움이 됩니다.
 - **앱이 열리면**: 앱 맨 아래의 **GitHub에 알리기**를 누르세요. 아래 기록이 채워진 이슈 화면이 브라우저로 열립니다. GitHub를 쓰지 않으면 **진단 정보 복사**를 누르세요. (0.10부터)
 - **설치나 등록이 안 되면**: 설치 도구 아래쪽의 **기록 복사**를 누르고 [이슈](../../issues/new?template=problem.yml)에 붙여 넣으세요. (0.10부터)
 - **0.9를 쓰고 있으면**: [이슈](../../issues/new?template=problem.yml)에 기기 이름, Android 버전, 게임 이름, 앱 맨 위의 상태 문구를 적어 주세요.
@@ -132,7 +133,7 @@ Retroid Pocket Duo(0.18.5)와, 화면이 하나인 Retroid Pocket Nova(0.19)에�
 | 최근 연결 시도: 시각, 단계마다 걸린 시간, 오류 문구 | 어느 단계에서 막혔는지 보려고 |
 | 연결 프로그램의 최근 기록: GPU 이름과 드라이버 버전, 보간이 멈춘 이유와 종료 코드 | 지원하지 못하는 GPU인지, 오류로 멈췄는지 보려고 |
 | 보간 통계: 초당 프레임, 프레임 간격, 늦거나 빠진 프레임, GPU 시간 | 끊김이나 느려짐을 보려고 (보간 중이거나 마지막 보간의 것) |
-| 마지막 보간: 이어진 시간, 끝난 지 얼마나 됐는지, 평균 fps, 스스로 멈췄으면 그 까닭 | 게임에서 앱으로 돌아오면 보간이 끝나므로, 게임 중의 상태를 남기려고 |
+| 마지막 보간: 이어진 시간, 끝난 지 얼마나 됐는지, 평균 fps와 보간하지 않고 쉰 시간, 스스로 멈췄으면 그 까닭 | 게임에서 앱으로 돌아오면 보간이 끝나므로, 게임 중의 상태를 남기려고 |
 | 그때의 화면: 보간 크기와 패널 크기, 회전, 미리 돌려 그렸는지, 주사율, 화면 층의 수와 GPU로 합친 수, 놓친 화면과 주사율이 바뀐 횟수 | 번쩍임이 화면 회전이나 합성, 주사율 전환 때문인지 보려고 |
 
 | 설치 도구의 기록 | 왜 필요한가 |

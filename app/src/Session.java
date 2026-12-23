@@ -13,19 +13,23 @@ final class Session {
     final long start;
     long end;
     String screen = "", window = "", layers = "", counts = "", why = "", working = "";
-    int seconds, low = Integer.MAX_VALUE;
+    int seconds, rested, low = Integer.MAX_VALUE;
     long in, out;
 
     Session(long now) {
         start = now;
     }
 
-    /** "FPS <in> <out>", once a second. */
+    /** "FPS <in> <out>", once a second; with " rest" at its end while the picture goes through as it is, which says nothing about the speed. */
     void rate(String line) {
         final String[] f = line.split(" ");
         try {
             final int i = Integer.parseInt(f[1]), o = Integer.parseInt(f[2]);
-            if (i < 15) return;  // a menu or a still picture says nothing about the speed
+            if (f.length > 3) {
+                ++rested;
+                return;
+            }
+            if (i < 15) return;  // a menu or a still picture says nothing about the speed either
             ++seconds;
             in += i;
             out += o;
@@ -68,7 +72,7 @@ final class Session {
     /** From `dumpsys SurfaceFlinger --timestats -dump`, less what it had counted `before` for somebody else ("" if nobody asked). The share of GPU composition is left out: our own mirror always counts as that. */
     static String counts(String dump, String before) {
         final String total = since(dump, before, "totalFrames"), missed = since(dump, before, "missedFrames"), rates = since(dump, before, "refreshRateSwitches"), ways = since(dump, before, "compositionStrategyChanges");
-        if (total.isEmpty()) return "";
+        if (total.isEmpty() || total.equals("0")) return "";  // nobody counted
         return "화면 " + total + "장, 놓침 " + missed + ", 주사율 바뀜 " + rates + "번" + (ways.isEmpty() ? "" : ", 합성 방식 바뀜 " + ways + "번");
     }
 
@@ -89,6 +93,7 @@ final class Session {
         final StringBuilder b = new StringBuilder(end == 0 ? "지금 보간: " : "지난 보간: ").append(s / 60).append("분 ").append(s % 60).append("초");
         if (end != 0) b.append(", ").append((now - end) / 60000).append("분 전에 끝남");
         if (seconds > 0) b.append(String.format(Locale.ROOT, ", 평균 %d → %dfps (가장 낮을 때 %d)", Math.round((double) in / seconds), Math.round((double) out / seconds), low));
+        if (rested > 0) b.append(", 쉰 시간 ").append(rested).append("초");
         if (!why.isEmpty()) b.append("\n멈춘 까닭: ").append(why);
         for (String l : new String[]{screen.isEmpty() ? "" : "보간 화면: " + screen, window, layers, counts, working}) if (!l.isEmpty()) b.append('\n').append(l);
         return b.toString();

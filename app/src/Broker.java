@@ -528,7 +528,7 @@ public class Broker extends Binder {
                                 stat = line;
                                 session.stat(line);
                             } else {
-                                rate = line;
+                                rate = line.replace(" rest", "");
                                 session.rate(line);
                                 hud();
                             }
@@ -608,7 +608,7 @@ public class Broker extends Binder {
         s.why = why;
         asks.execute(() -> {
             s.counts = Session.counts(ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-dump", "-maxlayers", "0"), countsBefore);
-            if (countsBefore.isEmpty()) ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-disable");  // as we found it
+            if (countsBefore.isEmpty()) ask("/system/bin/dumpsys", "SurfaceFlinger", "--timestats", "-disable", "-clear");  // as we found it: numbers left behind would look like somebody else's to the next session
         });
     }
 

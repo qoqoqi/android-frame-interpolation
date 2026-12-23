@@ -52,8 +52,8 @@ class Answer:
         self.known = bool(app and device and android)
         self.app, self.device, self.chip, self.android = (app[0], plain(device[0]), plain(device[1]), android[0]) if self.known else ('', plain(row[DEVICE]) or '모름', '', '')
         self.seconds = self.fps = None
-        if m := find(r'^(?:지금|지난) 보간: (\d+)분 (\d+)초.*평균 (\d+) → (\d+)fps', d):  # app/src/Session.java
-            self.seconds, self.fps = int(m[0]) * 60 + int(m[1]), (float(m[2]), float(m[3]))
+        if m := find(r'^(?:지금|지난) 보간: (\d+)분 (\d+)초.*평균 (\d+) → (\d+)fps(?:.*쉰 시간 (\d+)초)?', d):  # app/src/Session.java
+            self.seconds, self.fps = int(m[0]) * 60 + int(m[1]) - int(m[4] or 0), (float(m[2]), float(m[3]))
         elif m := find(r'^STAT rest=0 .*?\bin_fps=([\d.]+) .*?\bout_fps=([\d.]+)', d):  # five seconds of it, copied while it was at work
             self.fps = float(m[0]), float(m[1])
         self.proven = bool(self.fps and self.fps[0] >= 15 and self.fps[1] >= TWICE * self.fps[0] and (self.seconds is None or self.seconds >= MINUTE))

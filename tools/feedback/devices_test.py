@@ -26,6 +26,8 @@ class Test(unittest.TestCase):
     def test_reads(self):
         a = d.Answer(self.good[0])
         self.assertEqual((a.device, a.chip, a.android, a.app, a.seconds, a.fps, a.proven), ('AYN Odin3', 'QTI SM8750', '15', '0.21', 185, (60, 119), True))
+        r = d.Answer(answer(report().replace('때 90)', '때 90), 쉰 시간 150초')))  # mostly at rest: too short to count
+        self.assertEqual((r.seconds, r.proven), (35, False))
         s = d.Answer(answer('프레임 보간 0.20\n기기: A B (C)\nAndroid 13, x\nSTAT rest=0 light=0 in_fps=60.1 in_gaps=[ 2:9 ] same=0 out_fps=119.8 out_gaps=[ ]\n'))
         self.assertTrue(s.proven and s.seconds is None)
         self.assertFalse(d.Answer(answer('프레임 보간 0.20\n기기: A B (C)\nAndroid 13, x\nSTAT rest=1 in_fps=60 x out_fps=120 \n')).proven)
