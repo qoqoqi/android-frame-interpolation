@@ -987,7 +987,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     if (const char* e = std::getenv("FG_RECORD")) live.record = e;
     live.direct = true;
     live.even.on = !std::getenv("FG_UNEVEN");
-    live.coarse = std::getenv("FG_COARSE") && !std::getenv("FG_NOCOARSE");
+    live.coarse = std::getenv("FG_COARSE");
     live.images = 6;  // a frame can be sent five refreshes ahead
     live.turns = !std::getenv("FG_NOTURN");
     live.init();

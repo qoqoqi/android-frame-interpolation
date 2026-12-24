@@ -586,7 +586,8 @@ struct Engine : Work {
         drawMid = drawing("synth_frag.spv");
         if (const std::string& k = kernels.at(size_t(synth->kernel)); k != "synth") drawOwn = drawing(k + "_frag.spv");  // hud_synth, mid
         drawReal = drawing("show.spv");
-        // Not with HUD protection or the finer plan (their shaders were not checked with it) nor with the light plan, which has less to gain.
+        // Not with the light plan, which has less to gain.
+        coarseKernel = synth->kernel;
         if (coarse) std::printf("VRS: %s\n", fits(*synth) ? "on" : "off with this plan");
         coarse = coarse && fits(*synth);
         if (coarse) {
@@ -595,7 +596,7 @@ struct Engine : Work {
             image(rate);
             passCoarse = coarsePass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             passCoarseOff = coarsePass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            drawCoarse = drawing("synth_frag.spv", true);
+            drawCoarse = drawing(kernels.at(size_t(coarseKernel)) + "_frag.spv", true);
             ratePipe = pipeline(load("rate.spv"), pl);
         }
         VkDescriptorSetAllocateInfo fa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -606,7 +607,8 @@ struct Engine : Work {
         LOG("ready: %s, plan %dx%d, %zu ops", pr.deviceName, W, H, ops.size());
     }
 
-    bool fits(const Op& s) const { return kernels[size_t(s.kernel)] == "synth" && !s.pc[5]; }  // pc[5]: light
+    int32_t coarseKernel = -1;  // what drawCoarse draws
+    bool fits(const Op& s) const { return s.kernel == coarseKernel && !s.pc[5]; }  // pc[5]: light
 
     bool anyTime() const { return kernels[size_t(synth->kernel)] == "mid"; }
 
@@ -1180,6 +1182,8 @@ struct Engine : Work {
             int32_t pc[32];
             std::copy(synth->pc, synth->pc + 32, pc);
             pc[12] = t;
+            pc[13] = anyTime();
+            if (anyTime()) std::memcpy(pc + 20, &when, 4);
             vkCmdPushConstants(f.render, pl, STAGES, 0, 128, pc);
             vkCmdDispatch(f.render, (ext.width + 8 * TILE - 1) / (8 * TILE), (ext.height + 8 * TILE - 1) / (8 * TILE), 1);
             barrier(f.render, rate.im, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR);

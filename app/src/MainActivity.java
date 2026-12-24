@@ -30,7 +30,9 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -41,7 +43,7 @@ import java.util.TreeSet;
 public class MainActivity extends Activity {
     private static final int HOME = 0, PICTURE = 1, LAB = 2, CONNECTION = 3, APP = 4;
     private static final String[] PAGES = {"홈", "화질", "실험실", "연결", "앱 정보"};
-    private static final int MODE = 100, PACE = 200, METHOD = 300;
+    private static final int MODE = 100, PACE = 200;
     private static final int[] MODES = {Broker.OFF, Broker.GAMES, Broker.ON};  // the order on the screen
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -65,10 +67,8 @@ public class MainActivity extends Activity {
     private LinearLayout icons;
     private Set<String> shown;
     // lab
-    private RadioGroup method;
-    private LinearLayout ofUsual, ofFine;
-    private Switch hud, save, more, small;
-    private TextView methodAbout, noExtra;
+    private final Map<String, Switch> lab = new HashMap<>();  // by the names in Options.LAB
+    private TextView labOff;
     private Button leave;
     // connection
     private Ui.Row[] rows;
@@ -356,7 +356,7 @@ public class MainActivity extends Activity {
         });
         toggle(in, "간격 고르게", "게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.", "even", Link.chosen("even"));
         Ui.section(this, in, "부담");
-        toggle(in, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다. 켜면 실험실의 보간 방식은 적용되지 않습니다.", "light", Link.chosen("light"));
+        toggle(in, "가벼운 처리", "GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다. 켜면 실험실에서는 해상도 줄여 처리만 적용됩니다.", "light", Link.chosen("light"));
         Ui.section(this, in, "화면");
         toggle(in, "제스처 바 숨기기", "보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "bar", Link.chosen("bar"));
         toggle(in, "동작 표시", "왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "marks", Link.chosen("marks"));
@@ -367,27 +367,33 @@ public class MainActivity extends Activity {
     private void lab(LinearLayout in) {
         Ui.heading(this, in, "실험실");
         Ui.note(this, in, "아직 시험하고 있는 기능입니다. 처음에는 모두 꺼져 있습니다. 게임에 따라 더 나빠질 수도 있으니, 이상하면 끄세요.", 4);
-        Ui.section(this, in, "보간 방식");
-        method = Ui.choice(this, in, METHOD, "기존 방식", "새 방식");
-        methodAbout = Ui.note(this, in, "", 8);
-        method.setOnCheckedChangeListener((g, id) -> {
-            if (filling || id < METHOD) return;
-            Link.set("fine", id == METHOD + 1);
-            refresh();
-        });
-        ofUsual = Ui.column(this);
-        in.addView(ofUsual);
-        hud = toggle(ofUsual, "HUD 보호", "고정된 글자와 HUD의 찢어짐을 줄입니다. GPU를 조금 더 씁니다.", "hud", Link.chosen("hud"));
-        save = toggle(ofUsual, "GPU 절약", "보간에 드는 GPU 부담을 조금 줄입니다. 빠르게 움직이는 물체의 윤곽이 조금 거칠어질 수 있습니다. HUD 보호와 함께 켜면 덜 줄어듭니다.", "save", Link.chosen("save"));
-        ofFine = Ui.column(this);
-        in.addView(ofFine);
-        more = toggle(ofFine, "30fps 게임을 120fps로", "30~45fps 게임에서 원본 두 장 사이에 그림을 두세 장 만들어 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다.", "more", Link.chosen("more"));
-        noExtra = Ui.note(this, in, "", 4);
-        Ui.section(this, in, "처리 크기");
-        small = toggle(in, "해상도 줄여 처리", "화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.", "small", Link.chosen("small"));
+        labOff = Ui.note(this, in, "", 4);
+        labOff.setTextColor(Ui.WARN);
+        experiment(in, "fine", "새 보간 방식", "움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 끄는 편이 나을 수 있습니다.");
+        experiment(in, "more", "30fps 게임을 120fps로", "30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 새 보간 방식이 필요해서 함께 켜집니다.");
+        experiment(in, "vrs", "VRS로 그리기", "고운 무늬가 없는 곳은 픽셀 몇 개를 한 번에 그려 GPU를 덜 씁니다. 다른 기능과 모두 함께 쓸 수 있습니다. VRS를 지원하지 않는 기기에서는 달라지지 않습니다.");
+        experiment(in, "small", "해상도 줄여 처리", "화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.");
+        experiment(in, "save", "움직임 탐색 줄이기", "움직임을 덜 꼼꼼히 찾아 GPU를 덜 씁니다. 빠르게 움직이는 물체의 윤곽이 조금 거칠어질 수 있습니다. 새 보간 방식과는 함께 쓸 수 없습니다.");
+        experiment(in, "hud", "HUD 보호", "고정된 글자와 HUD의 찢어짐을 줄입니다. GPU를 조금 더 씁니다. 새 보간 방식에는 비슷한 기능이 들어 있어 함께 쓸 수 없습니다.");
         leave = Ui.button(this, in, "실험 기능 모두 끄기", false);
         leave.setOnClickListener(v -> {
             Link.leaveLab();
+            refresh();
+        });
+    }
+
+    private void experiment(LinearLayout in, String key, String name, String about) {
+        final Switch w = Ui.toggle(this, in, name, about, Link.chosen(key));
+        lab.put(key, w);
+        w.setOnCheckedChangeListener((v, c) -> {
+            if (filling) return;
+            final StringBuilder on = new StringBuilder(), off = new StringBuilder();
+            for (Map.Entry<String, Boolean> e : Link.experiment(key, c).entrySet()) {
+                final StringBuilder b = e.getValue() ? on : off;
+                b.append(b.length() == 0 ? "" : ", ").append(lab.get(e.getKey()).getText().toString().split("\n")[0]);
+            }
+            if (on.length() + off.length() > 0) Toast.makeText(this, (on.length() > 0 ? "함께 켬: " + on : "") + (on.length() > 0 && off.length() > 0 ? "\n" : "")
+                    + (off.length() > 0 ? "함께 끔: " + off : ""), Toast.LENGTH_LONG).show();
             refresh();
         });
     }
@@ -591,11 +597,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < MODES.length; ++i) if (MODES[i] == Link.mode()) mode.check(MODE + i);
         pace.check(PACE + (Link.stable() ? 2 : Link.lowLatency() ? 1 : 0));
         auto.setChecked(known && !again && Link.auto());
-        method.check(METHOD + (Link.chosen("fine") ? 1 : 0));
-        hud.setChecked(Link.chosen("hud"));
-        save.setChecked(Link.chosen("save"));
-        more.setChecked(Link.chosen("more"));
-        small.setChecked(Link.chosen("small"));
+        for (Map.Entry<String, Switch> e : lab.entrySet()) e.getValue().setChecked(Link.chosen(e.getKey()));
         filling = false;
 
         // home
@@ -648,18 +650,11 @@ public class MainActivity extends Activity {
 
         // lab
         final Options now = Link.options();
-        final boolean fine = Link.chosen("fine");
-        Ui.say(methodAbout, fine ? "움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 기존 방식이 나을 수 있습니다."
-                : "처음부터 쓰던 방식입니다.");
-        Ui.show(ofUsual, !fine);
-        Ui.show(ofFine, fine);
-        Ui.counts(hud, !now.light);
-        Ui.counts(save, !now.light);
-        Ui.counts(more, !now.light && !now.lead.equals("low"));
-        final String off = now.light ? "화질의 가벼운 처리가 켜져 있어 보간 방식과 여기 옵션은 지금 적용되지 않습니다."
-                : fine && now.lead.equals("low") ? "저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다." : "";
-        Ui.say(noExtra, off);
-        Ui.show(noExtra, !off.isEmpty());
+        final boolean low = now.lead.equals("low");
+        for (Map.Entry<String, Switch> e : lab.entrySet()) Ui.counts(e.getValue(), e.getKey().equals("small") || !now.light && !(low && e.getKey().equals("more")));
+        final String off = now.light ? "화질의 가벼운 처리가 켜져 있어 해상도 줄여 처리만 적용됩니다." : low ? "저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다." : "";
+        Ui.say(labOff, off);
+        Ui.show(labOff, !off.isEmpty());
         boolean any = false;
         for (String key : Options.LAB) any |= Link.chosen(key);
         leave.setEnabled(any);

@@ -10,6 +10,7 @@ import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,6 +43,10 @@ final class Link {
         born = SystemClock.elapsedRealtime();
         handle = new Handle(app);
         prefs = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("apart", false)) {  // the experiments have a switch each since 0.22
+            put(Options.since021(Link::chosen));
+            prefs.edit().putBoolean("apart", true).apply();
+        }
     }
 
     static void connected(IBinder b) {
@@ -179,6 +184,21 @@ final class Link {
         for (String key : Options.LAB) e.remove(key);
         e.apply();
         send();
+    }
+
+    /** Turns an experiment on or off, and what cannot be with it. Says what else changed. */
+    static Map<String, Boolean> experiment(String key, boolean on) {
+        final Map<String, Boolean> change = Options.with(key, on, Link::chosen);
+        put(change);
+        send();
+        change.remove(key);
+        return change;
+    }
+
+    private static void put(Map<String, Boolean> change) {
+        final SharedPreferences.Editor e = prefs.edit();
+        for (Map.Entry<String, Boolean> x : change.entrySet()) e.putBoolean(x.getKey(), x.getValue());
+        e.apply();
     }
 
     /** Keep 120 Hz when the device is hot. */
