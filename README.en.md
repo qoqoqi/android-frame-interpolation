@@ -84,6 +84,12 @@ All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been
 | The frame rate does not double on a device with a large screen | **해상도 줄여 처리** (Reduced size, since 0.22) | The picture gets a little softer and the GPU load drops. Not yet checked on a tablet. |
 | Fixed HUD or text looks torn | **HUD 보호** (HUD protection, since 0.18.5) | May flicker in some games. Took about 0.23 ms more GPU time per frame on the Duo. The new method has something similar built in, so the two are not used together. |
 
+- **Battery use and heat may go up.** How much has not been measured.
+- **Better not use it in online games.** Depending on their rules you could be penalised.
+- **To cut display latency in 60 fps games** on a 120 Hz screen, choose **저지연 모드** (Low latency) under **화질** (since 0.18.5, off by default). When the display queue gets long, it leaves out some interpolated frames.
+- **If only the wallpaper is black after leaving a game,** turn off **제스처 바 숨기기** (Hide the gesture bar) under **화질**. This was reported to happen now and then on the AYN Odin3 (#30). Opening and closing any app brings the wallpaper back.
+- Some banking apps and games may refuse to run while USB debugging is on.
+
 ### How the usual method and the new method differ
 Both compare two frames in a row, find where things moved and make the picture in between. They differ in how they search and how they draw.
 
@@ -97,12 +103,6 @@ Both compare two frames in a row, find where things moved and make the picture i
 | GPU time for one interpolation | Duo 4.34 ms, Nova 2.80 ms | Duo 3.03 ms, Nova 2.11 ms |
 
 Quality was measured on a PC with footage of five games, GPU time on the devices with test patterns (60 to 120 fps), both with the 0.20.1 beta. These are not comparisons in real games. Very thin objects can break up with both. If outlines break up or the GPU is short, try the new method; if floor or wall patterns seem to wobble, turn it off. [Details](docs/QUALITY_SEARCH.md) (Korean)
-
-- **Battery use and heat may go up.** How much has not been measured.
-- **Better not use it in online games.** Depending on their rules you could be penalised.
-- **To cut display latency in 60 fps games** on a 120 Hz screen, choose **저지연 모드** (Low latency) under **화질** (since 0.18.5, off by default). When the display queue gets long, it leaves out some interpolated frames.
-- **If only the wallpaper is black after leaving a game,** turn off **제스처 바 숨기기** (Hide the gesture bar) under **화질**. This was reported to happen now and then on the AYN Odin3 (#30). Opening and closing any app brings the wallpaper back.
-- Some banking apps and games may refuse to run while USB debugging is on.
 
 ## Permissions and privacy
 - The app uses adb (USB debugging) rights to read the screen and to show the interpolated picture. **The picture is only processed on the device. It is not stored or sent.**
