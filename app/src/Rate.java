@@ -24,6 +24,7 @@ class Rate extends DisplayOverride {
 
     private float usual = Float.MAX_VALUE;  // what the system allows when it is not hot
     private int lower;  // seconds it has allowed less than that
+    private boolean refused;  // the system does not take the range against an app's wish: do not ask every second
     private IBinder token;
     private long id;
     private Class<?> control;
@@ -77,8 +78,14 @@ class Rate extends DisplayOverride {
         }
         if (best == null) return false;
         if (top(is) > rate(best) - 1) {  // no limit of the system
-            if (before || !Hold.appLowered(top(is), now(), least(is), rate(best))) return false;
-            apply(is, raise(is, (int) number(best, "id"), Hold.appMark(rate(best))));
+            if (before || refused || !Hold.appLowered(top(is), now(), least(is), rate(best))) return false;
+            try {
+                apply(is, raise(is, (int) number(best, "id"), Hold.appMark(rate(best))));
+            } catch (IllegalStateException e) {  // the heat limit must still be watched
+                System.out.println("refresh rate: an app's wish cannot be overruled, " + e.getMessage());
+                refused = true;
+                return false;
+            }
             return true;
         }
         Object want = make(is, (int) number(best, "id"), rate(best), MARK);
@@ -120,7 +127,7 @@ class Rate extends DisplayOverride {
         // sent a new wish: take over, with the limit the system has for that.
         Object is = get(), low = null;
         if (Hold.isAppMark(least(is), rates(info()))) {  // it kept the rate against an app: let apps ask for any rate again
-            system = raise(is, -1, 0);
+            system = lower(is, rates(info()));
             ours = is;
             return;
         }
@@ -197,22 +204,39 @@ class Rate extends DisplayOverride {
         return to;
     }
 
-    // Only the lowest rate apps may ask for changes (and the mode SurfaceFlinger starts from, unless `mode` < 0): the range the
-    // system allows stays as it is.
+    // Only the lowest rates change, that apps may ask for and that of the primary range (Hold), and the mode SurfaceFlinger
+    // starts from. The highest ones, which are the limits of the system, stay.
     private static Object raise(Object from, int mode, float least) throws Throwable {
         Class<?> c = from.getClass();
         Object to = c.getConstructor(c).newInstance(from);
-        if (mode >= 0) c.getField("defaultMode").setInt(to, mode);
+        c.getField("defaultMode").setInt(to, mode);
         if (android.os.Build.VERSION.SDK_INT < 34) {
             c.getField("appRequestRefreshRateMin").setFloat(to, least);
+            c.getField("primaryRefreshRateMin").setFloat(to, Hold.primary(number(from, "primaryRefreshRateMin"), least));
             return to;
         }
-        Object ranges = c.getField("appRequestRanges").get(to);
-        for (String kind : new String[]{"physical", "render"}) {
-            Object r = ranges.getClass().getField(kind).get(ranges);
-            r.getClass().getField("min").setFloat(r, least);
-        }
+        for (Object r : ranges(to, "appRequestRanges")) r.getClass().getField("min").setFloat(r, least);
+        for (Object r : ranges(to, "primaryRanges")) r.getClass().getField("min").setFloat(r, Hold.primary(number(r, "min"), least));
         return to;
+    }
+
+    // What raise() was given, as far as it can be told from what it made: apps may ask for any rate again.
+    private static Object lower(Object from, float[] modes) throws Throwable {
+        Class<?> c = from.getClass();
+        Object to = c.getConstructor(c).newInstance(from);
+        if (android.os.Build.VERSION.SDK_INT < 34) {
+            c.getField("appRequestRefreshRateMin").setFloat(to, 0);
+            c.getField("primaryRefreshRateMin").setFloat(to, Hold.primaryAfter(number(from, "primaryRefreshRateMin"), modes));
+            return to;
+        }
+        for (Object r : ranges(to, "appRequestRanges")) r.getClass().getField("min").setFloat(r, 0);
+        for (Object r : ranges(to, "primaryRanges")) r.getClass().getField("min").setFloat(r, Hold.primaryAfter(number(r, "min"), modes));
+        return to;
+    }
+
+    private static Object[] ranges(Object specs, String part) throws Throwable {
+        Object both = specs.getClass().getField(part).get(specs);
+        return new Object[]{both.getClass().getField("physical").get(both), both.getClass().getField("render").get(both)};
     }
 
     // For trying it alone: CLASSPATH=<apk> app_process / local.fg.control.Rate <seconds> [app]

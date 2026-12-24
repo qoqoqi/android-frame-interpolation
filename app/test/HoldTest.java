@@ -8,7 +8,6 @@ public class HoldTest {
     public static void main(String[] args) {
         // A video player asked for 60 Hz on a screen that may run at 120: that is to be overruled.
         check(Hold.appLowered(120, 60, 0, 120));
-        // Android 14 and later: the panel may stay at 120 while the system draws at 60 for the app; now() gives the lower one.
         // A limit of the system (heat, a game it limits, a user who chose 60 Hz) is not an app's wish: the other path.
         check(!Hold.appLowered(60, 60, 0, 120));
         // Already at the rate, or nothing known: nothing to do.
@@ -28,6 +27,10 @@ public class HoldTest {
         check(!Hold.isAppMark(Hold.appMark(165), modes));  // a mode this screen does not have
         // An app asking for the kept rate itself is still inside the range.
         check(120 >= Hold.appMark(120));
+        // The app range has to contain the primary range, or Android 13 and older refuse both. A higher one of the system stays.
+        for (float was : new float[]{0, 60, 120}) check(Hold.primary(was, Hold.appMark(120)) >= Hold.appMark(120));
+        check(Hold.primary(120, Hold.appMark(120)) == 120);
+        check(Hold.primaryAfter(Hold.appMark(120), modes) == 0 && Hold.primaryAfter(120, modes) == 120 && Hold.primaryAfter(60, modes) == 60);
         System.out.println("hold against an app's 60 Hz ok");
     }
 }

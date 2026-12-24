@@ -6,7 +6,8 @@ package local.fg.control;
  * Besides a limit the system sets (heat, a game it limits), an app can take the screen down: a video player asks for 60 Hz
  * to play a 60 fps video. The allowed range then still reaches 120 Hz, but SurfaceFlinger follows the app's wish, and at
  * 60 Hz a 60 fps picture fills every refresh: the interpolation rests. Against that Rate raises the lowest rate apps may ask
- * for to just below the mode it keeps.
+ * for to just below the mode it keeps, and the lowest rate of the primary range with it: up to Android 13 SurfaceFlinger refuses
+ * specs whose app range does not contain the primary range (isPolicyValidLocked), later ones only log an error.
  */
 final class Hold {
     private Hold() {}
@@ -24,6 +25,16 @@ final class Hold {
     static boolean isAppMark(float least, float[] modes) {
         for (float m : modes) if (Math.abs(least - appMark(m)) < 0.01f) return true;
         return false;
+    }
+
+    /** The lowest rate of the primary range while the app mark is `least`. One the system keeps higher stays. */
+    static float primary(float was, float least) {
+        return Math.max(was, least);
+    }
+
+    /** The same after a broker that ended while it kept the rate: ours goes, one the system had set stays. */
+    static float primaryAfter(float is, float[] modes) {
+        return isAppMark(is, modes) ? 0 : is;
     }
 
     /**
