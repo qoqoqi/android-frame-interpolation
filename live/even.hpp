@@ -16,10 +16,11 @@ struct Even {
     struct Slot { int mid, real, from = 0; };
     bool on = true;
     // A new picture in every refresh, not one between two real frames: at 30 fps three of them. For that the real frame waits a
-    // refresh more, as nothing can be shown before it was captured. Up to MORE refreshes a beat; a slower game gets one picture.
+    // refresh more, as nothing can be shown before it was captured. Up to `most` refreshes a beat; a slower game gets one picture.
     bool more = false;
-    static constexpr double MORE = 4.5;
-    bool fills() const { return more && !gaps.empty() && beat() > 2.5 && beat() <= MORE; }
+    double most = 4.5;
+    bool full(double p) const { return more && p > 2.5 && p <= most; }
+    bool fills() const { return !gaps.empty() && full(beat()); }
 
     std::vector<int> gaps;
     size_t at = 0;
@@ -78,7 +79,7 @@ struct Even {
             return {gap == 2 && start < 0 ? 0 : -1, before, start};
         }
         const double p = beat();
-        const bool fill = more && p > 2.5 && p <= MORE;
+        const bool fill = full(p);
         const int half = fill ? int(std::ceil(p - .01)) - 1 : int(p / 2);  // the usual delay of the real frame
         const double least = std::min(0, 1 - half);
         double e = late + p - gap;

@@ -65,6 +65,8 @@ struct Live : Engine {
     int64_t fpsStart = 0;
     std::atomic<int64_t> cycleNow{0};  // the refresh of the screen has changed to this (ns)
     const bool more = std::getenv("FG_MORE");  // a picture for every refresh from a game at 30 to 45 fps (needs the finer plan)
+    const double moreMs = more && std::atof(std::getenv("FG_MORE")) > 1 ? std::atof(std::getenv("FG_MORE")) : 37.5;  // FG_MORE=<ms>: games down to this beat, for tests
+    static constexpr double MOST = 6.5;  // no more pictures than the ring of frames has room for
     Even even;  // which of the refreshes after the lead
     Rest rest;
     // With something new in every refresh no refresh is free: once the system has skipped one, all frames after it are late,
@@ -819,6 +821,7 @@ struct Live : Engine {
             const int gap = int(double(s - stamp) / double(r) + .5);
             // below 15 fps the screen is mostly still: do not hold the new frame back
             even.more = more && !lowLatency && displayTiming && anyTime();
+            even.most = std::min(MOST, moreMs * 1e6 / double(r));  // the same games on every screen: 30 fps is 4 refreshes at 120 Hz, 4.8 at 144
             Even next = even;  // kept if this turns out to be a new picture
 
             const bool useImmediate = lowLatency && !bypass && latency.active && gap <= 12;
@@ -837,7 +840,7 @@ struct Live : Engine {
             level(s, r);
             target = s + tilt + (immediate ? 1 : pace.lead + (interp ? slot.mid : bypass ? 0 : slot.real)) * r;
             // the interpolated pictures: one, or one in every refresh up to the real frame
-            const int mids = interp && !immediate && next.fills() ? slot.real - slot.mid : 1;
+            const int mids = interp && !immediate && next.fills() && anyTime() ? slot.real - slot.mid : 1;
             // Which moment they show: that of their refresh, also where a single one cannot be in the middle (24 and 40 fps).
             const bool any = interp && !immediate && displayTiming && even.on && anyTime();
             const auto moment = [&](int k) { return any ? float(slot.mid + k - slot.from) / float(slot.real - slot.from) : .5f; };
