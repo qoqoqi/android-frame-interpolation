@@ -4,7 +4,7 @@
 
 An app that makes new frames between the frames on the screen of an Android device, without root. A 30 fps game is shown at 60 fps, a 60 fps game at 120 fps. It also works for video, such as YouTube.
 
-This is one person's project. The current version is **0.21**. It is not guaranteed to work on every device.
+This is one person's project. The current version is **0.22**. It is not guaranteed to work on every device.
 
 > [!IMPORTANT]
 > **If you try it, please send feedback.** I only have a few devices to test on, so your reports are the only way to know whether it works on others.
@@ -14,7 +14,7 @@ This is one person's project. The current version is **0.21**. It is not guarant
 
 ![First page of the app](app/guide/app.png)
 
-**The app and the installer are in Korean only up to 0.21.** From the next version on they are in English unless the system is set to Korean. This page gives the Korean label of each button with the English one next to it. The manual is in Korean. If this page and the [Korean README](README.md) differ, the Korean one is newer.
+**The app and the installer are in Korean only up to 0.21.** Since 0.22 they are in English unless the system is set to Korean. This page gives the Korean label of each button with the English one next to it. The manual is in Korean. If this page and the [Korean README](README.md) differ, the Korean one is newer.
 
 ## How to use it
 This is the way with a Windows PC. Without one, see [Installing without a PC](#installing-without-a-pc).
@@ -65,7 +65,7 @@ Automatic connection makes the device ask for permission.
 ### Devices tested
 | Device | Android | Version tested |
 |---|---|---|
-| Retroid Pocket Duo | 16 | 0.21 |
+| Retroid Pocket Duo | 16 | 0.22 |
 | Retroid Pocket Nova | 13 | 0.20.1 beta |
 | Lenovo tablet TB324ZC | 16 | a test build just before 0.9 (nothing later) |
 
@@ -74,14 +74,14 @@ All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been
 ## Good to know
 - **It adds latency.** The app has to wait for the next frame, so the picture is about 30 to 40 ms late (measured with 0.17 on the Retroid Pocket Duo, 60→120: real frames 31 to 32 ms late on average). It does not suit fighting or rhythm games.
 - **Fast objects may look smeared or doubled around the edges.** When the scene changes suddenly, the two scenes may mix for a moment. 0.10 reduced this, but it remains in dark and soft pictures. 0.16 reduced doubled still captions and HUD text.
-- **Experimental features are together under 실험실 (Lab)** from the next version on; up to 0.21 they are under 화질 (Picture). All are off at first and each has its own switch. The app turns off what cannot be used together. They have not been checked enough in real games, so please tell me how they went.
+- **Experimental features are together under 실험실 (Lab)** since 0.22; up to 0.21 they are under 화질 (Picture). All are off at first and each has its own switch. The app turns off what cannot be used together. They have not been checked enough in real games, so please tell me how they went.
 
 | When | Turn on | Note |
 |---|---|---|
 | Outlines of moving objects break up | **새 보간 방식** (New method, since 0.21) | Also took 25 to 30 % less GPU time for interpolation with test patterns. Better left off where the same pattern repeats, such as wire mesh or tiles. [Details](docs/QUALITY_SEARCH.md) (Korean) |
-| You want a 30 fps game at 120 fps | **30fps 게임을 120fps로** (30 fps games to 120 fps, next version) | Turns the new method on as well. Controls respond about 8 ms later. |
+| You want a 30 fps game at 120 fps | **30fps 게임을 120fps로** (30 fps games to 120 fps, since 0.22) | Turns the new method on as well. Controls respond about 8 ms later. |
 | You want interpolation to use less GPU | **VRS로 그리기** (Draw with VRS) and **움직임 탐색 줄이기** (Shorter motion search). In 0.20 and 0.21 both are one switch, GPU 절약 | With both on, GPU time fell by 15 to 19 % with test patterns. Neither is used together with the new method. Outlines of fast objects may get a little rougher. [Details](docs/GPU_SAVER.md) (Korean) |
-| The frame rate does not double on a device with a large screen | **해상도 줄여 처리** (Reduced size, next version) | The picture gets a little softer and the GPU load drops. Not yet checked on a tablet. |
+| The frame rate does not double on a device with a large screen | **해상도 줄여 처리** (Reduced size, since 0.22) | The picture gets a little softer and the GPU load drops. Not yet checked on a tablet. |
 | Fixed HUD or text looks torn | **HUD 보호** (HUD protection, since 0.18.5) | May flicker in some games. Took about 0.23 ms more GPU time per frame on the Duo. The new method has something similar built in, so the two are not used together. |
 
 - **Battery use and heat may go up.** How much has not been measured.
