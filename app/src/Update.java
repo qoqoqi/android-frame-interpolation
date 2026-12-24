@@ -30,12 +30,9 @@ public class Update extends JobService {
     private static final long APPROVAL_WINDOW = 10 * 60 * 1000L;
     private static volatile long waitingUntil;
 
+    /** The system asked and nobody has answered yet. Its window can be out of reach by now (it is not in recents), so this only changes what the button says. */
     static boolean waiting() {
         return android.os.SystemClock.elapsedRealtime() < waitingUntil;
-    }
-
-    static boolean protectSession(boolean active, boolean sealed, long age) {
-        return active || (sealed && age >= 0 && age < APPROVAL_WINDOW);
     }
     static volatile String problem = "";
 
@@ -123,22 +120,22 @@ public class Update extends JobService {
     static void install(Context c) {
         final String v = newest(c);
         synchronized (Update.class) {
-            if (busy || waiting() || v == null) return;
+            if (busy || v == null) return;
             busy = true;
+            waitingUntil = 0;
         }
         problem = "";
         final PackageInstaller all = c.getPackageManager().getPackageInstaller();
         int id = -1;
         try {
-            // The process may have restarted while the system confirmation screen was open.
             for (PackageInstaller.SessionInfo x : all.getMySessions()) {
                 if (!Broker.PKG.equals(x.getAppPackageName())) continue;
-                long age = System.currentTimeMillis() - x.getCreatedMillis();
-                if (protectSession(x.isActive(), x.isSealed(), age)) {
-                    problem = t("이전 설치 요청이 진행 중입니다. 설치 창을 확인하고 잠시 후 다시 시도하세요.", "An earlier installation is still in progress. Check the install window and try again in a moment.");
+                if (x.isActive()) {  // being installed right now; one that only waits for the answer is not active
+                    problem = t("설치하고 있습니다. 잠시 뒤에도 그대로면 다시 누르세요.", "Installing. If nothing changes in a while, press again.");
                     busy = false;
                     return;
                 }
+                Link.prefs.edit().remove(SESSION).apply();  // so that Result does not take the end of this one for news of the next
                 all.abandonSession(x.getSessionId());
             }
             final HttpURLConnection h = open(RELEASES + "download/v" + v + "/frame-interpolation-" + v + ".apk");

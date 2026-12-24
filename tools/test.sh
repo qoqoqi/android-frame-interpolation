@@ -151,7 +151,7 @@ javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Session.java app/
 java -cp out/test/classes local.fg.control.SessionTest
 echo "== update"
 # Update.java needs android.jar to compile, which this script must not require. Its pure logic
-# (version parsing/comparison, session protection) is what UpdateTest checks, so compile it against
+# (version parsing/comparison) is what UpdateTest checks, so compile it against
 # minimal stubs of the Android classes it names. The real build (app/build.py) also runs this test
 # against the real android.jar.
 python3 - <<'PY'

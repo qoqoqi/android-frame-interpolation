@@ -6,10 +6,6 @@ public class UpdateTest {
     }
 
     public static void main(String[] a) {
-        is(Update.protectSession(true, false, 3600000), true);
-        is(Update.protectSession(false, true, 599999), true);
-        is(Update.protectSession(false, true, 600000), false);
-        is(Update.protectSession(false, false, 0), false);
         final String at = "https://github.com/x/y/releases/tag/";
         is(Update.version(at + "v0.11"), "0.11");
         is(Update.version(at + "v1.2.3"), "1.2.3");
