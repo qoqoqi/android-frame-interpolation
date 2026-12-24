@@ -24,7 +24,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.TreeMap;
 
-/** Pick the apps in which interpolation turns on by itself. */
+/** Pick the apps in which interpolation turns on by itself, and which of them get BFI (black frames) instead. */
 public class GamesActivity extends Activity {
     private static final class App {
         String pkg, name;
@@ -33,13 +33,14 @@ public class GamesActivity extends Activity {
     }
 
     private final List<App> apps = new ArrayList<>();
-    private Set<String> chosen;
+    private Set<String> chosen, bfi;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Ui.window(this);
         chosen = Link.games();
+        bfi = Link.bfiGames();
         PackageManager pm = getPackageManager();
         TreeMap<String, App> all = new TreeMap<>();
         for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
@@ -63,7 +64,7 @@ public class GamesActivity extends Activity {
         top.setPadding(p, p / 2, p, p / 2);
         final LinearLayout words = Ui.column(this);
         Ui.heading(this, words, t("보간을 켤 게임", "Games to interpolate"));
-        Ui.note(this, words, t("고른 앱과 게임이 위에 있습니다. 에뮬레이터 게임은 에뮬레이터 앱을 고르세요.", "Chosen apps and games are at the top. For emulated games, choose the emulator app."), 2);
+        Ui.note(this, words, t("눌러서 보간, BFI(검은 프레임), 끄기를 바꿉니다. 고른 앱과 게임이 위에 있습니다. 에뮬레이터 게임은 에뮬레이터 앱을 고르세요.", "Tap to switch between interpolation, BFI (black frames) and off. Chosen apps and games are at the top. For emulated games, choose the emulator app."), 2);
         top.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         final Button done = Ui.button(this, top, t("완료", "Done"), true);
         ((LinearLayout.LayoutParams) done.getLayoutParams()).leftMargin = p;
@@ -75,12 +76,21 @@ public class GamesActivity extends Activity {
         list.setAdapter(new Rows());
         list.setOnItemClickListener((l, v, i, id) -> {
             final String k = apps.get(i).pkg;
-            if (!chosen.remove(k)) chosen.add(k);
+            if (!chosen.contains(k)) chosen.add(k);          // off -> interpolation
+            else if (!bfi.remove(k)) bfi.add(k);             // interpolation -> BFI
+            else chosen.remove(k);                           // BFI -> off
             ((CheckedTextView) v).setChecked(chosen.contains(k));
+            ((CheckedTextView) v).setText(label(apps.get(i)));
             Link.games(chosen);
+            Link.bfiGames(bfi);
         });
         col.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(col);
+    }
+
+    private CharSequence label(App a) {
+        final String how = !chosen.contains(a.pkg) ? "" : bfi.contains(a.pkg) ? "BFI" : t("보간", "Interpolation");
+        return Ui.two(a.name, how.isEmpty() ? a.game ? t("게임", "Game") : "" : a.game ? how + " · " + t("게임", "Game") : how);
     }
 
     private final class Rows extends BaseAdapter {
@@ -108,7 +118,7 @@ public class GamesActivity extends Activity {
             v.setTextColor(Ui.TEXT);
             v.setTextSize(16);
             v.setCheckMarkTintList(Ui.tint());
-            v.setText(Ui.two(a.name, a.game ? t("게임", "Game") : ""));
+            v.setText(label(a));
             v.setChecked(chosen.contains(a.pkg));
             return v;
         }

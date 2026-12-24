@@ -235,6 +235,16 @@ final class Link {
         send();
     }
 
+    /** Of the chosen games, the ones that get BFI (black frames) instead of interpolation. */
+    static Set<String> bfiGames() {
+        return new HashSet<>(prefs.getStringSet("bfiGames", new HashSet<>()));
+    }
+
+    static void bfiGames(Set<String> g) {
+        prefs.edit().putStringSet("bfiGames", new HashSet<>(g)).apply();
+        send();
+    }
+
     static void send() {
         Bundle b = new Bundle();
         b.putInt("mode", mode());
@@ -244,6 +254,7 @@ final class Link {
         b.putBoolean("hold", hold());
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
+        b.putStringArrayList("bfiGames", new ArrayList<>(bfiGames()));
         SEND.execute(() -> call(Broker.SET, b));
     }
 

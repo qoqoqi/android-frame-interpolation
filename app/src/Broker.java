@@ -60,6 +60,7 @@ public class Broker extends Binder {
     int handleW, handleH;   // the screen it was last shown for
     String place = "";
     List<String> games = new ArrayList<>();
+    List<String> bfiGames = new ArrayList<>();  // of the chosen games, the ones that get black frames instead of interpolation
 
     // running
     final ChildSlot<java.lang.Process> slot = new ChildSlot<>();
@@ -282,9 +283,12 @@ public class Broker extends Binder {
         }
         games = b.getStringArrayList("games");
         if (games == null) games = new ArrayList<>();
+        final List<String> bfi = b.getStringArrayList("bfiGames");
+        final boolean bfiChanged = bfi != null && !new java.util.HashSet<>(bfi).equals(new java.util.HashSet<>(bfiGames));
+        if (bfi != null) bfiGames = bfi;
         gaveUp = false;  // the crash count keeps its minute: changing a setting is a retry, not a clean slate
         message = "";
-        if (restart) kill();
+        if (restart || bfiChanged) kill();  // which games get black frames is read when the interpolation starts
         away = 2;  // no grace when the user changes something
         update();
         hud();
@@ -480,11 +484,18 @@ public class Broker extends Binder {
         }
     }
 
+    /** Whether the app in front gets black frames instead of interpolation: per chosen game, or the lab switch when always on. */
+    boolean bfiNow() {
+        return mode == GAMES ? bfiGames.contains(foreground) : options.bfi;
+    }
+
     void start() throws Exception {
         ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", "low".equals(options.lead) ? "auto" : options.lead, "interp-watch").redirectErrorStream(true);
         p.environment().put("CLASSPATH", apk);
         p.environment().put("FG_FPS", "1");
         p.environment().putAll(options.environment());
+        if (bfiNow()) p.environment().put("FG_BFI", "1");
+        else p.environment().remove("FG_BFI");
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
         // ("1,FG_NOREST": also this setting of Live, see docs/FLAGS.md)
         final String[] debug = ((String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log")).split(",");

@@ -47,7 +47,8 @@ struct Live : Engine {
     Work spare;  // the plan not in use
     bool seed = false;  // the newest frame has no brightness in the images of this plan yet
     static constexpr int EARLY = 2;  // up to this lead, frames are sent before the capture is checked
-    const bool lowLatency = std::getenv("FG_LOW_LATENCY") != nullptr;
+    const bool bfi = std::getenv("FG_BFI") != nullptr;  // black pictures where the interpolated ones would go; nothing is searched
+    const bool lowLatency = !bfi && std::getenv("FG_LOW_LATENCY") != nullptr;  // its FIFO presents are planned for interpolation
     Latency latency;
     bool immediate = false;
     int fifoFrames = 0, fifoGaps = 0, fifoMisses = 0;
@@ -528,12 +529,19 @@ struct Live : Engine {
         std::printf("%s\n", id ? "light" : "normal");
     }
 
+    // The picture between two real ones: interpolated, or black with BFI (then no search runs for it).
+    void showMid() {
+        black = bfi;
+        show(!bfi);
+        black = false;
+    }
+
     // The interpolated frame and the real one after it, `toReal` later.
     void pair(int64_t toReal) {
         // A prepared frame may still own an image when we missed the early path.
         if (acquireLimit < (held ? 3u : 2u)) {
             real = false;
-            show(true);
+            showMid();
             target += toReal;
             real = true;
             return show(false);
@@ -545,8 +553,10 @@ struct Live : Engine {
             idx[n] = window(f);
             if (idx[n] == NO_IMAGE) break;
             head = (head + 1) % RING;
-            motion(f, nullptr, !n);
+            motion(f, nullptr, !n && !bfi);
+            black = bfi && !n;
             draw(f, idx[n]);
+            black = false;
             add(f, idx[n]);
         }
         if (n) submit();
@@ -570,7 +580,9 @@ struct Live : Engine {
         motion(f, nullptr, false);
         f.timed = f.again = true;
         real = false;
+        black = bfi;  // not reached with BFI (more is off then), but a black picture is the safe one here
         draw(f, idx);
+        black = false;
         send(f, idx);
     }
 
@@ -671,10 +683,10 @@ struct Live : Engine {
         const double el = double(now() - windowStart) / 1e9;
         if (el < 5) return;
         std::printf("STAT rest=%d light=%d eased=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
-                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d coarse=%d\n",
+                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d coarse=%d bfi=%d\n",
                     int(rest.state != Rest::WORK), id, eased, pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
                     pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp), worse,
-                    int(immediate), fifoFrames, fifoGaps, fifoMisses, int(!fbCoarse.empty() && fits(*synth)));
+                    int(immediate), fifoFrames, fifoGaps, fifoMisses, int(!fbCoarse.empty() && fits(*synth)), int(bfi));
         std::fflush(stdout);
         clear();
     }
@@ -787,8 +799,8 @@ struct Live : Engine {
             if (!n || !(importFd ? latest(&in, &fd) : AImageReader_acquireLatestImage(reader, &in) == AMEDIA_OK)) {
                 // A prepared frame owns an acquired image across captures.
                 // The low-latency path can reconnect the producer at a capture.
-                const bool ahead = !lowLatency && acquireLimit >= 2 && have && !bypass &&
-                    pace.lead <= EARLY && rest.state == Rest::WORK;
+                const bool ahead = !bfi && !lowLatency && acquireLimit >= 2 && have && !bypass &&
+                    pace.lead <= EARLY && rest.state == Rest::WORK;  // a black picture needs no search recorded ahead
                 if (ahead) prepare();
                 report();
                 if (pending) continue;
@@ -817,7 +829,7 @@ struct Live : Engine {
             const int64_t at = seenAt = now();
             const int gap = int(double(s - stamp) / double(r) + .5);
             // below 15 fps the screen is mostly still: do not hold the new frame back
-            even.more = more && !lowLatency && displayTiming && anyTime();
+            even.more = more && !bfi && !lowLatency && displayTiming && anyTime();  // a black picture in every refresh would leave the real one a refresh in four
             even.most = std::min(MOST, moreMs * 1e6 / double(r));  // the same games on every screen: 30 fps is 4 refreshes at 120 Hz, 4.8 at 144
             Even next = even;  // kept if this turns out to be a new picture
 
@@ -866,7 +878,7 @@ struct Live : Engine {
             bool motionSent = false;  // this capture's pair ran the motion pass, so its scene-cut flag is to be copied
             if (early) {
                 resolveCut();  // before this pair is submitted, prepared frame or not: recording order is not execution order
-                motionSent = true;
+                motionSent = !bfi;  // a black picture runs no motion pass, so there is no scene-cut flag to copy
                 const int64_t before = stamp;
                 stamp = s;
                 real = false;
@@ -878,7 +890,7 @@ struct Live : Engine {
                     draw(ring[RING], heldIdx);
                     send(ring[RING], heldIdx);
                 } else {
-                    show(true);
+                    showMid();
                 }
                 cur ^= 1;
                 stamp = before;
@@ -935,13 +947,13 @@ struct Live : Engine {
                 if (mids > 1) {
                     const int64_t last = target + toReal;
                     real = false;
-                    show(true);
+                    showMid();
                     for (int k = 1; k < mids; ++k) target += r, when = moment(k), again();
                     target = last;
                     real = true;
                     show(false);
                 } else pair(toReal);
-                motionSent = true;
+                motionSent = !bfi;
             }
             real = true;
             if (early || !interp || skipping) show(false);

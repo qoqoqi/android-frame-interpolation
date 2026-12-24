@@ -83,6 +83,7 @@ All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been
 | You want interpolation to use less GPU | **VRS로 그리기** (Draw with VRS) and **움직임 탐색 줄이기** (Shorter motion search). In 0.20 and 0.21 both are one switch, GPU 절약 | With both on, GPU time fell by 15 to 19 % with test patterns. Neither is used together with the new method. Outlines of fast objects may get a little rougher. [Details](docs/GPU_SAVER.md) (Korean) |
 | The frame rate does not double on a device with a large screen | **해상도 줄여 처리** (Reduced size, since 0.22) | The picture gets a little softer and the GPU load drops. Not yet checked on a tablet. |
 | Fixed HUD or text looks torn | **HUD 보호** (HUD protection, since 0.18.5) | May flicker in some games. Took about 0.23 ms more GPU time per frame on the Duo. The new method has something similar built in, so the two are not used together. |
+| You want less afterimage instead of interpolation | **BFI (검은 프레임)** (BFI (black frames), from the next version) | Puts a black picture where the interpolated one would go, so 60 fps games leave less afterimage on a 120 Hz screen. The picture gets about half as bright and may flicker. With Chosen games you can pick interpolation, BFI or off for each app in the game list. Not yet checked on a device. |
 
 - **Battery use and heat may go up.** How much has not been measured.
 - **Better not use it in online games.** Depending on their rules you could be penalised.

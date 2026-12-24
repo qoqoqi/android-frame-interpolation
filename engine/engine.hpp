@@ -136,6 +136,7 @@ struct Engine : Work {
     float when = .5f;  // which moment between the two frames to draw (0 to 1); only a plan with `mid` can do others than the middle
     int marks = 0;  // white squares at the top left
     bool bar = false;
+    bool black = false;  // draw() shows a black picture instead (BFI): no pipeline, the marks and what is above still go on
     std::function<std::vector<uint8_t>(const std::string&)> load;
 
     virtual ~Engine() = default;
@@ -1168,7 +1169,7 @@ struct Engine : Work {
         sync(f.render, true);
         const int t = off ? 0 : turn;
         const VkExtent2D ext = off ? VkExtent2D{uint32_t(W), uint32_t(H)} : ex, full = off ? ext : upright();  // off is plan-sized, not window-sized
-        const VkFramebuffer tiles = !f.timed || !fits(*synth) ? VK_NULL_HANDLE : off ? offCoarse : idx < fbCoarse.size() ? fbCoarse[idx] : VK_NULL_HANDLE;
+        const VkFramebuffer tiles = black || !f.timed || !fits(*synth) ? VK_NULL_HANDLE : off ? offCoarse : idx < fbCoarse.size() ? fbCoarse[idx] : VK_NULL_HANDLE;
         if (tiles) {
             const VkDescriptorImageInfo ri{VK_NULL_HANDLE, rate.view, VK_IMAGE_LAYOUT_GENERAL};
             w.dstBinding = NT;
@@ -1201,19 +1202,21 @@ struct Engine : Work {
             if (!rect.empty()) vkCmdClearAttachments(f.render, 1, &a, uint32_t(rect.size()), rect.data());
             rect.clear();
         };
-        if (x || y) rect.push_back({{{0, 0}, ext}, 0, 1});
+        if (black || x || y) rect.push_back({{{0, 0}, ext}, 0, 1});
         clear(0);
         const VkRect2D sc2 = turned({{x, y}, {uint32_t(vw), uint32_t(vh)}}, full, t);
         const VkViewport vp{float(sc2.offset.x), float(sc2.offset.y), float(sc2.extent.width), float(sc2.extent.height), 0, 1};
-        vkCmdSetViewport(f.render, 0, 1, &vp);
+        vkCmdSetViewport(f.render, 0, 1, &vp);  // also for a black picture: what is drawn above it needs them set
         vkCmdSetScissor(f.render, 0, 1, &sc2);
-        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, tiles ? drawCoarse : f.timed ? (drawOwn && kernels[size_t(synth->kernel)] != "synth" ? drawOwn : drawMid) : drawReal);
-        vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
-        int32_t pc[32];
-        std::copy(synth->pc, synth->pc + 32, pc);
-        if (anyTime()) std::memcpy(pc + 20, &when, 4);
-        vkCmdPushConstants(f.render, pl, STAGES, 0, 128, pc);
-        vkCmdDraw(f.render, 3, 1, 0, uint32_t(t));
+        if (!black) {
+            vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, tiles ? drawCoarse : f.timed ? (drawOwn && kernels[size_t(synth->kernel)] != "synth" ? drawOwn : drawMid) : drawReal);
+            vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
+            int32_t pc[32];
+            std::copy(synth->pc, synth->pc + 32, pc);
+            if (anyTime()) std::memcpy(pc + 20, &when, 4);
+            vkCmdPushConstants(f.render, pl, STAGES, 0, 128, pc);
+            vkCmdDraw(f.render, 3, 1, 0, uint32_t(t));
+        }
         for (int k = 0; k < marks; ++k) rect.push_back({turned({{32 + 36 * k, 32}, {24, 24}}, full, t), 0, 1});
         if (bar) rect.push_back({turned({{32, 68}, {24, 8}}, full, t), 0, 1});
         clear(1);

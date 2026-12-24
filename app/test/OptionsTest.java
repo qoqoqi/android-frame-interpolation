@@ -30,12 +30,14 @@ public class OptionsTest {
             for (int k = 0; k < n; ++k) if ((mask >> k & 1) != 0) on.add(Options.KEYS[k]);
             final Options o = new Options(lead, on::contains);
             final String at = lead + " " + on;
-            // as the broker decided it in 0.21, written out
-            final boolean light = on.contains("light"), f = on.contains("fine"), hud = on.contains("hud"), save = on.contains("save"), vrs = on.contains("vrs"), low = lead.equals("low");
-            check(Arrays.equals(o.plan(1280, 720), f && !light ? fine : usual[(light ? 1 : 0) + (hud ? 2 : 0) + (save ? 4 : 0)]), "plan: " + at);
+            // as the broker decided it in 0.21, written out; BFI puts a black picture where the interpolated one would go,
+            // so the method and its extras do not apply while it is on, as with the light mode
+            final boolean light = on.contains("light"), f = on.contains("fine"), hud = on.contains("hud"), save = on.contains("save"), vrs = on.contains("vrs"), low = lead.equals("low"), bfi = on.contains("bfi");
+            check(Arrays.equals(o.plan(1280, 720), f && !light && !bfi ? fine : usual[(light ? 1 : 0) + (hud && !bfi ? 2 : 0) + (save && !bfi ? 4 : 0)]), "plan: " + at);
             final Map<String, String> e = o.environment();
-            check(e.containsKey("FG_COARSE") == (vrs && !light && !f), "coarse: " + at);
-            check(e.containsKey("FG_MORE") == (on.contains("more") && f && on.contains("even") && !light && !low), "more: " + at);  // Live ignored it with low latency
+            check(e.containsKey("FG_COARSE") == (vrs && !light && !f && !bfi), "coarse: " + at);
+            check(e.containsKey("FG_MORE") == (on.contains("more") && f && on.contains("even") && !light && !low && !bfi), "more: " + at);  // Live ignored it with low latency
+            check(e.containsKey("FG_BFI") == bfi && o.bfi == bfi, "bfi: " + at);
             check(e.containsKey("FG_LOW_LATENCY") == low && e.containsKey("FG_NOMARKS") != on.contains("marks"), at);
             check(e.containsKey("FG_UNEVEN") != on.contains("even") && e.containsKey("FG_KEEPBAR") != on.contains("bar"), at);
             check((o.size(1920, 1080)[0] == 1440) == on.contains("small"), "size: " + at);
@@ -47,21 +49,23 @@ public class OptionsTest {
                 final Set<String> now = new HashSet<>(on);
                 apply(now, Options.since021(on::contains));
                 final Options q = new Options(lead, now::contains);
-                check(Arrays.equals(q.plan(1280, 720), o.plan(1280, 720)) && q.more == o.more && q.vrs == (save && !hud && !f && !light) && calm(now), "since 0.21: " + at);
+                check(Arrays.equals(q.plan(1280, 720), o.plan(1280, 720)) && q.more == o.more && q.vrs == (save && !hud && !f && !light && !bfi) && calm(now), "since 0.21: " + at);
             }
             // whatever is pressed, it applies, and still nothing hides another
-            if (calm(on)) for (String key : new String[]{"small", "fine", "hud", "save", "vrs", "more", "even"}) for (boolean to : new boolean[]{false, true}) {
+            if (calm(on)) for (String key : new String[]{"small", "fine", "hud", "save", "vrs", "more", "even", "bfi"}) for (boolean to : new boolean[]{false, true}) {
                 final Set<String> next = new HashSet<>(on);
                 apply(next, Options.with(key, to, on::contains));
                 check(calm(next) && next.contains(key) == to && next.contains("small") == (key.equals("small") ? to : on.contains("small")), key + " " + to + ": " + at);
             }
         }
         final Options none = new Options("nonsense", Options::initial);
-        check(none.lead.equals("auto") && none.even && none.bar && !none.marks && !none.light, "initial");
+        check(none.lead.equals("auto") && none.even && none.bar && !none.marks && !none.light && !none.bfi, "initial");
         for (String k : Options.LAB) check(!Options.initial(k) && Arrays.asList(Options.KEYS).contains(k), k);
         // a choice that does not apply must not restart the interpolation; one that does must
         final Options a = new Options("auto", Set.of("fine")::contains);
         check(a.same(new Options("auto", Set.of("fine", "hud", "save")::contains)) && !a.same(new Options("auto", Set.of("fine", "more", "even")::contains)), "restart");
+        final Options b = new Options("auto", Set.of("bfi")::contains);
+        check(b.same(new Options("auto", Set.of("bfi", "fine", "hud", "more", "even")::contains)) && !b.same(a), "bfi restart");
         System.out.println((3 << n) + " combinations of the options ok");
     }
 }
