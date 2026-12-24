@@ -90,6 +90,20 @@ All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been
 - **If only the wallpaper is black after leaving a game,** turn off **제스처 바 숨기기** (Hide the gesture bar) under **화질**. This was reported to happen now and then on the AYN Odin3 (#30). Opening and closing any app brings the wallpaper back.
 - Some banking apps and games may refuse to run while USB debugging is on.
 
+### How the usual method and the new method differ
+Both compare two frames in a row, find where things moved and make the picture in between. They differ in how they search and how they draw.
+
+| | Usual method (default) | New method (Lab) |
+|---|---|---|
+| Finding motion | By brightness | By colour as well; searches small pictures, then picks the values that fit best |
+| Better at | Repeating patterns such as wire mesh or tiles | Outlines of moving objects, fixed text and HUD |
+| Weaker at | Outlines break up and look doubled more often | Repeating patterns. Misses a scene change a little more often |
+| Works together with | HUD protection, Draw with VRS, Shorter motion search | 30 fps games to 120 fps |
+| Picture quality (PSNR, higher is better) | 28.2 dB | 29.2 dB |
+| GPU time for one interpolation | Duo 4.34 ms, Nova 2.80 ms | Duo 3.03 ms, Nova 2.11 ms |
+
+Quality was measured on a PC with footage of five games, GPU time on the devices with test patterns (60 to 120 fps), both with the 0.20.1 beta. These are not comparisons in real games. Very thin objects can break up with both. If outlines break up or the GPU is short, try the new method; if floor or wall patterns seem to wobble, turn it off. [Details](docs/QUALITY_SEARCH.md) (Korean)
+
 ## Permissions and privacy
 - The app uses adb (USB debugging) rights to read the screen and to show the interpolated picture. **The picture is only processed on the device. It is not stored or sent.**
 - To use the app without a PC after a restart you can register it for automatic connection. The app then holds a key that can do everything adb can do, and the permission to change system settings, which it uses to turn wireless debugging on and off. Registering is optional and can be undone in the app. If the app were ever compromised, this key would be too, so keep that in mind when you decide.
