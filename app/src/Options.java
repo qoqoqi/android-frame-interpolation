@@ -10,7 +10,7 @@ import java.util.function.Predicate;
  * interpolation from it and the app greys out what it says does not apply. No Android here, so OptionsTest goes through every combination.
  *
  * The light mode goes before the method, the method before its own extras: HUD protection, the shorter search and VRS belong to the usual
- * method (the finer one draws so little that VRS costs more than it saves: docs/GPU_SAVER.md), a picture for every refresh to the finer one. The app keeps such choices from clashing (with()), so that each can have a
+ * method (the finer one draws so little that VRS costs more than it saves: docs/GPU_SAVER.md), a picture for every refresh to the finer one, and only at an even pace. The app keeps such choices from clashing (with()), so that each can have a
  * switch of its own. What does not apply because of the light or the low latency mode stays chosen, for when it does again.
  */
 final class Options {
@@ -27,13 +27,13 @@ final class Options {
     Options(String lead, Predicate<String> chosen) {
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
         light = chosen.test("light");
+        even = chosen.test("even");
         small = chosen.test("small");
         fine = chosen.test("fine") && !light;
         hud = chosen.test("hud") && !light && !fine;
         save = chosen.test("save") && !light && !fine;
         vrs = chosen.test("vrs") && !light && !fine;
-        more = chosen.test("more") && fine && !this.lead.equals("low");
-        even = chosen.test("even");
+        more = chosen.test("more") && fine && even && !this.lead.equals("low");
         bar = chosen.test("bar");
         marks = chosen.test("marks");
     }
@@ -51,8 +51,11 @@ final class Options {
             e.put("hud", false);
             e.put("save", false);
             e.put("vrs", false);
+            if (key.equals("more")) e.put("even", true);
         } else if (on && (key.equals("hud") || key.equals("save") || key.equals("vrs")) || !on && key.equals("fine")) {
             e.put("fine", false);
+            e.put("more", false);
+        } else if (!on && key.equals("even")) {
             e.put("more", false);
         }
         e.put(key, on);
@@ -63,7 +66,7 @@ final class Options {
     /** Choices made up to 0.21, where some hid others and VRS came with the saver, as the ones that had an effect. */
     static Map<String, Boolean> since021(Predicate<String> chosen) {
         final boolean fine = chosen.test("fine"), save = chosen.test("save") && !fine, hud = chosen.test("hud") && !fine;
-        return Map.of("hud", hud, "save", save, "vrs", save && !hud, "more", chosen.test("more") && fine);
+        return Map.of("hud", hud, "save", save, "vrs", save && !hud, "more", chosen.test("more") && fine && chosen.test("even"));
     }
 
     /** The size the interpolation works at, for a screen of w x h. */

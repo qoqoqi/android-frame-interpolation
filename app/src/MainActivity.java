@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     // lab
     private final Map<String, Switch> lab = new HashMap<>();  // by the names in Options.LAB
     private TextView labOff;
+    private Switch even;  // on the picture page, but one of the experiments needs it
     private Button leave;
     // connection
     private Ui.Row[] rows;
@@ -356,7 +357,7 @@ public class MainActivity extends Activity {
             Link.pace(id == PACE + 2, id == PACE + 1);
             refresh();
         });
-        toggle(in, t("간격 고르게", "Even spacing"), t("게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.", "Shows frames at a steady pace even when the game delivers them unevenly. Only then does latency grow, by up to 8 ms (at 120 Hz)."), "even", Link.chosen("even"));
+        even = toggle(in, t("간격 고르게", "Even spacing"), t("게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.", "Shows frames at a steady pace even when the game delivers them unevenly. Only then does latency grow, by up to 8 ms (at 120 Hz)."), "even", Link.chosen("even"));
         Ui.section(this, in, t("부담", "Load"));
         toggle(in, t("가벼운 처리", "Light processing"), t("GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다. 켜면 실험실에서는 해상도 줄여 처리만 적용됩니다.", "Always lowers the GPU load. The picture gets a little worse. Even when this is off, the app switches to light processing for a moment when frames fall behind. While it is on, only Reduced size works in the Lab."), "light", Link.chosen("light"));
         Ui.section(this, in, t("화면", "Screen"));
@@ -372,7 +373,7 @@ public class MainActivity extends Activity {
         labOff = Ui.note(this, in, "", 4);
         labOff.setTextColor(Ui.WARN);
         experiment(in, "fine", t("새 보간 방식", "New method"), t("움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 끄는 편이 나을 수 있습니다.", "Keeps the outlines of moving objects and fixed text cleaner and uses a little less GPU. Very thin objects or repeating patterns may look better with it off."));
-        experiment(in, "more", t("30fps 게임을 120fps로", "30 fps games to 120 fps"), t("30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 새 보간 방식이 필요해서 함께 켜집니다.", "Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs the New method, which is turned on with it."));
+        experiment(in, "more", t("30fps 게임을 120fps로", "30 fps games to 120 fps"), t("30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 새 보간 방식과 간격 고르게가 필요해서 함께 켜집니다.", "Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs the New method and Even spacing, which are turned on with it."));
         experiment(in, "vrs", t("VRS로 그리기", "Draw with VRS"), t("고운 무늬가 없는 곳은 픽셀 몇 개를 한 번에 그려 GPU를 덜 씁니다. VRS를 지원하지 않는 기기에서는 달라지지 않습니다. 새 보간 방식에서는 이득이 없어 함께 켜지지 않습니다.", "Draws several pixels at once where there is no fine detail, to use less GPU. Changes nothing on devices without VRS support. Saves nothing with the New method, so the two are not used together."));
         experiment(in, "small", t("해상도 줄여 처리", "Reduced size"), t("화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.", "Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double."));
         experiment(in, "save", t("움직임 탐색 줄이기", "Shorter motion search"), t("움직임을 덜 꼼꼼히 찾아 GPU를 덜 씁니다. 빠르게 움직이는 물체의 윤곽이 조금 거칠어질 수 있습니다. 새 보간 방식과는 함께 쓸 수 없습니다.", "Looks for motion less thoroughly to use less GPU. The outlines of fast objects may get a little rougher. Cannot be used together with the New method."));
@@ -389,15 +390,20 @@ public class MainActivity extends Activity {
         lab.put(key, w);
         w.setOnCheckedChangeListener((v, c) -> {
             if (filling) return;
-            final StringBuilder on = new StringBuilder(), off = new StringBuilder();
-            for (Map.Entry<String, Boolean> e : Link.experiment(key, c).entrySet()) {
-                final StringBuilder b = e.getValue() ? on : off;
-                b.append(b.length() == 0 ? "" : ", ").append(lab.get(e.getKey()).getText().toString().split("\n")[0]);
-            }
-            if (on.length() + off.length() > 0) Toast.makeText(this, (on.length() > 0 ? t("함께 켬: ", "Also turned on: ") + on : "") + (on.length() > 0 && off.length() > 0 ? "\n" : "")
-                    + (off.length() > 0 ? t("함께 끔: ", "Also turned off: ") + off : ""), Toast.LENGTH_LONG).show();
+            choose(key, c);
             refresh();
         });
+    }
+
+    /** Turns a choice on or off that others depend on, and says which of them changed with it. */
+    private void choose(String key, boolean v) {
+        final StringBuilder on = new StringBuilder(), off = new StringBuilder();
+        for (Map.Entry<String, Boolean> e : Link.experiment(key, v).entrySet()) {
+            final StringBuilder b = e.getValue() ? on : off;
+            b.append(b.length() == 0 ? "" : ", ").append((e.getKey().equals("even") ? even : lab.get(e.getKey())).getText().toString().split("\n")[0]);
+        }
+        if (on.length() + off.length() > 0) Toast.makeText(this, (on.length() > 0 ? t("함께 켬: ", "Also turned on: ") + on : "") + (on.length() > 0 && off.length() > 0 ? "\n" : "")
+                + (off.length() > 0 ? t("함께 끔: ", "Also turned off: ") + off : ""), Toast.LENGTH_LONG).show();
     }
 
     // ---- connection ----
@@ -558,7 +564,8 @@ public class MainActivity extends Activity {
         final Switch w = Ui.toggle(this, into, s, about, on);
         w.setOnCheckedChangeListener((v, c) -> {
             if (filling) return;
-            Link.set(key, c);
+            if (key.equals("even")) choose(key, c);
+            else Link.set(key, c);
             refresh();
         });
         return w;
@@ -600,6 +607,7 @@ public class MainActivity extends Activity {
         pace.check(PACE + (Link.stable() ? 2 : Link.lowLatency() ? 1 : 0));
         auto.setChecked(known && !again && Link.auto());
         for (Map.Entry<String, Switch> e : lab.entrySet()) e.getValue().setChecked(Link.chosen(e.getKey()));
+        even.setChecked(Link.chosen("even"));
         filling = false;
 
         // home
@@ -654,7 +662,8 @@ public class MainActivity extends Activity {
         final Options now = Link.options();
         final boolean low = now.lead.equals("low");
         for (Map.Entry<String, Switch> e : lab.entrySet()) Ui.counts(e.getValue(), e.getKey().equals("small") || !now.light && !(low && e.getKey().equals("more")));
-        final String off = now.light ? t("화질의 가벼운 처리가 켜져 있어 해상도 줄여 처리만 적용됩니다.", "Light processing is on under Picture, so only Reduced size works.") : low ? t("저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다.", "In Low latency mode, 30 fps games are not brought to 120 fps.") : "";
+        final String off = now.light ? t("화질의 가벼운 처리가 켜져 있어 해상도 줄여 처리만 적용됩니다.", "Light processing is on under Picture, so only Reduced size works.") : low ? t("저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다.", "In Low latency mode, 30 fps games are not brought to 120 fps.")
+                : now.fine && !now.even && Link.chosen("more") ? t("화질의 간격 고르게가 꺼져 있어 30fps 게임을 120fps로 만들지 않습니다.", "Even spacing is off under Picture, so 30 fps games are not brought to 120 fps.") : "";
         Ui.say(labOff, off);
         Ui.show(labOff, !off.isEmpty());
         boolean any = false;

@@ -227,6 +227,23 @@ int main() {
         std::printf("%.0f Hz, %.0f fps: %.1f %% without a new picture, delay %.2f of %.2f\n", hz, fps, 100 * empty, d, beat);
         check(empty < .01 && d < beat, "every refresh, other screens");
     }
+    // Games right at the two limits: it settles for one way, also with captures a refresh early or late.
+    for (const double hz : {120., 144.}) for (const double fps : {25.5, 26.4, 26.6, 26.8, 45., 47.5, 47.9, 48., 48.1, 48.5, 57.5}) for (const double off : {0., .1}) {
+        Even e;
+        e.more = true, e.most = std::min(6.5, .0375 * hz);
+        std::srand(7);
+        int t = 0, flips = 0;
+        for (int k = 1; k <= 60 * fps; ++k) {
+            const double x = std::rand() % 10000 / 1e4;
+            const int gap = std::max(1, int(std::lround(k * hz / fps)) + (x < off) - (x > 1 - off) - t);
+            t += gap;
+            const bool was = e.fills();
+            e.step(gap);
+            flips += k > 60 && was != e.fills();
+        }
+        if (flips > 2) std::printf("%.0f Hz, %.1f fps, %.0f %% off: %d changes in a minute\n", hz, fps, 200 * off, flips);
+        check(flips <= 2, "does not keep changing between one picture and several");
+    }
     { Even a, b; b.more = true; bool ok = true; for (int k = 0; k < 500; ++k) { const int g = 2 + (k % 7 == 0) - (k % 7 == 1); const auto x = a.step(g), y = b.step(g); ok &= k < 60 || (x.mid == y.mid && x.real == y.real); } check(ok, "60 fps: nothing changes"); }
     std::printf("%d failed\n", failed);
     return failed != 0;
