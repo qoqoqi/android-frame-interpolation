@@ -807,8 +807,9 @@ public class Starter extends JobService {
                 + "\n마지막 관찰된 끊김: " + dropped() + eventTransport("droppedTransport")
                 + "\n마지막 연결 시도 실패: " + lastRecoveryFailure() + eventTransport("recoveryFailedTransport")
                 + "\n화면: " + screens(c)
-                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light()) + on("GPU 절약", Link.save()) + on("새 보간 방식", Link.fine()) + on("해상도 줄여 처리", Link.small()) + on("30fps를 120fps로", Link.more())
-                + on("간격 고르게", Link.even()) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("제스처 바 숨기기", Link.bar())
+                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.chosen("light"))
+                + on("간격 고르게", Link.chosen("even")) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("제스처 바 숨기기", Link.chosen("bar"))
+                + "\n실험실: " + lab()
                 + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
                 + ends(c)
                 + (problem.isEmpty() ? "" : "\n문제: " + problem)
@@ -846,6 +847,16 @@ public class Starter extends JobService {
     private static String eventTransport(String key) {
         final String state = Link.prefs.getString(key, "");
         return state.isEmpty() ? "" : " [" + state + "]";
+    }
+
+    /** The experiments: chosen, and whether each applies with the rest as it is. */
+    private static String lab() {
+        final Options o = Link.options();
+        final String[] names = {"새 보간 방식", "HUD 보호", "GPU 절약", "30fps를 120fps로", "해상도 줄여 처리"}, keys = {"fine", "hud", "save", "more", "small"};
+        final boolean[] applies = {o.fine, o.hud, o.save, o.more, o.small};
+        final StringBuilder b = new StringBuilder();
+        for (int i = 0; i < keys.length; ++i) if (Link.chosen(keys[i])) b.append(b.length() == 0 ? "" : ", ").append(names[i]).append(applies[i] ? " 켬" : " 켬(지금은 적용 안 됨)");
+        return b.length() == 0 ? "모두 끔" : b.toString();
     }
 
     private static String on(String name, boolean v) {

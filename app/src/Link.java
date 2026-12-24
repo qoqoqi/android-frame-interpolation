@@ -163,8 +163,22 @@ final class Link {
         return prefs.getBoolean("lowLatency", false);
     }
 
-    static boolean marks() {
-        return prefs.getBoolean("marks", false);
+    /** What the user chose, whether or not it applies now. */
+    static boolean chosen(String key) {
+        return prefs.getBoolean(key, Options.initial(key));
+    }
+
+    /** What of it applies. */
+    static Options options() {
+        return new Options(stable() ? "3" : lowLatency() ? "low" : "auto", Link::chosen);
+    }
+
+    /** Everything that is still being tried, off. */
+    static void leaveLab() {
+        final SharedPreferences.Editor e = prefs.edit();
+        for (String key : Options.LAB) e.remove(key);
+        e.apply();
+        send();
     }
 
     /** Keep 120 Hz when the device is hot. */
@@ -172,47 +186,8 @@ final class Link {
         return prefs.getBoolean("hold", true);
     }
 
-    /** Show the pictures at the beat of the game, not as they come. */
-    static boolean even() {
-        return prefs.getBoolean("even", true);
-    }
-
-    static boolean hud() {
-        return prefs.getBoolean("hud", false);
-    }
-
-    /** Search the motion at a lower size: less work for the GPU. */
-    static boolean light() {
-        return prefs.getBoolean("light", false);
-    }
-
-    /** A cheaper search and coarser drawing where there is no fine detail; the light mode goes before it. */
-    static boolean save() {
-        return prefs.getBoolean("save", false);
-    }
-
-    /** The finer plan (Plan.fine): another way of matching, with fixed text as a layer of its own. HUD protection and the saver belong to the usual one. */
-    static boolean fine() {
-        return prefs.getBoolean("fine", false);
-    }
-
-    /** Work at a lower size than the screen and let the display hardware draw it larger (Plan.smaller). */
-    static boolean small() {
-        return prefs.getBoolean("small", false);
-    }
-
-    /** A picture for every refresh from a game at 30 to 45 fps, not one between two of its own. Needs fine(). */
-    static boolean more() {
-        return prefs.getBoolean("more", false);
-    }
-
     static boolean fps() {
         return prefs.getBoolean("fps", true);
-    }
-
-    /** Hide the gesture bar while interpolating (it costs the display a refresh). Off for screens that misbehave (#30). */
-    static boolean bar() {
-        return prefs.getBoolean("bar", true);
     }
 
     static void set(String key, boolean v) {
@@ -241,18 +216,10 @@ final class Link {
     static void send() {
         Bundle b = new Bundle();
         b.putInt("mode", mode());
-        b.putString("lead", stable() ? "3" : lowLatency() ? "low" : "auto");
-        b.putBoolean("marks", marks());
+        b.putString("lead", options().lead);
+        for (String key : Options.KEYS) b.putBoolean(key, chosen(key));
         b.putBoolean("fps", fps());
         b.putBoolean("hold", hold());
-        b.putBoolean("hud", hud());
-        b.putBoolean("light", light());
-        b.putBoolean("save", save());
-        b.putBoolean("fine", fine());
-        b.putBoolean("small", small());
-        b.putBoolean("more", more());
-        b.putBoolean("even", even());
-        b.putBoolean("bar", bar());
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
         SEND.execute(() -> call(Broker.SET, b));

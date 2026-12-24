@@ -42,7 +42,6 @@ struct Live : Engine {
     AImageReader* reader = nullptr;
     std::atomic<int> pending{0};
     const int bell = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);  // rings for every capture
-    const bool split = std::getenv("FG_SPLIT");  // the two frames of a pair go to the GPU one by one, for comparison
     const bool flip = std::getenv("FG_FLIP");  // change between the two plans every second, for tests
     Ease ease;   // normal or light motion search
     Work spare;  // the plan not in use
@@ -58,7 +57,6 @@ struct Live : Engine {
     std::function<ANativeWindow*(bool)> latencySurface;
     Pace pace;            // its lead: refreshes between the capture timestamp and the first frame made from it
     const bool noRest = std::getenv("FG_NOREST");
-    const bool absLate = std::getenv("FG_ABSLATE");
     const bool quiet = std::getenv("FG_NOMARKS");  // no white squares
     const bool fps = std::getenv("FG_FPS");  // one line per second: frames in and out
     int fpsIn = 0, fpsOut = 0;
@@ -533,7 +531,7 @@ struct Live : Engine {
     // The interpolated frame and the real one after it, `toReal` later.
     void pair(int64_t toReal) {
         // A prepared frame may still own an image when we missed the early path.
-        if (split || acquireLimit < (held ? 3u : 2u)) {
+        if (acquireLimit < (held ? 3u : 2u)) {
             real = false;
             show(true);
             target += toReal;
@@ -607,7 +605,7 @@ struct Live : Engine {
         const Shot s = it->second;
         // Keep reporting the loss. Only exclude a single displaced real frame
         // from lead feedback when the next dense mid is back on time.
-        const bool catchUp = !s.immediate && !absLate && s.dense && id == lastId + 2 && lastShown &&
+        const bool catchUp = !s.immediate && s.dense && id == lastId + 2 && lastShown &&
             Pace::caughtUp(int64_t(refresh), at - lastShown, lastOff, at - s.due);
         for (auto o = shots.begin(); o != it; ++o) {  // a later frame took their place
             ++lost;
@@ -620,8 +618,7 @@ struct Live : Engine {
         // Late is a frame shown a refresh or more after it asked to be. Some screens show everything a refresh later for
         // seconds at a time, the game's own frames as well (the Duo, while something changes in every refresh): no lead
         // ends that, and a frame left out does not either. What the lead decides is whether our frame was there in time,
-        // and a frame that was not comes later than the one before it. So only that counts as a miss. FG_ABSLATE=1: the
-        // old way, any late frame.
+        // and a frame that was not comes later than the one before it. So only that counts as a miss.
         const int64_t r = int64_t(refresh);
         const bool fifoGap = s.immediate && lastImmediate && lastShown && at - lastShown >= 3*r/2;
         const bool fifoMiss = fifoGap && id == lastId + 1 && Latency::missedSlot(lastShown, at, s.submitted, r);
@@ -633,7 +630,7 @@ struct Live : Engine {
         }
         const int64_t off = s.immediate ? 0 : at - s.due;
         const bool miss = off > int64_t(refresh);
-        const bool behind = absLate || !lastShown || id != lastId + 1 ? miss : off - lastOff > int64_t(refresh) / 2;
+        const bool behind = !lastShown || id != lastId + 1 ? miss : off - lastOff > int64_t(refresh) / 2;
         lastOff = off;
         late += miss;
         worse += behind;

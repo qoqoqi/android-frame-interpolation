@@ -143,6 +143,9 @@ java -cp out/test/classes local.fg.control.LifecycleTest
 echo "== policy"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Policy.java app/src/RecoveryStep.java app/test/PolicyTest.java
 java -cp out/test/classes local.fg.control.PolicyTest
+echo "== options"
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Options.java app/test/OptionsTest.java
+java -cp out/test/classes local.fg.control.OptionsTest
 echo "== diagnostics"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Session.java app/test/SessionTest.java
 java -cp out/test/classes local.fg.control.SessionTest

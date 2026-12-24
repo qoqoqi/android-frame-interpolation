@@ -4,8 +4,8 @@
 //   lead: refreshes from capture to the first frame made from it, or auto (1 to 3, as low as the device keeps up with)
 //   mode: interp | bypass (captured frames only); add -trace for one line per real frame,
 //         or -watch to end when the standard input closes and draw what
-//         it says (../app): "HUD <x> <y> <width> <height> <dp> <fps in> <fps out>" or "HUD off", "HZ <rate>". Environment: FG_NOMARKS=1 no white squares,
-//         FG_UNEVEN=1 show the pictures as they come, not at the beat of the game, FG_NOREST=1 interpolate whatever the rate, FG_MORE=1 a picture for every refresh from 30 to 45 fps (finer plan only), FG_COARSE=1 draw parts without fine detail at a lower rate (VRS; FG_NOCOARSE=1 not, whatever the app says), FG_FPS=1 a line "FPS <in> <out>" every second, FG_TRACE=1 as -trace
+//         it says (../app): "HUD <x> <y> <width> <height> <dp> <fps in> <fps out>" or "HUD off", "HZ <rate>".
+// Environment: the switches in docs/FLAGS.md.
 // Ends by itself. The overlay and the mirror belong to this process and vanish with it, also if it is killed.
 // The overlay is above all apps but takes no input: touch and buttons still reach the game.
 
