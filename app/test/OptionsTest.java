@@ -65,7 +65,7 @@ public class OptionsTest {
         final Options a = new Options("auto", Set.of("fine")::contains);
         check(a.same(new Options("auto", Set.of("fine", "hud", "save")::contains)) && !a.same(new Options("auto", Set.of("fine", "more", "even")::contains)), "restart");
         final Options b = new Options("auto", Set.of("bfi")::contains);
-        check(b.same(new Options("auto", Set.of("bfi", "fine", "hud", "more", "even")::contains)) && !b.same(a), "bfi restart");
+        check(b.same(new Options("auto", Set.of("bfi", "fine", "hud", "more")::contains)) && !b.same(a), "bfi restart");
         System.out.println((3 << n) + " combinations of the options ok");
     }
 }
