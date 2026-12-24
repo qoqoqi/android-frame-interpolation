@@ -1,0 +1,33 @@
+package local.fg.control;
+
+import java.util.Locale;
+
+/** The words on the screen: Korean where the system is Korean, English everywhere else. The diagnostics stay Korean (tools/feedback reads them). */
+final class Lang {
+    static boolean korean() {
+        return Locale.getDefault().getLanguage().equals("ko");
+    }
+
+    static String t(String korean, String english) {
+        return korean() ? korean : english;
+    }
+
+    /** Korean sentences that were written down or came from the broker, which does not know the app's language. */
+    private static final String[][] TOLD = {
+            {"화면 정보를 읽지 못했습니다: ", "Could not read the display information: "},
+            {"시작하지 못했습니다: ", "Could not start: "},
+            {"보간이 계속 멈춰 중단했습니다: ", "Interpolation kept stopping, so it was turned off: "},
+            {"보간이 멈춰 다시 시작합니다: ", "Interpolation stopped and is starting again: "},
+            {" (종료 코드 ", " (exit code "},
+            {"연결 프로그램 종료 (무선 디버깅을 끈 직후)", "helper ended (right after wireless debugging was turned off)"},
+            {"연결 프로그램 종료", "helper ended"},
+            {"연결 프로그램 응답 없음", "helper did not answer"}};
+
+    static String told(String s) {
+        if (!korean()) for (String[] w : TOLD) s = s.replace(w[0], w[1]);
+        return s;
+    }
+
+    private Lang() {
+    }
+}

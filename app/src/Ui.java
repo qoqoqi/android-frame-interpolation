@@ -1,5 +1,7 @@
 package local.fg.control;
 
+import static local.fg.control.Lang.t;
+
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
@@ -176,6 +178,12 @@ final class Ui {
         return w;
     }
 
+    /** Whether a choice counts at the moment. The system only darkens the switch a little, which looks the same as one that is on. */
+    static void counts(View v, boolean on) {
+        v.setEnabled(on);
+        v.setAlpha(on ? 1 : .45f);
+    }
+
     static CharSequence two(String name, String about) {
         if (about.isEmpty()) return name;
         final SpannableString s = new SpannableString(name + "\n" + about);
@@ -214,14 +222,14 @@ final class Ui {
     static LinearLayout fold(Context a, LinearLayout into, String title) {
         final Button head = button(a, into, "\u25B8  " + title, false);
         head.setContentDescription(title);
-        head.setStateDescription("접힘");
+        head.setStateDescription(t("접힘", "closed"));
         final LinearLayout body = column(a);
         body.setVisibility(View.GONE);
         head.setOnClickListener(v -> {
             final boolean open = body.getVisibility() != View.VISIBLE;
             body.setVisibility(open ? View.VISIBLE : View.GONE);
             head.setText((open ? "\u25BE  " : "\u25B8  ") + title);
-            head.setStateDescription(open ? "펼쳐짐" : "접힘");
+            head.setStateDescription(open ? t("펼쳐짐", "open") : t("접힘", "closed"));
         });
         into.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return body;
@@ -304,7 +312,7 @@ final class Ui {
             if (now.equals(was)) return;
             was = now;
             words.setText(two(i.name, i.about));
-            words.setContentDescription(i.name + ", " + (i.ok ? "됨" : "확인 필요") + ". " + i.about);
+            words.setContentDescription(i.name + ", " + (i.ok ? t("됨", "done") : t("확인 필요", "needs attention")) + ". " + i.about);
             mark.setText(i.ok ? "\u2713" : number);
             mark.setTextColor(i.ok ? ON_ACCENT : number.equals("!") ? ON_ACCENT : TEXT);
             mark.setBackground(shape(getContext(), i.ok ? ACCENT : number.equals("!") ? WARN : FIELD, 14, 0));

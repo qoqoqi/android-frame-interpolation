@@ -212,7 +212,7 @@ def main():
                 field[..., 0], field[..., 1] = 6 / W / op.f[2], 2 / H / op.f[3]  # uv, as the shader scales it
                 _, ow, oh = plan.images[op.tex[3]]
                 d.inputs(scene(W, H), field, np.zeros((oh, ow, 4), np.float16))
-                pc = lambda t: struct.pack('<16i16f', *op.i, *([0] * (12 - len(op.i))), t, 0, 0, 0, *op.f, *([0.] * (16 - len(op.f))))
+                pc = lambda t: struct.pack('<16i16f', *op.i, *([0] * (12 - len(op.i))), t, name.startswith('mid'), 0, 0, *op.f, *([0.] * (16 - len(op.f))))
                 for shader in (name, 'show.spv'):
                     want = d.picture(shader, pc(0), 0, True)
                     assert want[..., :3].std() > 5, 'an empty picture proves nothing'
@@ -224,16 +224,15 @@ def main():
                         ok = diff.max() <= 2 and (diff > 1).mean() < 1e-4
                         failed += not ok
                         print(f'{W}x{H} {shader[:-4]:10} {t * 90:3}  largest difference {diff.max()}, pixels not equal {100 * (diff.max(2) > 0).mean():.3f} %  {"ok" if ok else "FAILED"}')
-                if name.startswith('synth'):
-                    want = d.rates(pc(0), 0)
-                    for t in 1, 2, 3:
-                        got = d.rates(pc(t), t)
-                        n = min(want.shape[0], got.shape[0]), min(want.shape[1], got.shape[1])
-                        same = (want[:n[0], :n[1]] == got[:n[0], :n[1]]).mean()
-                        share = [round(float((r == v).mean()) * 100) for r in (want, got) for v in (0, 1, 4, 5)]
-                        ok = same > .9 and min(share[1:4]) > 5
-                        failed += not ok
-                        print(f'{W}x{H} rates      {t * 90:3}  same tiles {100 * same:.1f} %, 1x1 1x2 2x1 2x2 {share[:4]} -> {share[4:]} %  {"ok" if ok else "FAILED"}')
+                want = d.rates(pc(0), 0)
+                for t in 1, 2, 3:
+                    got = d.rates(pc(t), t)
+                    n = min(want.shape[0], got.shape[0]), min(want.shape[1], got.shape[1])
+                    same = (want[:n[0], :n[1]] == got[:n[0], :n[1]]).mean()
+                    share = [round(float((r == v).mean()) * 100) for r in (want, got) for v in (0, 1, 4, 5)]
+                    ok = same > .9 and min(share[1:4]) > 5
+                    failed += not ok
+                    print(f'{W}x{H} rates {name[:-9]:5}{t * 90:3}  same tiles {100 * same:.1f} %, 1x1 1x2 2x1 2x2 {share[:4]} -> {share[4:]} %  {"ok" if ok else "FAILED"}')
             d.close()
     sys.exit(f'{failed} failed' if failed else 0)
 

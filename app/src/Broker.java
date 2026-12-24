@@ -49,8 +49,8 @@ public class Broker extends Binder {
 
     // wanted
     int mode = OFF;
-    String lead = "auto";
-    boolean marks, fps, hold, light, protectHud, save, fine, small, more, even, bar = true;
+    Options options = new Options("auto", Options::initial);
+    boolean fps, hold;
     final Rate screen = new Rate();
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
@@ -268,24 +268,13 @@ public class Broker extends Binder {
     }
 
     void set(Bundle b) {
-        final String requested = b.getString("lead");
-        final String l = "3".equals(requested) || "low".equals(requested) ? requested : "auto";
-        final boolean restart = !lead.equals(l) || marks != b.getBoolean("marks") ||
-                protectHud != b.getBoolean("hud") || save != b.getBoolean("save") || fine != b.getBoolean("fine") || small != b.getBoolean("small") || more != b.getBoolean("more") || light != b.getBoolean("light") || even != b.getBoolean("even") || bar != b.getBoolean("bar", true);
+        final Options now = new Options(b.getString("lead"), k -> b.getBoolean(k, Options.initial(k)));
+        final boolean restart = !now.same(options);
+        options = now;
         mode = b.getInt("mode");
-        lead = l;
-        marks = b.getBoolean("marks");
         fps = b.getBoolean("fps");
         if (hold && !b.getBoolean("hold")) resetRate();
         hold = b.getBoolean("hold");
-        protectHud = b.getBoolean("hud");
-        light = b.getBoolean("light");
-        save = b.getBoolean("save");
-        fine = b.getBoolean("fine");
-        small = b.getBoolean("small");
-        more = b.getBoolean("more");
-        even = b.getBoolean("even");
-        bar = b.getBoolean("bar", true);
         final IBinder h = b.getBinder("handle");
         if (h != handle) {
             handle = h;
@@ -476,11 +465,11 @@ public class Broker extends Binder {
         if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
         try {
-            final int[] at = small ? Plan.smaller(w, h) : new int[]{w, h};
-            Files.write(new File(DIR, "plan.bin").toPath(), fine && !light ? Plan.fine(at[0], at[1]) : Plan.build(at[0], at[1], light, protectHud, save));
+            final int[] at = options.size(w, h);
+            Files.write(new File(DIR, "plan.bin").toPath(), options.plan(at[0], at[1]));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
             final File other = new File(DIR, "light.bin");
-            if (light) Files.deleteIfExists(other.toPath());
+            if (options.light) Files.deleteIfExists(other.toPath());
             else Files.write(other.toPath(), Plan.build(at[0], at[1], true));
             start();
             childW = w;
@@ -492,17 +481,12 @@ public class Broker extends Binder {
     }
 
     void start() throws Exception {
-        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", "low".equals(lead) ? "auto" : lead, "interp-watch").redirectErrorStream(true);
+        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", "low".equals(options.lead) ? "auto" : options.lead, "interp-watch").redirectErrorStream(true);
         p.environment().put("CLASSPATH", apk);
         p.environment().put("FG_FPS", "1");
-        if ("low".equals(lead)) p.environment().put("FG_LOW_LATENCY", "1");
-        if (!marks) p.environment().put("FG_NOMARKS", "1");
-        if (!even) p.environment().put("FG_UNEVEN", "1");
-        if (save && !light && !protectHud && !fine) p.environment().put("FG_COARSE", "1");  // the search of the plan is the other half
-        if (more && fine && !light) p.environment().put("FG_MORE", "1");  // only that plan can draw other moments than the middle
-        if (!bar) p.environment().put("FG_KEEPBAR", "1");
+        p.environment().putAll(options.environment());
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
-        // ("1,FG_SPLIT": also this setting of Live)
+        // ("1,FG_NOREST": also this setting of Live, see docs/FLAGS.md)
         final String[] debug = ((String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log")).split(",");
         final boolean log = "1".equals(debug[0]);
         if (log) p.environment().put("FG_TRACE", "1");

@@ -1,5 +1,7 @@
 package local.fg.control;
 
+import static local.fg.control.Lang.t;
+
 import android.app.Activity;
 import android.os.Bundle;
 import android.os.Handler;
@@ -60,7 +62,7 @@ public class PairActivity extends Activity {
         scroll.addView(all);
         setContentView(scroll);
 
-        Ui.heading(this, col, "이 기기에서 등록하기");
+        Ui.heading(this, col, t("이 기기에서 등록하기", "Register on this device"));
         state = Ui.text(this, "", 15, Ui.WARN);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         col.addView(state);
@@ -68,38 +70,38 @@ public class PairActivity extends Activity {
 
         before = Ui.column(this);
         col.addView(before);
-        Ui.note(this, before, "아래 네 가지가 모두 체크되면 설정에 한 번 다녀오면 끝납니다.", 4);
+        Ui.note(this, before, t("아래 네 가지가 모두 체크되면 설정에 한 번 다녀오면 끝납니다.", "Once the four points below are ticked, one trip to the settings finishes it."), 4);
         for (int i = 0; i < FIRST.length; ++i) rows[i] = new Ui.Row(this, before, FIRST[i], String.valueOf(i + 1), roomy);
 
-        Ui.section(this, before, "5  설정에서 코드 넣기");
-        last = Ui.text(this, "① 아래 버튼을 누르면 개발자 옵션이 열립니다. 목록에서 '무선 디버깅' 글자를 눌러 들어가세요.\n"
-                + "② 무선 디버깅을 켭니다. 묻는 창이 뜨면 '이 네트워크에서 항상 허용'을 체크하고 허용하세요.\n"
-                + "③ '페어링 코드로 기기 페어링'을 누르세요. 6자리 코드가 나옵니다.\n"
-                + "④ 그 화면 그대로, 위에 뜨는 이 앱의 알림에서 '코드 입력'을 눌러 코드를 넣으세요. 알림이 안 보이면 화면 위쪽을 쓸어내리세요.", 15, Ui.TEXT);
+        Ui.section(this, before, t("5  설정에서 코드 넣기", "5  Enter the code in the settings"));
+        last = Ui.text(this, t("① 아래 버튼을 누르면 개발자 옵션이 열립니다. 목록에서 '무선 디버깅' 글자를 눌러 들어가세요.\n", "① The button below opens the developer options. In the list, press the words 'Wireless debugging' to go in.\n")
+                + t("② 무선 디버깅을 켭니다. 묻는 창이 뜨면 '이 네트워크에서 항상 허용'을 체크하고 허용하세요.\n", "② Turn wireless debugging on. If a window asks, tick 'Always allow on this network' and allow it.\n")
+                + t("③ '페어링 코드로 기기 페어링'을 누르세요. 6자리 코드가 나옵니다.\n", "③ Press 'Pair device with pairing code'. A 6-digit code appears.\n")
+                + t("④ 그 화면 그대로, 위에 뜨는 이 앱의 알림에서 '코드 입력'을 눌러 코드를 넣으세요. 알림이 안 보이면 화면 위쪽을 쓸어내리세요.", "④ Stay on that page, press 'Enter code' in this app's notification at the top and type the code. If you do not see the notification, swipe down from the top of the screen."), 15, Ui.TEXT);
         last.setLineSpacing(Ui.dp(this, 4), 1.1f);
         before.addView(last);
         Ui.gap(last, 6);
-        Ui.note(this, before, "이 앱으로 돌아오지 마세요. 설정 화면을 벗어나면 코드 창이 닫히고 코드도 바뀝니다.", 10);
-        open = Ui.button(this, before, "설정 열고 코드 넣기", true);
+        Ui.note(this, before, t("이 앱으로 돌아오지 마세요. 설정 화면을 벗어나면 코드 창이 닫히고 코드도 바뀝니다.", "Do not come back to this app. When you leave the settings page, the code window closes and the code changes."), 10);
+        open = Ui.button(this, before, t("설정 열고 코드 넣기", "Open settings and enter the code"), true);
         open.setOnClickListener(v -> begin());
 
-        final LinearLayout by = Ui.fold(this, before, "알림으로 안 될 때");
+        final LinearLayout by = Ui.fold(this, before, t("알림으로 안 될 때", "If the notification does not work"));
         found = Ui.note(this, by, "", 10);
-        code = field(by, "6자리 코드", 6);
-        port = field(by, "포트 (코드 창의 'IP 주소 및 포트'에서 : 뒤 숫자)", 5);
-        go = Ui.button(this, by, "등록", false);
+        code = field(by, t("6자리 코드", "6-digit code"), 6);
+        port = field(by, t("포트 (코드 창의 'IP 주소 및 포트'에서 : 뒤 숫자)", "Port (the number after : in 'IP address & Port' in the code window)"), 5);
+        go = Ui.button(this, by, t("등록", "Register"), false);
         go.setOnClickListener(v -> start());
 
         after = Ui.panel(this, col);
         doneTitle = Ui.bold(this, "", 18, Ui.ACCENT);
         doneTitle.setAccessibilityHeading(true);
         after.addView(doneTitle);
-        Ui.note(this, after, "기기를 다시 켜거나 연결이 끊겨도 와이파이에서 앱이 스스로 연결합니다. 아래 두 가지를 해 두면 더 안정적입니다.", 4);
+        Ui.note(this, after, t("기기를 다시 켜거나 연결이 끊겨도 와이파이에서 앱이 스스로 연결합니다. 아래 두 가지를 해 두면 더 안정적입니다.", "After a restart or a lost connection, the app now connects by itself over Wi-Fi. The two points below make it more reliable."), 4);
         key = new Ui.Row(this, after, Health.Need.KEY, "!", roomy);
         battery = new Ui.Row(this, after, Health.Need.BATTERY, "!", roomy);
-        off = Ui.button(this, after, "무선 디버깅 끄기", false);
+        off = Ui.button(this, after, t("무선 디버깅 끄기", "Turn wireless debugging off"), false);
         off.setOnClickListener(v -> new Thread(() -> Starter.wirelessOff(getApplicationContext())).start());
-        Ui.button(this, after, "완료", true).setOnClickListener(v -> finish());
+        Ui.button(this, after, t("완료", "Done"), true).setOnClickListener(v -> finish());
     }
 
     private EditText field(LinearLayout into, String hint, int max) {
@@ -121,7 +123,7 @@ public class PairActivity extends Activity {
     private void begin() {
         for (Health.Need n : FIRST) {
             if (Health.of(this, n).ok) continue;
-            Toast.makeText(this, "먼저 할 일: " + Health.of(this, n).name, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, t("먼저 할 일: ", "First: ") + Health.of(this, n).name, Toast.LENGTH_LONG).show();
             return;
         }
         tried = true;
@@ -133,13 +135,13 @@ public class PairActivity extends Activity {
     private void start() {
         final String[] c = Policy.typed(code.getText().toString());
         if (c == null) {
-            Toast.makeText(this, "창에 보이는 6자리 숫자를 넣으세요.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, t("창에 보이는 6자리 숫자를 넣으세요.", "Enter the 6 digits shown in the window."), Toast.LENGTH_LONG).show();
             return;
         }
         final String typed = port.getText().toString().trim();
         final int p = typed.isEmpty() ? heard : Integer.parseInt(typed);
         if (p <= 0 || p > 65535) {
-            Toast.makeText(this, "페어링 창을 아직 찾지 못했습니다. 창이 열려 있는지 보거나, 창에 보이는 포트를 넣으세요.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, t("페어링 창을 아직 찾지 못했습니다. 창이 열려 있는지 보거나, 창에 보이는 포트를 넣으세요.", "The pairing window has not been found yet. Check that it is open, or enter the port it shows."), Toast.LENGTH_LONG).show();
             return;
         }
         code.setText("");  // used once; a new dialog shows a new code
@@ -191,17 +193,17 @@ public class PairActivity extends Activity {
         Ui.show(before, !done);
         Ui.show(after, done);
         if (done) {
-            Ui.say(doneTitle, Link.alive() ? "등록했습니다. 연결되어 있습니다." : "등록했습니다.");
+            Ui.say(doneTitle, Link.alive() ? t("등록했습니다. 연결되어 있습니다.", "Registered and connected.") : t("등록했습니다.", "Registered."));
             key.set(Health.of(this, Health.Need.KEY), "!");
             battery.set(Health.of(this, Health.Need.BATTERY), "!");
             Ui.show(off, Settings.Global.getInt(getContentResolver(), "adb_wifi_enabled", 0) == 1);
         } else {
             for (int i = 0; i < rows.length; ++i) rows[i].set(Health.of(this, FIRST[i]), String.valueOf(i + 1));
-            Ui.say(found, "분할 화면이나 팝업으로 설정과 이 화면을 함께 띄울 수 있을 때 쓰세요. " + (heard > 0 ? "열려 있는 페어링 창을 찾았습니다." : "열려 있는 페어링 창을 찾는 중입니다."));
+            Ui.say(found, t("분할 화면이나 팝업으로 설정과 이 화면을 함께 띄울 수 있을 때 쓰세요. ", "Use this if you can show the settings and this page together, in split screen or a pop-up. ") + (heard > 0 ? t("열려 있는 페어링 창을 찾았습니다.", "Found the open pairing window.") : t("열려 있는 페어링 창을 찾는 중입니다.", "Looking for an open pairing window.")));
             go.setEnabled(!Starter.busy);
             open.setEnabled(!Starter.busy);
         }
-        final String s = Starter.busy ? Starter.step.isEmpty() ? "등록하는 중입니다." : Starter.step : tried && !Starter.problem.isEmpty() ? Starter.problem : "";
+        final String s = Starter.busy ? Starter.step.isEmpty() ? t("등록하는 중입니다.", "Registering.") : Starter.step : tried && !Starter.problem.isEmpty() ? Starter.problem : "";
         Ui.say(state, s);
         state.setTextColor(Starter.busy ? Ui.TEXT : Ui.WARN);
         Ui.show(state, !s.isEmpty());

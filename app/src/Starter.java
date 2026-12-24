@@ -1,5 +1,7 @@
 package local.fg.control;
 
+import static local.fg.control.Lang.t;
+
 import android.Manifest;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
@@ -57,7 +59,9 @@ public class Starter extends JobService {
     private static long began, off;  // off: when we last switched wireless debugging off
     static volatile boolean busy, enrolling;
     private static final java.util.concurrent.atomic.AtomicBoolean revoking = new java.util.concurrent.atomic.AtomicBoolean();
-    private static final String LOST = "연결이 끊겼습니다. 자동 연결을 등록해 두면 와이파이에 연결되어 있을 때 앱이 스스로 다시 연결합니다.";
+    private static String lost() {
+        return t("연결이 끊겼습니다. 자동 연결을 등록해 두면 와이파이에 연결되어 있을 때 앱이 스스로 다시 연결합니다.", "The connection was lost. If you register for automatic connection, the app connects again by itself while on Wi-Fi.");
+    }
     private static volatile boolean died;  // the log of the last broker may say why
 
     /** After a boot, and whenever the broker is gone. Waits for Wi-Fi by itself. */
@@ -162,12 +166,12 @@ public class Starter extends JobService {
             boolean mine = Link.prefs.getBoolean("wireless", false);  // left on when the app was ended in the middle
             String phase = "등록 및 설정 변경 권한 확인";
             try {
-                if (!enrolled() || !allowed(c)) throw new IllegalStateException("등록이 온전하지 않습니다. 다시 등록해 주세요.");
+                if (!enrolled() || !allowed(c)) throw new IllegalStateException(t("등록이 온전하지 않습니다. 다시 등록해 주세요.", "The registration is incomplete. Please register again."));
                 phase = "USB 디버깅 확인";
                 // The broker ends together with the adb daemon, which without this would stop as soon as wireless debugging goes off.
-                if (setting(c, Settings.Global.ADB_ENABLED) != 1) throw new IllegalStateException("개발자 옵션에서 USB 디버깅을 켜 두세요. 꺼져 있으면 연결이 유지되지 않습니다.");
+                if (setting(c, Settings.Global.ADB_ENABLED) != 1) throw new IllegalStateException(t("개발자 옵션에서 USB 디버깅을 켜 두세요. 꺼져 있으면 연결이 유지되지 않습니다.", "Keep USB debugging on in the developer options. The connection does not last while it is off."));
                 phase = "와이파이 연결 확인";
-                if (!wifi(c)) throw new IllegalStateException("와이파이에 연결되어 있지 않습니다.");
+                if (!wifi(c)) throw new IllegalStateException(t("와이파이에 연결되어 있지 않습니다.", "Wi-Fi is not connected."));
                 phase = "무선 디버깅 켜기";
                 if (setting(c, WIRELESS) != 1) {
                     mine = true;
@@ -191,7 +195,7 @@ public class Starter extends JobService {
                     for (int i = 0; i < 50 && !Link.alive(); ++i) Thread.sleep(100);
                     if (!Link.alive()) note("시작되지 않은 연결 프로그램의 기록: " + last(c, a));
                 }
-                if (!Link.alive()) throw new IllegalStateException("연결 프로그램이 시작되지 않았습니다.");
+                if (!Link.alive()) throw new IllegalStateException(t("연결 프로그램이 시작되지 않았습니다.", "The helper did not start."));
                 problem = "";
                 note("연결됨");
                 return true;
@@ -200,7 +204,7 @@ public class Starter extends JobService {
                 recoveryFailed(c, e instanceof Adb.Refused ? "ADB 등록 거부" : phase);
                 note("실패: " + chain(e));
                 if (e instanceof Adb.Refused) Link.prefs.edit().putInt("refused", Link.prefs.getInt("refused", 0) + 1).apply();
-                problem = e instanceof IllegalStateException ? e.getMessage() : e instanceof Adb.Refused ? refused(c) : "연결하지 못했습니다: " + e.getMessage();
+                problem = e instanceof IllegalStateException ? e.getMessage() : e instanceof Adb.Refused ? refused(c) : t("연결하지 못했습니다: ", "Could not connect: ") + e.getMessage();
                 return false;
             } finally {
                 if (mine && allowed(c)) {
@@ -400,7 +404,7 @@ public class Starter extends JobService {
         }
         synchronized (Starter.class) {
             busy = true;
-            step = "화면에 뜬 창에서 '항상 허용'을 선택하세요.";
+            step = t("화면에 뜬 창에서 '항상 허용'을 선택하세요.", "Choose 'Always allow' in the window on the screen.");
             begin("등록 시작");
             settle();
             try (Adb a = new Adb(c, port, true)) {
@@ -412,7 +416,7 @@ public class Starter extends JobService {
             } catch (Exception e) {
                 Log.w(TAG, "enroll", e);
                 note("실패: " + chain(e));
-                problem = "등록하지 못했습니다: " + e.getMessage();
+                problem = t("등록하지 못했습니다: ", "Could not register: ") + e.getMessage();
             } finally {
                 busy = enrolling = false;
                 step = "";
@@ -427,7 +431,7 @@ public class Starter extends JobService {
         if (!allowed(c)) {
             note("권한 거부: " + said.substring(0, Math.min(300, said.length())));
             if (pc) a.run(c, Adb.Cmd.MARK_REFUSED);
-            throw new IllegalStateException("기기가 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요.");
+            throw new IllegalStateException(t("기기가 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요.", "The device did not give the permission. If the developer options have 'USB debugging (Security settings)' or 'Disable permission monitoring', turn it on and register again."));
         }
         Link.prefs.edit().putBoolean("enrolled", true).putLong("enrolledAt", System.currentTimeMillis()).remove("refused").remove("revokePending").commit();
         if (pc) a.run(c, Adb.Cmd.MARK_ENROLLED);
@@ -451,14 +455,14 @@ public class Starter extends JobService {
             busy = true;
             paired = false;
             boolean done = false;
-            step = "페어링하는 중입니다. 무선 디버깅의 페어링 창을 닫지 마세요.";
+            step = t("페어링하는 중입니다. 무선 디버깅의 페어링 창을 닫지 마세요.", "Pairing. Do not close the pairing window under Wireless debugging.");
             begin("PC 없이 등록 시작");
             try {
-                if (setting(c, Settings.Global.ADB_ENABLED) != 1) throw new IllegalStateException("개발자 옵션에서 USB 디버깅을 켜 두세요. 꺼져 있으면 연결이 유지되지 않습니다.");
-                if (setting(c, WIRELESS) != 1) throw new IllegalStateException("무선 디버깅이 꺼져 있습니다. 켜고 '페어링 코드로 기기 페어링'을 연 채로 다시 하세요.");
+                if (setting(c, Settings.Global.ADB_ENABLED) != 1) throw new IllegalStateException(t("개발자 옵션에서 USB 디버깅을 켜 두세요. 꺼져 있으면 연결이 유지되지 않습니다.", "Keep USB debugging on in the developer options. The connection does not last while it is off."));
+                if (setting(c, WIRELESS) != 1) throw new IllegalStateException(t("무선 디버깅이 꺼져 있습니다. 켜고 '페어링 코드로 기기 페어링'을 연 채로 다시 하세요.", "Wireless debugging is off. Turn it on and try again with 'Pair device with pairing code' open."));
                 Adb.pair(c, pairPort, code);
                 note("페어링됨");
-                step = "등록하는 중입니다.";
+                step = t("등록하는 중입니다.", "Registering.");
                 try (Adb a = new Adb(c, port(c, true), false)) {
                     note("adb 접속됨");
                     register(c, a, false);
@@ -470,16 +474,16 @@ public class Starter extends JobService {
                         if (!Link.alive()) note("시작되지 않은 연결 프로그램의 기록: " + last(c, a));
                     }
                 }
-                problem = Link.alive() ? "" : "등록은 했지만 연결 프로그램이 시작되지 않았습니다. '지금 연결'을 눌러 보세요.";
+                problem = Link.alive() ? "" : t("등록은 했지만 연결 프로그램이 시작되지 않았습니다. '지금 연결'을 눌러 보세요.", "Registered, but the helper did not start. Try 'Connect now'.");
                 paired = done = true;
                 Link.again();
             } catch (Pairing.WrongCode e) {
                 note("페어링 실패: 코드가 다르거나 창이 닫힘");
-                problem = "코드가 맞지 않거나 페어링 창이 닫혔습니다. 무선 디버깅에서 '페어링 코드로 기기 페어링'을 다시 열고 새 코드를 넣어 주세요.";
+                problem = t("코드가 맞지 않거나 페어링 창이 닫혔습니다. 무선 디버깅에서 '페어링 코드로 기기 페어링'을 다시 열고 새 코드를 넣어 주세요.", "The code is wrong or the pairing window was closed. Open 'Pair device with pairing code' under Wireless debugging again and enter the new code.");
             } catch (Exception e) {
                 Log.w(TAG, "pair", e);
                 note("실패: " + chain(e));
-                problem = e instanceof IllegalStateException ? e.getMessage() : "등록하지 못했습니다: " + e.getMessage();
+                problem = e instanceof IllegalStateException ? e.getMessage() : t("등록하지 못했습니다: ", "Could not register: ") + e.getMessage();
             } finally {
                 busy = enrolling = false;
                 step = "";
@@ -531,8 +535,8 @@ public class Starter extends JobService {
 
     private static String refused(Context c) {
         final long until = expires(c);
-        return "기기가 이 앱의 등록을 지웠습니다. " + (until > 0 && until <= System.currentTimeMillis() ? "안드로이드는 등록한 지 7일이 지나면 스스로 지웁니다. 다시 등록한 뒤 개발자 옵션에서 'adb 승인 시간 제한 사용 중지'를 켜 두세요."
-                : "다시 등록해 주세요.");
+        return t("기기가 이 앱의 등록을 지웠습니다. ", "The device removed this app's registration. ") + (until > 0 && until <= System.currentTimeMillis() ? t("안드로이드는 등록한 지 7일이 지나면 스스로 지웁니다. 다시 등록한 뒤 개발자 옵션에서 'adb 승인 시간 제한 사용 중지'를 켜 두세요.", "Android does so 7 days after registering. Register again, then turn on 'Disable adb authorization timeout' in the developer options.")
+                : t("다시 등록해 주세요.", "Please register again."));
     }
 
     /**
@@ -542,7 +546,7 @@ public class Starter extends JobService {
      */
     static boolean ended(Context c, long lived, boolean hung) {
         died = true;
-        if (!enrolled()) problem = LOST;
+        if (!enrolled()) problem = lost();
         final boolean ours = off != 0 && now() - off < 5000;
         if (!hung) recordDrop(c, lived, ours ? "연결 프로그램 종료 (무선 디버깅을 끈 직후)" : "연결 프로그램 종료");
         note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (hung ? ", 응답이 없던 것" : "") + (ours ? ", 무선 디버깅을 끈 직후" : "") + ", " + usb(c));
@@ -594,15 +598,15 @@ public class Starter extends JobService {
     static void tellDropped(Context c) {
         if (Link.alive() || busy || Link.mode() == Broker.OFF || !PairNotice.allowed(c)) return;
         final NotificationManager m = c.getSystemService(NotificationManager.class);
-        final NotificationChannel h = new NotificationChannel(DROP_CHANNEL, "연결 끊김", NotificationManager.IMPORTANCE_DEFAULT);
+        final NotificationChannel h = new NotificationChannel(DROP_CHANNEL, t("연결 끊김", "Connection lost"), NotificationManager.IMPORTANCE_DEFAULT);
         h.setSound(null, null);
         m.createNotificationChannel(h);
         final RecoveryStep next = Recovery.step(c);
-        final String why = next == RecoveryStep.WIFI ? (Link.auto() ? "등록은 유지됩니다. 와이파이에 연결되면 다시 시도합니다." : "자동 연결이 꺼져 있습니다. 와이파이에 연결한 뒤 직접 다시 연결하세요.")
-                : problem.isEmpty() ? "앱을 열어 연결 상태를 확인하세요." : problem;
-        m.notify(DROP_ID, new Notification.Builder(c, DROP_CHANNEL).setSmallIcon(PairNotice.icon(c)).setContentTitle("보간 연결이 끊겼습니다").setContentText(why)
+        final String why = next == RecoveryStep.WIFI ? (Link.auto() ? t("등록은 유지됩니다. 와이파이에 연결되면 다시 시도합니다.", "The registration is kept. It will try again once Wi-Fi is connected.") : t("자동 연결이 꺼져 있습니다. 와이파이에 연결한 뒤 직접 다시 연결하세요.", "Automatic connection is off. Connect to Wi-Fi, then connect again yourself."))
+                : problem.isEmpty() ? t("앱을 열어 연결 상태를 확인하세요.", "Open the app to check the connection.") : problem;
+        m.notify(DROP_ID, new Notification.Builder(c, DROP_CHANNEL).setSmallIcon(PairNotice.icon(c)).setContentTitle(t("보간 연결이 끊겼습니다", "Frame interpolation lost its connection")).setContentText(why)
                 .setStyle(new Notification.BigTextStyle().bigText(why)).setAutoCancel(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_STATUS)
-                .addAction(new Notification.Action.Builder(null, next.label, PendingIntent.getActivity(c, 1,
+                .addAction(new Notification.Action.Builder(null, next.label(), PendingIntent.getActivity(c, 1,
                         new Intent(c, Recovery.class), PendingIntent.FLAG_IMMUTABLE)).build())
                 .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).build());
     }
@@ -631,7 +635,7 @@ public class Starter extends JobService {
                 Link.tidy(c);
             } catch (Exception e) {
                 Log.w(TAG, "withdraw", e);
-                problem = "등록을 해제하지 못했습니다: " + e.getMessage();
+                problem = t("등록을 해제하지 못했습니다: ", "Could not unregister: ") + e.getMessage();
             }
         }
     }
@@ -644,7 +648,7 @@ public class Starter extends JobService {
     static void forgetKey(Context c) {
         synchronized (Starter.class) {
             if (enrolled()) {
-                problem = "먼저 자동 연결 등록을 해제하세요.";
+                problem = t("먼저 자동 연결 등록을 해제하세요.", "Unregister automatic connection first.");
                 return;
             }
             try {
@@ -652,7 +656,7 @@ public class Starter extends JobService {
                 problem = "";
             } catch (Exception e) {
                 Log.w(TAG, "forgetKey", e);
-                problem = "열쇠를 지우지 못했습니다: " + e.getMessage();
+                problem = t("열쇠를 지우지 못했습니다: ", "Could not delete the key: ") + e.getMessage();
             }
         }
     }
@@ -715,12 +719,12 @@ public class Starter extends JobService {
         try {
             long on = 0, look = 0;  // since when wireless debugging is on, when to look for the port ourselves
             for (final long start = now(); ; ) {
-                if (enrolling && !registering) throw new IllegalStateException("등록을 먼저 합니다.");
+                if (enrolling && !registering) throw new IllegalStateException(t("등록을 먼저 합니다.", "Registering first."));
                 if (setting(c, WIRELESS) != 1) {  // the system takes it back while it asks about this network, and where it does not allow it
                     if (on != 0 || step.isEmpty()) note("시스템이 무선 디버깅을 아직 켜 주지 않음");
                     on = 0;
-                    step = "화면에 무선 디버깅을 허용할지 묻는 창이 있으면 '항상 허용'을 선택하세요.";
-                    if (now() - start > 45000) throw new IllegalStateException("기기가 무선 디버깅을 켜 주지 않았습니다. 개발자 옵션에서 '무선 디버깅'을 직접 켜고, 묻는 창에서 '항상 허용'을 선택한 뒤 '지금 연결'을 누르세요.");
+                    step = t("화면에 무선 디버깅을 허용할지 묻는 창이 있으면 '항상 허용'을 선택하세요.", "If a window asks whether to allow wireless debugging, choose 'Always allow'.");
+                    if (now() - start > 45000) throw new IllegalStateException(t("기기가 무선 디버깅을 켜 주지 않았습니다. 개발자 옵션에서 '무선 디버깅'을 직접 켜고, 묻는 창에서 '항상 허용'을 선택한 뒤 '지금 연결'을 누르세요.", "The device did not turn wireless debugging on. Turn 'Wireless debugging' on yourself in the developer options, choose 'Always allow' in the window that asks, then press 'Connect now'."));
                 } else if (on == 0) {
                     note("무선 디버깅 켜짐");
                     on = now();
@@ -732,7 +736,7 @@ public class Starter extends JobService {
                     if (p > 0) return p;
                     look = now() + 4000;
                 }
-                if (on != 0 && now() - on > 25000) throw new IllegalStateException("무선 디버깅은 켜졌지만 접속할 곳을 찾지 못했습니다. 무선 디버깅을 껐다 켜거나 기기를 다시 시작해 보세요.");
+                if (on != 0 && now() - on > 25000) throw new IllegalStateException(t("무선 디버깅은 켜졌지만 접속할 곳을 찾지 못했습니다. 무선 디버깅을 껐다 켜거나 기기를 다시 시작해 보세요.", "Wireless debugging is on, but the address to connect to was not found. Turn wireless debugging off and on, or restart the device."));
                 final NsdServiceInfo i = found.poll(500, TimeUnit.MILLISECONDS);
                 if (i == null) continue;
                 m.resolveService(i, new NsdManager.ResolveListener() {
@@ -807,8 +811,9 @@ public class Starter extends JobService {
                 + "\n마지막 관찰된 끊김: " + dropped() + eventTransport("droppedTransport")
                 + "\n마지막 연결 시도 실패: " + lastRecoveryFailure() + eventTransport("recoveryFailedTransport")
                 + "\n화면: " + screens(c)
-                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.light()) + on("GPU 절약", Link.save()) + on("새 보간 방식", Link.fine()) + on("해상도 줄여 처리", Link.small()) + on("30fps를 120fps로", Link.more())
-                + on("간격 고르게", Link.even()) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("제스처 바 숨기기", Link.bar())
+                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("가벼운 처리", Link.chosen("light"))
+                + on("간격 고르게", Link.chosen("even")) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("제스처 바 숨기기", Link.chosen("bar"))
+                + "\n실험실: " + lab()
                 + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
                 + ends(c)
                 + (problem.isEmpty() ? "" : "\n문제: " + problem)
@@ -831,7 +836,7 @@ public class Starter extends JobService {
         if (at == 0) return "없음";
         final String why = Link.prefs.getString("droppedWhy", "");
         return eventTime(at) + (why.isEmpty() ? "" : " " + why) + (lived < 0 ? "" :
-                " (" + (after >= 60 ? after / 60 + "시간 " : "") + (after == 0 ? lived / 1000 + "초" : after % 60 + "분") + " 만에)");
+                " (" + (after >= 60 ? after / 60 + t("시간 ", " h ") : "") + (after == 0 ? lived / 1000 + t("초", " s") : after % 60 + t("분", " min")) + t(" 만에)", " after connecting)"));
     }
 
     static String lastRecoveryFailure() {
@@ -846,6 +851,16 @@ public class Starter extends JobService {
     private static String eventTransport(String key) {
         final String state = Link.prefs.getString(key, "");
         return state.isEmpty() ? "" : " [" + state + "]";
+    }
+
+    /** The experiments: chosen, and whether each applies with the rest as it is. */
+    private static String lab() {
+        final Options o = Link.options();
+        final String[] names = {"새 보간 방식", "30fps를 120fps로", "VRS", "탐색 줄이기", "HUD 보호", "해상도 줄여 처리"}, keys = {"fine", "more", "vrs", "save", "hud", "small"};
+        final boolean[] applies = {o.fine, o.more, o.vrs, o.save, o.hud, o.small};
+        final StringBuilder b = new StringBuilder();
+        for (int i = 0; i < keys.length; ++i) if (Link.chosen(keys[i])) b.append(b.length() == 0 ? "" : ", ").append(names[i]).append(applies[i] ? " 켬" : " 켬(지금은 적용 안 됨)");
+        return b.length() == 0 ? "모두 끔" : b.toString();
     }
 
     private static String on(String name, boolean v) {

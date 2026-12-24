@@ -1,5 +1,7 @@
 package local.fg.control;
 
+import static local.fg.control.Lang.t;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -10,6 +12,7 @@ import android.os.SystemClock;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,6 +45,10 @@ final class Link {
         born = SystemClock.elapsedRealtime();
         handle = new Handle(app);
         prefs = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("apart", false)) {  // the experiments have a switch each since 0.22
+            put(Options.since021(Link::chosen));
+            prefs.edit().putBoolean("apart", true).apply();
+        }
     }
 
     static void connected(IBinder b) {
@@ -64,8 +71,8 @@ final class Link {
                     return;
                 }
                 if (wait > 0) {  // it ends right after every start: try less often, but do not stay away for good
-                    Starter.problem = ours ? "이 기기는 무선 디버깅을 끄면 연결도 끊는 것 같습니다. 개발자 옵션에서 무선 디버깅을 직접 켠 뒤 '지금 연결'을 누르면 앱이 끄지 않습니다."
-                            : "연결 프로그램이 계속 멈춥니다. " + wait / 60000 + "분 뒤에 다시 연결해 봅니다.";
+                    Starter.problem = ours ? t("이 기기는 무선 디버깅을 끄면 연결도 끊는 것 같습니다. 개발자 옵션에서 무선 디버깅을 직접 켠 뒤 '지금 연결'을 누르면 앱이 끄지 않습니다.", "This device seems to drop the connection when wireless debugging is turned off. Turn wireless debugging on yourself in the developer options and press 'Connect now'; the app then leaves it on.")
+                            : t("연결 프로그램이 계속 멈춥니다. ", "The helper keeps stopping. Trying again in ") + wait / 60000 + t("분 뒤에 다시 연결해 봅니다.", " min.");
                     Starter.note(Starter.problem);
                     Starter.later(app, wait);
                     Starter.tellDropped(app);
@@ -163,8 +170,37 @@ final class Link {
         return prefs.getBoolean("lowLatency", false);
     }
 
-    static boolean marks() {
-        return prefs.getBoolean("marks", false);
+    /** What the user chose, whether or not it applies now. */
+    static boolean chosen(String key) {
+        return prefs.getBoolean(key, Options.initial(key));
+    }
+
+    /** What of it applies. */
+    static Options options() {
+        return new Options(stable() ? "3" : lowLatency() ? "low" : "auto", Link::chosen);
+    }
+
+    /** Everything that is still being tried, off. */
+    static void leaveLab() {
+        final SharedPreferences.Editor e = prefs.edit();
+        for (String key : Options.LAB) e.remove(key);
+        e.apply();
+        send();
+    }
+
+    /** Turns an experiment on or off, and what cannot be with it. Says what else changed. */
+    static Map<String, Boolean> experiment(String key, boolean on) {
+        final Map<String, Boolean> change = Options.with(key, on, Link::chosen);
+        put(change);
+        send();
+        change.remove(key);
+        return change;
+    }
+
+    private static void put(Map<String, Boolean> change) {
+        final SharedPreferences.Editor e = prefs.edit();
+        for (Map.Entry<String, Boolean> x : change.entrySet()) e.putBoolean(x.getKey(), x.getValue());
+        e.apply();
     }
 
     /** Keep 120 Hz when the device is hot. */
@@ -172,47 +208,8 @@ final class Link {
         return prefs.getBoolean("hold", true);
     }
 
-    /** Show the pictures at the beat of the game, not as they come. */
-    static boolean even() {
-        return prefs.getBoolean("even", true);
-    }
-
-    static boolean hud() {
-        return prefs.getBoolean("hud", false);
-    }
-
-    /** Search the motion at a lower size: less work for the GPU. */
-    static boolean light() {
-        return prefs.getBoolean("light", false);
-    }
-
-    /** A cheaper search and coarser drawing where there is no fine detail; the light mode goes before it. */
-    static boolean save() {
-        return prefs.getBoolean("save", false);
-    }
-
-    /** The finer plan (Plan.fine): another way of matching, with fixed text as a layer of its own. HUD protection and the saver belong to the usual one. */
-    static boolean fine() {
-        return prefs.getBoolean("fine", false);
-    }
-
-    /** Work at a lower size than the screen and let the display hardware draw it larger (Plan.smaller). */
-    static boolean small() {
-        return prefs.getBoolean("small", false);
-    }
-
-    /** A picture for every refresh from a game at 30 to 45 fps, not one between two of its own. Needs fine(). */
-    static boolean more() {
-        return prefs.getBoolean("more", false);
-    }
-
     static boolean fps() {
         return prefs.getBoolean("fps", true);
-    }
-
-    /** Hide the gesture bar while interpolating (it costs the display a refresh). Off for screens that misbehave (#30). */
-    static boolean bar() {
-        return prefs.getBoolean("bar", true);
     }
 
     static void set(String key, boolean v) {
@@ -241,18 +238,10 @@ final class Link {
     static void send() {
         Bundle b = new Bundle();
         b.putInt("mode", mode());
-        b.putString("lead", stable() ? "3" : lowLatency() ? "low" : "auto");
-        b.putBoolean("marks", marks());
+        b.putString("lead", options().lead);
+        for (String key : Options.KEYS) b.putBoolean(key, chosen(key));
         b.putBoolean("fps", fps());
         b.putBoolean("hold", hold());
-        b.putBoolean("hud", hud());
-        b.putBoolean("light", light());
-        b.putBoolean("save", save());
-        b.putBoolean("fine", fine());
-        b.putBoolean("small", small());
-        b.putBoolean("more", more());
-        b.putBoolean("even", even());
-        b.putBoolean("bar", bar());
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
         SEND.execute(() -> call(Broker.SET, b));

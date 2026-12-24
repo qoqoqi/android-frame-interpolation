@@ -1,5 +1,7 @@
 package local.fg.control;
 
+import static local.fg.control.Lang.t;
+
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
@@ -60,10 +62,10 @@ public class GamesActivity extends Activity {
         final LinearLayout top = Ui.line(this);
         top.setPadding(p, p / 2, p, p / 2);
         final LinearLayout words = Ui.column(this);
-        Ui.heading(this, words, "보간을 켤 게임");
-        Ui.note(this, words, "고른 앱과 게임이 위에 있습니다. 에뮬레이터 게임은 에뮬레이터 앱을 고르세요.", 2);
+        Ui.heading(this, words, t("보간을 켤 게임", "Games to interpolate"));
+        Ui.note(this, words, t("고른 앱과 게임이 위에 있습니다. 에뮬레이터 게임은 에뮬레이터 앱을 고르세요.", "Chosen apps and games are at the top. For emulated games, choose the emulator app."), 2);
         top.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        final Button done = Ui.button(this, top, "완료", true);
+        final Button done = Ui.button(this, top, t("완료", "Done"), true);
         ((LinearLayout.LayoutParams) done.getLayoutParams()).leftMargin = p;
         Ui.gap(done, 0);
         done.setOnClickListener(v -> finish());
@@ -106,7 +108,7 @@ public class GamesActivity extends Activity {
             v.setTextColor(Ui.TEXT);
             v.setTextSize(16);
             v.setCheckMarkTintList(Ui.tint());
-            v.setText(Ui.two(a.name, a.game ? "게임" : ""));
+            v.setText(Ui.two(a.name, a.game ? t("게임", "Game") : ""));
             v.setChecked(chosen.contains(a.pkg));
             return v;
         }
