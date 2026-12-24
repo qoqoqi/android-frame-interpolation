@@ -4,6 +4,7 @@
 #include "../engine/engine.hpp"
 #include "ease.hpp"
 #include "latency.hpp"
+#include "blink.hpp"
 #include "even.hpp"
 #include "pace.hpp"
 #include "rest.hpp"
@@ -66,6 +67,7 @@ struct Live : Engine {
     const bool more = std::getenv("FG_MORE");  // a picture for every refresh from a game at 30 to 45 fps (needs the finer plan)
     const double moreMs = more && std::atof(std::getenv("FG_MORE")) > 1 ? std::atof(std::getenv("FG_MORE")) : 37.5;  // FG_MORE=<ms>: games down to this beat, for tests
     static constexpr double MOST = 6.5;  // no more pictures than the ring of frames has room for
+    Blink blink;  // with BFI: whether the game is steady enough for black pictures
     Even even;  // which of the refreshes after the lead
     Rest rest;
     // With something new in every refresh no refresh is free: once the system has skipped one, all frames after it are late,
@@ -705,6 +707,7 @@ struct Live : Engine {
         pace.resume(now());
         latency = {};
         even.restart();
+        blink.restart();
         ease.restart();
         shots.clear();
         sift = {};
@@ -839,7 +842,10 @@ struct Live : Engine {
                 if (trace) std::printf("LOW_LATENCY %d %lld\n", int(immediate), static_cast<long long>(s));
             }
             const bool isolated = !immediate && !bypass && pace.isolatedHold(gap, r, even.gaps);
-            const Even::Slot slot = next.step(gap, isolated);
+            Even::Slot slot = next.step(gap, isolated);
+            Blink nextBlink = blink;
+            // Black stays for one refresh, also when the game stumbles and there is room for more.
+            if (bfi) slot.mid = nextBlink.step(gap, r) && slot.mid >= 0 ? slot.real - 1 : -1;
             const bool interp = have && !bypass && (immediate ? gap >= 1 : slot.mid >= 0) && rest.state == Rest::WORK;
             if (flip) ease.light = s / 1000000000 & 1;
             if (ease.on && ease.light != bool(id) && rest.state == Rest::WORK) swap();  // not earlier: take() has to fill its images first
@@ -873,12 +879,13 @@ struct Live : Engine {
             }
             const bool leave = interp && (immediate ? latency.skip(s, gap) :
                 slow >= SLOW && (toReal <= r || mids > 1) && s - leftAt >= leavePause);
-            const bool early = interp && !leave && !sift.likely(s, r) &&
+            // Not with BFI: after a duplicate no real picture follows, and the black one would stay (a paused game).
+            const bool early = interp && !bfi && !leave && !sift.likely(s, r) &&
                 (immediate || (pace.lead <= EARLY && !(gap < 4 && snap(target) < lastDue + r * 3 / 4)));
             bool motionSent = false;  // this capture's pair ran the motion pass, so its scene-cut flag is to be copied
             if (early) {
                 resolveCut();  // before this pair is submitted, prepared frame or not: recording order is not execution order
-                motionSent = !bfi;  // a black picture runs no motion pass, so there is no scene-cut flag to copy
+                motionSent = true;
                 const int64_t before = stamp;
                 stamp = s;
                 real = false;
@@ -890,7 +897,7 @@ struct Live : Engine {
                     draw(ring[RING], heldIdx);
                     send(ring[RING], heldIdx);
                 } else {
-                    showMid();
+                    show(true);
                 }
                 cur ^= 1;
                 stamp = before;
@@ -911,6 +918,7 @@ struct Live : Engine {
             stamp = s;
             if (lowLatency && !bypass) latency.capture(s, r);
             even = next;
+            blink = nextBlink;
             cur ^= 1;
             ++frames;
             ++fpsIn;
@@ -953,7 +961,7 @@ struct Live : Engine {
                     real = true;
                     show(false);
                 } else pair(toReal);
-                motionSent = !bfi;
+                motionSent = !bfi;  // a black picture runs no motion pass, so there is no scene-cut flag to copy
             }
             real = true;
             if (early || !interp || skipping) show(false);

@@ -175,9 +175,9 @@ final class Link {
         return prefs.getBoolean(key, Options.initial(key));
     }
 
-    /** What of it applies. */
+    /** What of it applies. The BFI switch does not with chosen games: each has its own choice in the list. */
     static Options options() {
-        return new Options(stable() ? "3" : lowLatency() ? "low" : "auto", Link::chosen);
+        return new Options(stable() ? "3" : lowLatency() ? "low" : "auto", k -> chosen(k) && !(k.equals("bfi") && mode() == Broker.GAMES));
     }
 
     /** Everything that is still being tried, off. */

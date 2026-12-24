@@ -64,7 +64,7 @@ public class GamesActivity extends Activity {
         top.setPadding(p, p / 2, p, p / 2);
         final LinearLayout words = Ui.column(this);
         Ui.heading(this, words, t("보간을 켤 게임", "Games to interpolate"));
-        Ui.note(this, words, t("눌러서 보간, BFI(검은 프레임), 끄기를 바꿉니다. 고른 앱과 게임이 위에 있습니다. 에뮬레이터 게임은 에뮬레이터 앱을 고르세요.", "Tap to switch between interpolation, BFI (black frames) and off. Chosen apps and games are at the top. For emulated games, choose the emulator app."), 2);
+        Ui.note(this, words, t("눌러서 보간, BFI(검은 프레임), 끄기를 바꿉니다. BFI는 60fps 게임에서만 작동하고 화면이 깜빡이니, 빛에 민감하면 쓰지 마세요. 고른 앱과 게임이 위에 있습니다. 에뮬레이터 게임은 에뮬레이터 앱을 고르세요.", "Tap to switch between interpolation, BFI (black frames) and off. BFI works only in 60 fps games and makes the screen flicker; do not use it if you are sensitive to flashing light. Chosen apps and games are at the top. For emulated games, choose the emulator app."), 2);
         top.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         final Button done = Ui.button(this, top, t("완료", "Done"), true);
         ((LinearLayout.LayoutParams) done.getLayoutParams()).leftMargin = p;

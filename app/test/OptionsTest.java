@@ -44,6 +44,12 @@ public class OptionsTest {
             // never two methods at once, and nothing that was not chosen
             check(!(o.fine && (o.hud || o.save || o.vrs || o.light)) && !(o.light && (o.hud || o.save || o.vrs || o.more)), at);
             check(o.same(new Options(lead, on::contains)), at);
+            // with chosen games the list decides: an app set to interpolation gets everything it would without the lab switch
+            final Set<String> without = new HashSet<>(on), with = new HashSet<>(on);
+            without.remove("bfi");
+            with.add("bfi");
+            check(o.bfi(false).same(new Options(lead, without::contains)) && o.bfi(false).environment().equals(new Options(lead, without::contains).environment()), "interpolation in the list: " + at);
+            check(o.bfi(true).same(new Options(lead, with::contains)) && o.bfi(true).bfi, "BFI in the list: " + at);
             // choices of 0.21 give the same as before, and nothing hides another any more
             if (!vrs) {
                 final Set<String> now = new HashSet<>(on);

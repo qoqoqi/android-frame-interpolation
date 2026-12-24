@@ -27,8 +27,10 @@ final class Options {
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
     final boolean light, small, fine, hud, save, vrs, more, even, bar, marks, bfi;
+    private final Predicate<String> chosen;
 
     Options(String lead, Predicate<String> chosen) {
+        this.chosen = chosen;
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
         light = chosen.test("light");
         even = chosen.test("even");
@@ -41,6 +43,11 @@ final class Options {
         more = chosen.test("more") && fine && even && !this.lead.equals("low");
         bar = chosen.test("bar");
         marks = chosen.test("marks");
+    }
+
+    /** The same choices for an app that gets BFI, or one that does not, whatever the lab switch says. */
+    Options bfi(boolean on) {
+        return new Options(lead, k -> k.equals("bfi") ? on : chosen.test(k));
     }
 
     /** What a choice is before the user makes one. */
