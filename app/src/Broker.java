@@ -60,6 +60,7 @@ public class Broker extends Binder {
     int handleW, handleH;   // the screen it was last shown for
     String place = "";
     List<String> games = new ArrayList<>();
+    List<String> bfiGames = new ArrayList<>();  // of the chosen games, the ones that get black frames instead of interpolation
 
     // running
     final ChildSlot<java.lang.Process> slot = new ChildSlot<>();
@@ -269,7 +270,7 @@ public class Broker extends Binder {
 
     void set(Bundle b) {
         final Options now = new Options(b.getString("lead"), k -> b.getBoolean(k, Options.initial(k)));
-        final boolean restart = !now.same(options);
+        final Options before = applied();
         options = now;
         mode = b.getInt("mode");
         fps = b.getBoolean("fps");
@@ -282,9 +283,11 @@ public class Broker extends Binder {
         }
         games = b.getStringArrayList("games");
         if (games == null) games = new ArrayList<>();
+        final List<String> bfi = b.getStringArrayList("bfiGames");
+        bfiGames = bfi == null ? new ArrayList<>() : bfi;
         gaveUp = false;  // the crash count keeps its minute: changing a setting is a retry, not a clean slate
         message = "";
-        if (restart) kill();
+        if (!applied().same(before)) kill();
         away = 2;  // no grace when the user changes something
         update();
         hud();
@@ -465,13 +468,14 @@ public class Broker extends Binder {
         if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
         try {
+            final Options options = applied();
             final int[] at = options.size(w, h);
             Files.write(new File(DIR, "plan.bin").toPath(), options.plan(at[0], at[1]));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
             final File other = new File(DIR, "light.bin");
             if (options.light) Files.deleteIfExists(other.toPath());
             else Files.write(other.toPath(), Plan.build(at[0], at[1], true));
-            start();
+            start(options);
             childW = w;
             childH = h;
         } catch (Exception e) {
@@ -480,7 +484,12 @@ public class Broker extends Binder {
         }
     }
 
-    void start() throws Exception {
+    /** The options for the app in front. With chosen games, each has its own choice of BFI and the lab switch says nothing. */
+    Options applied() {
+        return mode == GAMES ? options.bfi(bfiGames.contains(foreground)) : options;
+    }
+
+    void start(Options options) throws Exception {
         ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", "low".equals(options.lead) ? "auto" : options.lead, "interp-watch").redirectErrorStream(true);
         p.environment().put("CLASSPATH", apk);
         p.environment().put("FG_FPS", "1");

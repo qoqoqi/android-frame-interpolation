@@ -12,30 +12,42 @@ import java.util.function.Predicate;
  * The light mode goes before the method, the method before its own extras: HUD protection, the shorter search and VRS belong to the usual
  * method (the finer one draws so little that VRS costs more than it saves: docs/GPU_SAVER.md), a picture for every refresh to the finer one, and only at an even pace. The app keeps such choices from clashing (with()), so that each can have a
  * switch of its own. What does not apply because of the light or the low latency mode stays chosen, for when it does again.
+ *
+ * BFI (black frame insertion) goes before all of that: where an interpolated picture would go, a black one goes instead, so
+ * nothing is searched or drawn and the method and its extras do not apply. They stay chosen, as with the light mode. Which
+ * apps get BFI instead of interpolation is the broker's business (per chosen game, or this switch when always on).
  */
 final class Options {
     /** The names of the choices, in the preferences and on the way to the broker. */
-    static final String[] KEYS = {"light", "small", "fine", "hud", "save", "vrs", "more", "even", "bar", "marks"};
+    static final String[] KEYS = {"light", "small", "fine", "hud", "save", "vrs", "more", "even", "bar", "marks", "bfi"};
     /** The ones still being tried, all off at first. */
-    static final String[] LAB = {"small", "fine", "hud", "save", "vrs", "more"};
+    static final String[] LAB = {"small", "fine", "hud", "save", "vrs", "more", "bfi"};
     private static final Set<String> ON = Set.of("even", "bar");
 
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
-    final boolean light, small, fine, hud, save, vrs, more, even, bar, marks;
+    final boolean light, small, fine, hud, save, vrs, more, even, bar, marks, bfi;
+    private final Predicate<String> chosen;
 
     Options(String lead, Predicate<String> chosen) {
+        this.chosen = chosen;
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
         light = chosen.test("light");
         even = chosen.test("even");
         small = chosen.test("small");
-        fine = chosen.test("fine") && !light;
-        hud = chosen.test("hud") && !light && !fine;
-        save = chosen.test("save") && !light && !fine;
-        vrs = chosen.test("vrs") && !light && !fine;
+        bfi = chosen.test("bfi");
+        fine = chosen.test("fine") && !light && !bfi;
+        hud = chosen.test("hud") && !light && !fine && !bfi;
+        save = chosen.test("save") && !light && !fine && !bfi;
+        vrs = chosen.test("vrs") && !light && !fine && !bfi;
         more = chosen.test("more") && fine && even && !this.lead.equals("low");
         bar = chosen.test("bar");
         marks = chosen.test("marks");
+    }
+
+    /** The same choices for an app that gets BFI, or one that does not, whatever the lab switch says. */
+    Options bfi(boolean on) {
+        return new Options(lead, k -> k.equals("bfi") ? on : chosen.test(k));
     }
 
     /** What a choice is before the user makes one. */
@@ -87,12 +99,13 @@ final class Options {
         if (!bar) e.put("FG_KEEPBAR", "1");
         if (vrs) e.put("FG_COARSE", "1");
         if (more) e.put("FG_MORE", "1");
+        if (bfi) e.put("FG_BFI", "1");
         return e;
     }
 
     /** Whether a running interpolation can go on with these. */
     boolean same(Options o) {
         return lead.equals(o.lead) && light == o.light && small == o.small && fine == o.fine && hud == o.hud && save == o.save && vrs == o.vrs && more == o.more
-                && even == o.even && bar == o.bar && marks == o.marks;
+                && even == o.even && bar == o.bar && marks == o.marks && bfi == o.bfi;
     }
 }
