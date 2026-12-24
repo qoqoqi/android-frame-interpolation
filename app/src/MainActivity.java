@@ -303,7 +303,7 @@ public class MainActivity extends Activity {
 
         Ui.section(this, in, "게임하는 동안");
         toggle(in, "프레임 표시창", "보간된 초당 프레임 수를 게임 위에 보여 줍니다. 끌어서 옮길 수 있습니다.", "fps", Link.fps());
-        toggle(in, "120Hz 유지", "시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 120Hz를 지키지만 더 뜨거울 수 있습니다.", "hold", Link.hold());
+        toggle(in, "120Hz 유지", "시스템이나 동영상 앱이 화면을 60Hz로 바꾸면 60fps 게임과 영상은 보간되지 않습니다. 켜 두면 120Hz를 지키지만 배터리를 더 쓰고 더 뜨거울 수 있습니다.", "hold", Link.hold());
     }
 
     /** A rendered action may be stale when the network or broker changes; resolve it again when pressed. */

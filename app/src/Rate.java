@@ -12,6 +12,8 @@ import java.lang.reflect.Method;
  * replaces that wish and gives it back afterwards. The thermal limits of CPU and GPU, and the shutdown, are not touched.
  * The rate it goes back to is the one the system allowed before, so a user who chose 60 Hz keeps it.
  * The system sends its wish only when it changes, so it is checked every second.
+ * Once a 60 fps game or video was seen to fill the screen, an app's own wish for less (a video player asking for 60 Hz) is
+ * overruled the same way: see Hold.
  */
 class Rate extends DisplayOverride {
     static final int HOT = 4;  // PowerManager.THERMAL_STATUS_CRITICAL
@@ -57,7 +59,8 @@ class Rate extends DisplayOverride {
 
     /**
      * Call every second while the limit shall not count. True while it is replaced. `before`: at most the rate the system allowed
-     * before. 120 Hz is preferred: a doubled 60 fps game does not fit into 144.
+     * before, and only a limit of the system counts (heat). Without it an app's wish for less counts as well (Hold).
+     * 120 Hz is preferred: a doubled 60 fps game does not fit into 144.
      */
     boolean hold(boolean before) throws Throwable {
         find();
@@ -72,7 +75,12 @@ class Rate extends DisplayOverride {
             if (before && rate(m) > usual + 1) continue;
             if (best == null || (even(m) == even(best) ? rate(m) > rate(best) : even(m))) best = m;
         }
-        if (best == null || top(is) > rate(best) - 1) return false;  // no limit
+        if (best == null) return false;
+        if (top(is) > rate(best) - 1) {  // no limit of the system
+            if (before || !Hold.appLowered(top(is), now(), least(is), rate(best))) return false;
+            apply(is, raise(is, (int) number(best, "id"), Hold.appMark(rate(best))));
+            return true;
+        }
         Object want = make(is, (int) number(best, "id"), rate(best), MARK);
         apply(is, want);
         return true;
@@ -83,7 +91,8 @@ class Rate extends DisplayOverride {
     }
 
     @Override boolean marked(Object specs) throws Throwable {
-        return least(specs) == MARK;
+        final float least = least(specs);
+        return least == MARK || Hold.isAppMark(least, rates(info()));
     }
 
     // ---- hidden interfaces, different up to Android 13 and since 14 ----
@@ -110,6 +119,11 @@ class Rate extends DisplayOverride {
         // The broker before this one may have ended while it held the rate. The system is still hot then, or it would have
         // sent a new wish: take over, with the limit the system has for that.
         Object is = get(), low = null;
+        if (Hold.isAppMark(least(is), rates(info()))) {  // it kept the rate against an app: let apps ask for any rate again
+            system = raise(is, -1, 0);
+            ours = is;
+            return;
+        }
         if (least(is) != MARK) return;
         for (Object m : modes(info())) if (rate(m) < 61 && (low == null || rate(m) > rate(low))) low = m;
         if (low == null) return;
@@ -132,6 +146,13 @@ class Rate extends DisplayOverride {
 
     private static Object[] modes(Object info) throws Throwable {
         return (Object[]) info.getClass().getField("supportedDisplayModes").get(info);
+    }
+
+    private static float[] rates(Object info) throws Throwable {
+        final Object[] m = modes(info);
+        final float[] r = new float[m.length];
+        for (int k = 0; k < m.length; ++k) r[k] = rate(m[k]);
+        return r;
     }
 
     private static float number(Object o, String field) throws Throwable {
@@ -176,12 +197,32 @@ class Rate extends DisplayOverride {
         return to;
     }
 
-    // For trying it alone: CLASSPATH=<apk> app_process / local.fg.control.Rate <seconds>
+    // Only the lowest rate apps may ask for changes (and the mode SurfaceFlinger starts from, unless `mode` < 0): the range the
+    // system allows stays as it is.
+    private static Object raise(Object from, int mode, float least) throws Throwable {
+        Class<?> c = from.getClass();
+        Object to = c.getConstructor(c).newInstance(from);
+        if (mode >= 0) c.getField("defaultMode").setInt(to, mode);
+        if (android.os.Build.VERSION.SDK_INT < 34) {
+            c.getField("appRequestRefreshRateMin").setFloat(to, least);
+            return to;
+        }
+        Object ranges = c.getField("appRequestRanges").get(to);
+        for (String kind : new String[]{"physical", "render"}) {
+            Object r = ranges.getClass().getField(kind).get(ranges);
+            r.getClass().getField("min").setFloat(r, least);
+        }
+        return to;
+    }
+
+    // For trying it alone: CLASSPATH=<apk> app_process / local.fg.control.Rate <seconds> [app]
+    // With `app` it also keeps the rate against an app's wish, as while a game fills the screen.
     public static void main(String[] a) throws Throwable {
         Rate r = new Rate();
+        final boolean app = a.length > 1 && a[1].equals("app");
         System.out.println("thermal " + thermal() + ", " + r.now() + " Hz, " + r.get2());
         for (int k = 0; k < Integer.parseInt(a[0]); ++k) {
-            System.out.println("hold " + r.hold(true));
+            System.out.println("hold " + r.hold(!app));
             Thread.sleep(1000);
             System.out.println("  " + r.now() + " Hz, " + r.get2());
         }

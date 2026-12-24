@@ -322,8 +322,9 @@ public class Broker extends Binder {
     }
 
     // A hot device is limited to 60 Hz. Either we lift that while the interpolation runs, or it has to know. Some systems also
-    // limit single games (a Lenovo tablet: Genshin Impact). At 60 Hz a 60 fps game leaves no room for new frames, so that
-    // limit is lifted, too, but only once the game was seen to fill the screen.
+    // limit single games (a Lenovo tablet: Genshin Impact), and some apps ask for 60 Hz themselves (a video player with a 60 fps
+    // video). At 60 Hz a 60 fps game leaves no room for new frames, so those are overruled, too, but only once the game was seen
+    // to fill the screen (Rate.hold(false)).
     void rate() {
         if (SystemClock.elapsedRealtime() < retryRateAt) {
             free();  // retry a failed release even when rate detection is disabled

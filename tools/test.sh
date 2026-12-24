@@ -140,6 +140,9 @@ python3 app/plans.py out/test/classes
 echo "== lifecycle"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/ChildSlot.java app/src/DisplayOverride.java app/test/LifecycleTest.java
 java -cp out/test/classes local.fg.control.LifecycleTest
+echo "== refresh rate hold"
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Hold.java app/test/HoldTest.java
+java -cp out/test/classes local.fg.control.HoldTest
 echo "== policy"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Policy.java app/src/RecoveryStep.java app/test/PolicyTest.java
 java -cp out/test/classes local.fg.control.PolicyTest
