@@ -23,7 +23,7 @@
       <category android:name="android.intent.category.LAUNCHER"/>
     </intent>
   </queries>
-  <application android:label="프레임 보간" android:icon="@drawable/icon" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+  <application android:label="@string/app" android:icon="@drawable/icon" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
@@ -34,7 +34,7 @@
     <activity android:name=".PairActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"/>
     <activity android:name=".Recovery" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"/>
     <activity android:name=".GamesActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"/>
-    <service android:name=".Tile" android:exported="true" android:label="프레임 보간" android:icon="@drawable/tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+    <service android:name=".Tile" android:exported="true" android:label="@string/app" android:icon="@drawable/tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
     </service>
     <service android:name=".Starter" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>

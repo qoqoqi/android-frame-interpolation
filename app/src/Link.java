@@ -1,5 +1,7 @@
 package local.fg.control;
 
+import static local.fg.control.Lang.t;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -69,8 +71,8 @@ final class Link {
                     return;
                 }
                 if (wait > 0) {  // it ends right after every start: try less often, but do not stay away for good
-                    Starter.problem = ours ? "이 기기는 무선 디버깅을 끄면 연결도 끊는 것 같습니다. 개발자 옵션에서 무선 디버깅을 직접 켠 뒤 '지금 연결'을 누르면 앱이 끄지 않습니다."
-                            : "연결 프로그램이 계속 멈춥니다. " + wait / 60000 + "분 뒤에 다시 연결해 봅니다.";
+                    Starter.problem = ours ? t("이 기기는 무선 디버깅을 끄면 연결도 끊는 것 같습니다. 개발자 옵션에서 무선 디버깅을 직접 켠 뒤 '지금 연결'을 누르면 앱이 끄지 않습니다.", "This device seems to drop the connection when wireless debugging is turned off. Turn wireless debugging on yourself in the developer options and press 'Connect now'; the app then leaves it on.")
+                            : t("연결 프로그램이 계속 멈춥니다. ", "The helper keeps stopping. Trying again in ") + wait / 60000 + t("분 뒤에 다시 연결해 봅니다.", " min.");
                     Starter.note(Starter.problem);
                     Starter.later(app, wait);
                     Starter.tellDropped(app);

@@ -1,5 +1,7 @@
 package local.fg.control;
 
+import static local.fg.control.Lang.t;
+
 import android.content.Context;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
@@ -71,7 +73,7 @@ final class Handle extends Binder {
             at.setTitle("fg_handle");
             place(Link.prefs.getInt("hudX", w - at.width - Math.round(16 * dp)), Link.prefs.getInt("hudY", Math.round(16 * dp)));
             final View v = new View(c);
-            v.setContentDescription("프레임 표시창");
+            v.setContentDescription(t("프레임 표시창", "Frame rate window"));
             v.setOnTouchListener(this::touch);
             wm.addView(v, at);
             view = v;

@@ -14,14 +14,14 @@ This is one person's project. The current version is **0.21**. It is not guarant
 
 ![First page of the app](app/guide/app.png)
 
-**The app, the installer and the manual are in Korean only for now.** This page gives the Korean label of each button next to its meaning. If this page and the [Korean README](README.md) differ, the Korean one is newer.
+**The app and the installer are in Korean only up to 0.21.** From the next version on they are in English unless the system is set to Korean. This page gives the Korean label of each button with the English one next to it. The manual is in Korean. If this page and the [Korean README](README.md) differ, the Korean one is newer.
 
 ## How to use it
 This is the way with a Windows PC. Without one, see [Installing without a PC](#installing-without-a-pc).
 1. Download the `zip` from [Releases](../../releases) and unpack all of it.
 2. Turn on USB debugging on the device and connect it to the PC.
 3. Run `프레임보간 설치도구.exe` (the installer) and press **설치** (Install). The program is not signed, so Windows SmartScreen may show "Windows protected your PC". Press **More info**, then **Run anyway**.
-4. Open the **프레임 보간** (Frame interpolation) app on the device, choose your games with **게임 고르기** (Choose games) and press **고른 게임만** (Chosen games only).
+4. Open the **프레임 보간** (Frame interpolation) app on the device, choose your games with **게임 고르기** (Choose games) and press **고른 게임만** (Chosen games).
 
 The other two modes are **끄기** (Off) and **항상 켜기** (Always on, also for video and other apps).
 
@@ -79,14 +79,14 @@ All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been
 | When | Turn on | Note |
 |---|---|---|
 | Outlines of moving objects break up | **새 보간 방식** (New method, since 0.21) | Also took 25 to 30 % less GPU time for interpolation with test patterns. Better left off where the same pattern repeats, such as wire mesh or tiles. [Details](docs/QUALITY_SEARCH.md) (Korean) |
-| You want a 30 fps game at 120 fps | **30fps 게임을 120fps로** (30 to 120 fps, next version) | Turns the new method on as well. Controls respond about 8 ms later. |
+| You want a 30 fps game at 120 fps | **30fps 게임을 120fps로** (30 fps games to 120 fps, next version) | Turns the new method on as well. Controls respond about 8 ms later. |
 | You want interpolation to use less GPU | **VRS로 그리기** (Draw with VRS) and **움직임 탐색 줄이기** (Shorter motion search). In 0.20 and 0.21 both are one switch, GPU 절약 | With the usual method and both on, GPU time fell by 15 to 19 % with test patterns. Outlines of fast objects may get a little rougher. [Details](docs/GPU_SAVER.md) (Korean) |
 | The frame rate does not double on a device with a large screen | **해상도 줄여 처리** (Reduced size, next version) | The picture gets a little softer and the GPU load drops. Not yet checked on a tablet. |
 | Fixed HUD or text looks torn | **HUD 보호** (HUD protection, since 0.18.5) | May flicker in some games. Took about 0.23 ms more GPU time per frame on the Duo. The new method has something similar built in, so the two are not used together. |
 
 - **Battery use and heat may go up.** How much has not been measured.
 - **Better not use it in online games.** Depending on their rules you could be penalised.
-- **To cut display latency in 60 fps games** on a 120 Hz screen, choose **저지연 모드** (Low latency mode) under **화질** (since 0.18.5, off by default). When the display queue gets long, it leaves out some interpolated frames.
+- **To cut display latency in 60 fps games** on a 120 Hz screen, choose **저지연 모드** (Low latency) under **화질** (since 0.18.5, off by default). When the display queue gets long, it leaves out some interpolated frames.
 - **If only the wallpaper is black after leaving a game,** turn off **제스처 바 숨기기** (Hide the gesture bar) under **화질**. This was reported to happen now and then on the AYN Odin3 (#30). Opening and closing any app brings the wallpaper back.
 - Some banking apps and games may refuse to run while USB debugging is on.
 

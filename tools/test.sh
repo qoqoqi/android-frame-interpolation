@@ -141,7 +141,7 @@ echo "== lifecycle"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/ChildSlot.java app/src/DisplayOverride.java app/test/LifecycleTest.java
 java -cp out/test/classes local.fg.control.LifecycleTest
 echo "== policy"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Policy.java app/src/RecoveryStep.java app/test/PolicyTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Policy.java app/src/Lang.java app/src/RecoveryStep.java app/test/PolicyTest.java
 java -cp out/test/classes local.fg.control.PolicyTest
 echo "== options"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Options.java app/test/OptionsTest.java
@@ -226,7 +226,7 @@ for name, text in stubs.items():
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(text + '\n', 'utf-8')
 PY
-javac -encoding UTF-8 --release 11 -d out/test/classes $(find out/test/stubs -name '*.java') app/src/Update.java app/test/UpdateTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes $(find out/test/stubs -name '*.java') app/src/Lang.java app/src/Update.java app/test/UpdateTest.java
 java -cp out/test/classes local.fg.control.UpdateTest
 echo "== pairing"
 # The pairing client of 'PC 없이 등록' (Spake2, Pairing) is plain Java; tools/pair_interop/run.sh checks it against BoringSSL and the real adb.
@@ -236,5 +236,7 @@ echo "== feedback"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Feedback.java app/test/FeedbackTest.java
 java -cp out/test/classes local.fg.control.FeedbackTest
 python3 tools/feedback/devices_test.py
+echo "== both languages"
+python3 tools/lang_test.py
 echo "== frame probe"
 python3 tools/frame_probe_test.py

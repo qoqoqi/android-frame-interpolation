@@ -1,5 +1,7 @@
 package local.fg.control;
 
+import static local.fg.control.Lang.t;
+
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -28,7 +30,7 @@ public final class Recovery extends Activity {
         switch (step(this)) {
             case RETRY:
                 final TextView status = new TextView(this);
-                status.setText("연결하는 중…");
+                status.setText(t("연결하는 중…", "Connecting…"));
                 status.setGravity(android.view.Gravity.CENTER);
                 setContentView(status);
                 Link.again();

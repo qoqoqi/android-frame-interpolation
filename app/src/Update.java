@@ -1,5 +1,7 @@
 package local.fg.control;
 
+import static local.fg.control.Lang.t;
+
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.job.JobParameters;
@@ -133,7 +135,7 @@ public class Update extends JobService {
                 if (!Broker.PKG.equals(x.getAppPackageName())) continue;
                 long age = System.currentTimeMillis() - x.getCreatedMillis();
                 if (protectSession(x.isActive(), x.isSealed(), age)) {
-                    problem = "이전 설치 요청이 진행 중입니다. 설치 창을 확인하고 잠시 후 다시 시도하세요.";
+                    problem = t("이전 설치 요청이 진행 중입니다. 설치 창을 확인하고 잠시 후 다시 시도하세요.", "An earlier installation is still in progress. Check the install window and try again in a moment.");
                     busy = false;
                     return;
                 }
@@ -141,9 +143,9 @@ public class Update extends JobService {
             }
             final HttpURLConnection h = open(RELEASES + "download/v" + v + "/frame-interpolation-" + v + ".apk");
             try {
-                if (h.getResponseCode() != 200) throw new IOException("응답 " + h.getResponseCode());
+                if (h.getResponseCode() != 200) throw new IOException(t("응답 ", "response ") + h.getResponseCode());
                 final long size = h.getContentLengthLong();
-                if (size > MAX_APK) throw new IOException("파일이 너무 큽니다: " + size);
+                if (size > MAX_APK) throw new IOException(t("파일이 너무 큽니다: ", "the file is too large: ") + size);
                 final PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 p.setAppPackageName(Broker.PKG);
                 id = all.createSession(p);
@@ -152,7 +154,7 @@ public class Update extends JobService {
                     try (InputStream in = h.getInputStream(); OutputStream out = s.openWrite("app", 0, size)) {
                         final byte[] b = new byte[65536];
                         for (int k; (k = in.read(b)) > 0; n += k) {
-                            if (n + k > MAX_APK) throw new IOException("파일이 너무 큽니다");
+                            if (n + k > MAX_APK) throw new IOException(t("파일이 너무 큽니다", "the file is too large"));
                             out.write(b, 0, k);
                         }
                         s.fsync(out);
@@ -170,7 +172,7 @@ public class Update extends JobService {
                 all.abandonSession(id);
             } catch (RuntimeException ignored) {  // already gone
             }
-            problem = "받지 못했습니다. 와이파이를 확인하고 다시 누르거나 PC의 새 설치도구로 업데이트하세요. (" + e.getMessage() + ")";
+            problem = t("받지 못했습니다. 와이파이를 확인하고 다시 누르거나 PC의 새 설치도구로 업데이트하세요. (", "Could not download. Check Wi-Fi and press again, or update with the new installer on a PC. (") + e.getMessage() + ")";
             busy = false;
         }
     }
@@ -193,7 +195,7 @@ public class Update extends JobService {
             waitingUntil = 0;
             busy = false;
             if (s != PackageInstaller.STATUS_SUCCESS && s != PackageInstaller.STATUS_FAILURE_ABORTED)
-                problem = "설치하지 못했습니다. PC의 새 설치도구로 업데이트하세요. (" + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) + ")";
+                problem = t("설치하지 못했습니다. PC의 새 설치도구로 업데이트하세요. (", "Could not install. Update with the new installer on a PC. (") + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) + ")";
         }
     }
 
