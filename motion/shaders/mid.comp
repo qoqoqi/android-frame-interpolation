@@ -1,5 +1,5 @@
-// The middle picture of the finer plan. T0 A, T1 B, T2 fine field, T3 mix.comp
-// i[0].xy = W, H;  f[0] = field uv scale (x, y), vector scale to uv (x, y)
+// A picture between two frames, by the finer plan. T0 A, T1 B, T2 fine field, T3 mix.comp
+// i[0].xy = W, H;  f[0] = field uv scale (x, y), vector scale to uv (x, y);  f[1].x = its time, 0 at A, 1 at B. The field belongs to the middle
 // With FRAG this is a fragment shader that draws straight into the window (../../engine/engine.hpp).
 #ifdef FRAG
 layout(location = 0) in highp vec2 uv;
@@ -8,18 +8,21 @@ layout(location = 0) out mediump vec4 colour;
 layout(set = 0, binding = 4, rgba8) uniform writeonly mediump image2D O0;
 #endif
 
+#define T pc.f[1].x
+
 mediump float most(mediump vec3 v) { return max(max(v.r, v.g), v.b); }
 
 mediump vec3 synthesize(vec2 pos) {
-    vec2 fp = pos * pc.f[0].xy, d = textureLod(T2, fp, 0.0).xy * pc.f[0].zw, ua = pos - d, ub = pos + d;
+    vec2 fp = pos * pc.f[0].xy, d = textureLod(T2, fp, 0.0).xy * pc.f[0].zw, ua = pos - 2.0 * T * d, ub = pos + 2.0 * (1.0 - T) * d;
     mediump vec4 how = textureLod(T3, fp, 0.0);
     if (how.w > 0.75) return textureLod(T0, pos, 0.0).rgb;
     mediump vec3 wa = textureLod(T0, ua, 0.0).rgb, wb = textureLod(T1, ub, 0.0).rgb;
     // CLAMP_TO_EDGE repeats the border pixel where one frame has no picture (the warp leaves it): use the other frame there.
     bool outA = any(greaterThan(abs(ua - 0.5), vec2(0.5))), outB = any(greaterThan(abs(ub - 0.5), vec2(0.5)));
-    mediump vec3 c = mix(wb, wa, outA == outB ? how.z : outA ? 0.0 : 1.0);
+    mediump float older = how.z * (1.0 - T), newer = (1.0 - how.z) * T;  // the nearer frame counts more
+    mediump vec3 c = mix(wb, wa, outA == outB ? older / (older + newer) : outA ? 0.0 : 1.0);
     if (how.x > 0.0 || how.y > 0.0) {
-        mediump vec3 a = textureLod(T0, pos, 0.0).rgb, b = textureLod(T1, pos, 0.0).rgb, mean = 0.5 * (a + b);
+        mediump vec3 a = textureLod(T0, pos, 0.0).rgb, b = textureLod(T1, pos, 0.0).rgb, mean = mix(a, b, T);
         mediump float change = most(abs(a - b));
         // Not trusted: the middle one of both warps and the plain mean, unless that mean would be a double image.
         if (outA == outB) c = mix(c, max(min(wa, wb), min(max(wa, wb), mean)), how.x * (1.0 - smoothstep(0.05, 0.12, change)));

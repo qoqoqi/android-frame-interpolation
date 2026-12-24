@@ -141,7 +141,7 @@ echo "== lifecycle"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/ChildSlot.java app/src/DisplayOverride.java app/test/LifecycleTest.java
 java -cp out/test/classes local.fg.control.LifecycleTest
 echo "== policy"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Policy.java app/src/RecoveryStep.java app/test/PolicyTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Policy.java app/src/RecoveryStep.java app/test/PolicyTest.java
 java -cp out/test/classes local.fg.control.PolicyTest
 echo "== diagnostics"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Session.java app/test/SessionTest.java

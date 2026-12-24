@@ -35,6 +35,10 @@ MEASURED = {
     (1207, 543, 'fine'): [0.387, 0.388, 0.012],
 }
 
+# The same for the moments a quarter and three quarters of the way: pan, objects, panel; the worse of the two. From an RTX 5070 plus the
+# .13 that Mesa's lavapipe was off by at most; the runner's own numbers may replace them.
+MOMENTS = {(1280, 720): [0.49, 0.444, 0.574], (1207, 543): [0.61, 0.508, 0.711]}
+
 
 def limit(measured):
     return round(1.1 * measured + .05, 3)
@@ -145,6 +149,23 @@ def main():
                 for to, last in ('scene', (scenes.cut(scenes.other, 0, 0) * .45).astype(np.uint8)), ('empty', np.full((size[1], size[0], 3), 40, np.uint8)):
                     out, a, b = play(scenes.pan, last)
                     judge(f'{tag} cut to {to}', min(float(np.abs(out - v).mean()) for v in (a, b)), .1)
+            finally:
+                host.close()
+        # The finer plan can draw any moment between two frames (30 to 120 fps). The pictures move twice as far for that, so that
+        # a quarter and three quarters are whole pixels, too.
+        for quarter in 1, 3:
+            plan = mplan.fine(*size)
+            mid = next(o for o in plan.ops if getattr(o, 'kernel', '') == 'mid')
+            mid.f = [*mid.f[:4], quarter / 4]
+            host = oracle_vk.Host(spv)
+            try:
+                host.load(plan)
+                for k, scene in enumerate(('pan', 'objects', 'panel')):
+                    draw = getattr(scenes, scene)
+                    host.reset()
+                    for at in range(0, 4 * PAIRS, 4):
+                        out = host.run(opaque(draw(at)), opaque(draw(at + 4)))[..., :3].astype(np.float32)
+                    judge(f'{size[0]}x{size[1]} fine {scene} at {quarter}/4', float(np.abs(out - draw(at + quarter)).mean()), limit(MOMENTS[size][k]))
             finally:
                 host.close()
     print(f'{time.time() - began:.0f} s')

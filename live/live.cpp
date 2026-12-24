@@ -17,7 +17,9 @@
 #include <sys/resource.h>
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
+#include <thread>
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
@@ -34,7 +36,7 @@ std::vector<uint8_t> file(const std::string& n) {
     return d;
 }
 
-struct Shot { int64_t due, stamp, submitted; bool real; int lead; bool tight, dense, immediate; };
+struct Shot { int64_t due, stamp, submitted; bool real; int lead; bool tight, dense, immediate; float when; };
 
 struct Live : Engine {
     AImageReader* reader = nullptr;
@@ -62,6 +64,9 @@ struct Live : Engine {
     int fpsIn = 0, fpsOut = 0;
     int64_t fpsStart = 0;
     std::atomic<int64_t> cycleNow{0};  // the refresh of the screen has changed to this (ns)
+    const bool more = std::getenv("FG_MORE");  // a picture for every refresh from a game at 30 to 45 fps (needs the finer plan)
+    const double moreMs = more && std::atof(std::getenv("FG_MORE")) > 1 ? std::atof(std::getenv("FG_MORE")) : 37.5;  // FG_MORE=<ms>: games down to this beat, for tests
+    static constexpr double MOST = 6.5;  // no more pictures than the ring of frames has room for
     Even even;  // which of the refreshes after the lead
     Rest rest;
     // With something new in every refresh no refresh is free: once the system has skipped one, all frames after it are late,
@@ -558,13 +563,42 @@ struct Live : Engine {
         show(false);
     }
 
+    // One more picture between the same two frames, for the moment `when`. The search is done, only the drawing is left.
+    void again() {
+        Frame& f = ring[head];
+        const uint32_t idx = window(f);
+        if (idx == NO_IMAGE) return;
+        head = (head + 1) % RING;
+        motion(f, nullptr, false);
+        f.timed = f.again = true;
+        real = false;
+        draw(f, idx);
+        send(f, idx);
+    }
+
     int64_t plan() override {
         int64_t due = snap(target);
         if (due < lastDue + int64_t(refresh) * 3 / 4) due = lastDue + int64_t(refresh);
         lastDue = due;
         const bool tight = !real && Pace::tightPair(pairSpan, due - stamp, int64_t(refresh), dense);
-        shots[pid] = {due, stamp, immediate ? now() : 0, real, pace.lead, tight, !real && dense, immediate};
+        shots[pid] = {due, stamp, immediate ? now() : 0, real, pace.lead, tight, !real && dense, immediate, when};
         return immediate ? 0 : due;
+    }
+
+    // Before a present on a device that neither holds a picture back until its time nor says when it was shown. Every picture
+    // is shown then, one a refresh. That suits a doubled 60 fps game; at 30 the real picture has to wait here, or the
+    // interpolated one would be gone after one refresh and the real one stay for three.
+    int64_t midSent = 0;
+    void blind() override {
+        const int64_t r = int64_t(refresh);
+        if (!real) midSent = now();
+        else if (pairSpan >= 2 * r) {
+            const int64_t wait = midSent + pairSpan - r / 2 - now();
+            if (wait > 0 && wait < 8 * r) std::this_thread::sleep_for(std::chrono::nanoseconds(wait));
+        }
+        if (trace) std::printf("U %d %lld\n", int(real), static_cast<long long>(now()));
+        ++count;
+        ++fpsOut;
     }
 
     void shown(uint32_t id, int64_t at) override {
@@ -611,7 +645,7 @@ struct Live : Engine {
             else if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
         }
         if (trace && s.real) std::printf("R %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));
-        if (trace && !s.real) std::printf("M %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));  // interpolated: capture, shown, planned
+        if (trace && !s.real) std::printf("M %lld %lld %lld %.2f\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due), double(s.when));  // interpolated: capture, shown, planned, moment
         (s.real ? latReal : latMid).push_back(double(at - s.stamp) / 1e6);
         if (lastShown && id == lastId + 1) ++outGaps[int(double(at - lastShown) / double(refresh) + .5)];
         lastShown = at;
@@ -786,6 +820,8 @@ struct Live : Engine {
             const int64_t at = seenAt = now();
             const int gap = int(double(s - stamp) / double(r) + .5);
             // below 15 fps the screen is mostly still: do not hold the new frame back
+            even.more = more && !lowLatency && displayTiming && anyTime();
+            even.most = std::min(MOST, moreMs * 1e6 / double(r));  // the same games on every screen: 30 fps is 4 refreshes at 120 Hz, 4.8 at 144
             Even next = even;  // kept if this turns out to be a new picture
 
             const bool useImmediate = lowLatency && !bypass && latency.active && gap <= 12;
@@ -803,6 +839,12 @@ struct Live : Engine {
             // unseen. If the capture turns out to be no new picture, that frame looks like the one already shown.
             level(s, r);
             target = s + tilt + (immediate ? 1 : pace.lead + (interp ? slot.mid : bypass ? 0 : slot.real)) * r;
+            // the interpolated pictures: one, or one in every refresh up to the real frame
+            const int mids = interp && !immediate && next.fills() && anyTime() ? slot.real - slot.mid : 1;
+            // Which moment they show: that of their refresh, also where a single one cannot be in the middle (24 and 40 fps).
+            const bool any = interp && !immediate && displayTiming && even.on && anyTime();
+            const auto moment = [&](int k) { return any ? float(slot.mid + k - slot.from) / float(slot.real - slot.from) : .5f; };
+            when = moment(0);
             const int64_t toReal = interp ? (immediate ? r : (slot.real - slot.mid) * r) : 0;
             pairSpan = toReal;
             dense = Pace::densePair(toReal, r, next.gaps);
@@ -821,7 +863,7 @@ struct Live : Engine {
                 }
             }
             const bool leave = interp && (immediate ? latency.skip(s, gap) :
-                slow >= SLOW && toReal <= r && s - leftAt >= leavePause);
+                slow >= SLOW && (toReal <= r || mids > 1) && s - leftAt >= leavePause);
             const bool early = interp && !leave && !sift.likely(s, r) &&
                 (immediate || (pace.lead <= EARLY && !(gap < 4 && snap(target) < lastDue + r * 3 / 4)));
             bool motionSent = false;  // this capture's pair ran the motion pass, so its scene-cut flag is to be copied
@@ -876,7 +918,9 @@ struct Live : Engine {
             const bool skipping = !early && (leave || (!immediate && interp && gap < 4 && snap(target) < lastDue + r * 3 / 4));
             if (early) {
                 ++made;
-                target += toReal;
+                const int64_t last = target + toReal;
+                for (int k = 1; k < mids; ++k) target += r, when = moment(k), again();
+                target = last;
             } else if (skipping) {
                 // Its refresh is taken (the game stumbled, or the lead just went down). At this rate no refresh is free
                 // later on, so waiting for one would delay everything from now on. Leave this picture out instead.
@@ -891,7 +935,15 @@ struct Live : Engine {
             } else if (interp) {
                 resolveCut();  // before this pair, as on the early path
                 ++made;
-                pair(toReal);
+                if (mids > 1) {
+                    const int64_t last = target + toReal;
+                    real = false;
+                    show(true);
+                    for (int k = 1; k < mids; ++k) target += r, when = moment(k), again();
+                    target = last;
+                    real = true;
+                    show(false);
+                } else pair(toReal);
                 motionSent = true;
             }
             real = true;

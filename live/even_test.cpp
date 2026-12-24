@@ -191,6 +191,43 @@ int main() {
         e.step(40);
         check(e.step(4).mid >= 0 && e.before <= 3, "starts again after a still screen");
     }
+    // One picture in every refresh (`more`): what is on the screen changes each time, also when captures come late or early.
+    const auto full = [](double beat, double late, double early, double& delay, double most = 4.5) {
+        Even e;
+        e.more = true;
+        e.most = most;
+        std::srand(7);
+        int t = 0, shown = 0, empty = 0, all = 0;
+        delay = 0;
+        for (int k = 1; k <= 4000; ++k) {
+            const double x = std::rand() % 10000 / 1e4, y = std::rand() % 10000 / 1e4;
+            const int gap = std::max(1, int(k * beat) + (x < late) - (y < early) - t);
+            t += gap;
+            const Even::Slot s = e.step(gap);
+            const bool fill = e.fills();
+            const int first = s.mid >= 0 ? t + s.mid : t + s.real;
+            if (first <= shown || s.real < 0) return 1.;
+            if (s.mid >= 0 && k > 1 && t + s.from != shown) return 1.;  // the times of the pictures count from here
+            if (k > 60) empty += first - shown - 1 + (s.mid >= 0 && !fill ? s.real - s.mid - 1 : 0), all += t + s.real - shown, delay += s.real / 3940.;
+            shown = t + s.real;
+        }
+        return double(empty) / all;
+    };
+    double delay;
+    for (const double b : {3., 4., 3.33, 3.98, 4.02}) {
+        const double empty = full(b, 0, 0, delay);
+        std::printf("beat %.2f: %.3f empty, delay %.2f\n", b, empty, delay);
+        check(empty < .02 && delay < std::ceil(b - .03) - 1 + .3, "a picture in every refresh");
+    }
+    { const double empty = full(4, .15, 0, delay); std::printf("%.3f empty, delay %.2f\n", empty, delay); check(empty < .05 && delay < 4.01, "a picture in every refresh, 15 % late"); }
+    { const double empty = full(5, 0, 0, delay); check(empty > .3 && delay < 2.1, "24 fps: one picture between, no more delay"); }
+    for (const auto& [hz, fps] : {std::pair{144., 30.}, {144., 48.}, {165., 30.}, {165., 60.}, {90., 30.}}) {  // other screens, `most` as in live.cpp
+        double d = 0;
+        const double beat = hz / fps, empty = full(beat, 0, 0, d, std::min(6.5, .0375 * hz));
+        std::printf("%.0f Hz, %.0f fps: %.1f %% without a new picture, delay %.2f of %.2f\n", hz, fps, 100 * empty, d, beat);
+        check(empty < .01 && d < beat, "every refresh, other screens");
+    }
+    { Even a, b; b.more = true; bool ok = true; for (int k = 0; k < 500; ++k) { const int g = 2 + (k % 7 == 0) - (k % 7 == 1); const auto x = a.step(g), y = b.step(g); ok &= k < 60 || (x.mid == y.mid && x.real == y.real); } check(ok, "60 fps: nothing changes"); }
     std::printf("%d failed\n", failed);
     return failed != 0;
 }

@@ -34,6 +34,12 @@ final class Plan {
         return new Plan().encodeFine(w, h, w * h > 3000000 ? 4 : 3);
     }
 
+    /** The size to work at instead of a screen of w x h: the display hardware draws the result larger. About 1080p for a tablet, 3/4 of a smaller screen. */
+    static int[] smaller(int w, int h) {
+        final double by = w * h > 3000000 ? 2 / 3. : 3 / 4.;
+        return new int[]{2 * (int) Math.rint(w * by / 2), 2 * (int) Math.rint(h * by / 2)};
+    }
+
     private int image(int format, int w, int h) {
         images.add(new int[]{format, w, h});
         return images.size() - 1;
@@ -90,17 +96,17 @@ final class Plan {
         int v = -1;
         for (int l = LEVELS - 1; l >= 0; --l) {
             final int gw = blocks(w[l], l), gh = blocks(h[l], l);
-            for (int phase = 0; phase < (l == 0 ? 3 : 2); ++phase) {  // search, median, refine
+            for (int phase = l == LEVELS - 1 ? -1 : 0; phase < (l == 0 ? 3 : 2); ++phase) {  // search (the coarsest level: near, far), median, refine
                 if (phase == 1 && save && l > 0) continue;
                 final int o = image(RGBA16F, gw, gh);
                 if (phase == 1) {
                     run(MEDIAN, gw, gh, new int[]{v}, o, true, new int[]{gw, gh});
                 } else {
-                    final boolean fine = phase == 2, has = v >= 0, own = fine || !has;  // own: starts from a field of this level
-                    final double ratio = fine ? 1 : .5, up = 1 << l;
-                    run(SEARCH, gw, gh, new int[]{packed[0][l], packed[1][l], has ? v : packed[0][l], fine ? packed[0][l] : history}, o, true,
-                            new int[]{gw, gh, w[l], h[l], own ? gw : blocks(w[l + 1], l + 1), own ? gh : blocks(h[l + 1], l + 1), has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, !fine && save && l == 0 ? 0 : 2, fine ? 0 : 1},
-                            S[l], ratio * S[l] / (own ? S[l] : S[l + 1]), 1 / ratio, 4, -1, 1, fine ? 0 : .004, fine ? 0 : .006, fine ? .5 : 1, 1 / up, up / (S[0] * fw), up / (S[0] * fh), 2, .01, fine ? 0 : 15, fine ? 0 : .25);
+                    final boolean fine = phase == 2, has = v >= 0, far = l == LEVELS - 1 && phase == 0, own = fine || far || !has;  // own: starts from a field of this level
+                    final double ratio = fine || far ? 1 : .5, up = 1 << l;
+                    run(SEARCH, gw, gh, new int[]{packed[0][l], packed[1][l], has ? v : packed[0][l], fine || far ? packed[0][l] : history}, o, true,
+                            new int[]{gw, gh, w[l], h[l], own ? gw : blocks(w[l + 1], l + 1), own ? gh : blocks(h[l + 1], l + 1), has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, !fine && save && l == 0 ? 0 : far ? 3 : 2, fine || far ? 0 : 1},
+                            S[l], ratio * S[l] / (own ? S[l] : S[l + 1]), 1 / ratio, 4, -1, 1, fine ? 0 : .004, fine ? 0 : .006, fine ? .5 : far ? 4 : 1, 1 / up, up / (S[0] * fw), up / (S[0] * fh), 2, .01, fine ? 0 : 15, fine ? 0 : .25);
                 }
                 v = o;
             }
@@ -108,7 +114,7 @@ final class Plan {
         mark("motion");
         final int cut = image(RGBA16F, fw, fh);
         // One 8x8 workgroup per row of the motion grid.
-        run(CUT, 8, 8 * fh, new int[]{v, luma[0][0], luma[1][0]}, cut, true, new int[]{20, 12, fw, fh, S[0]}, save ? .038 : .05, save ? .4 : .5);
+        run(CUT, 8, 8 * fh, new int[]{v, luma[0][0], luma[1][0]}, cut, true, new int[]{20, 12, fw, fh, S[0]}, save ? .045 : .05, .2);
         mark("occlusion");
         int mask = cut;
         double maskX = 1, maskY = 1;
@@ -150,7 +156,7 @@ final class Plan {
         final int[][] luma = new int[2][LEVELS], packed = new int[2][LEVELS];
         for (int k = 0; k < 2; ++k) for (int l = 0; l < LEVELS; ++l) luma[k][l] = image(R16F, w[l], h[l]);
         final int history = image(RGBA16F, gw[0], gh[0]), field = images.size();  // the coarse search: a field per level, median, refinement
-        for (int l = LEVELS - 1; l >= 0; --l) image(RGBA16F, gw[l], gh[l]);
+        for (int l = LEVELS - 1; l >= -1; --l) image(RGBA16F, gw[Math.min(l + 1, LEVELS - 1)], gh[Math.min(l + 1, LEVELS - 1)]);
         for (int k = 0; k < 2; ++k) image(RGBA16F, gw[0], gh[0]);
         final int cut = image(RGBA16F, gw[0], gh[0]);
         final int[] look = {image(RGBA8, aw, ah), image(RGBA8, aw, ah)};
@@ -164,22 +170,22 @@ final class Plan {
         packed[0][LEVELS - 1] = luma[0][LEVELS - 1];  // the coarsest level is a few cells only
         packed[1][LEVELS - 1] = luma[1][LEVELS - 1];
         int v = field;
-        for (int l = LEVELS - 1; l >= 0; --l) for (int phase = 0; phase < (l == 0 ? 3 : 1); ++phase) {  // search, median, refine
+        for (int l = LEVELS - 1; l >= 0; --l) for (int phase = l == LEVELS - 1 ? -1 : 0; phase < (l == 0 ? 3 : 1); ++phase) {  // search (the coarsest level: near, far), median, refine
             if (phase == 1) {
                 run(MEDIAN, gw[0], gh[0], new int[]{v}, v + 1, true, new int[]{gw[0], gh[0]});
                 ++v;
                 continue;
             }
-            final boolean fine = phase == 2, has = l < LEVELS - 1, own = fine || !has;
-            final double ratio = fine ? 1 : .5, up = 1 << l;
+            final boolean fine = phase == 2, coarsest = l == LEVELS - 1, far = coarsest && phase == 0, has = !coarsest || far, own = fine || coarsest;
+            final double ratio = fine || far ? 1 : .5, up = 1 << l;
             final int o = has ? v + 1 : v;
-            run(has ? SEARCH : SEARCH4, gw[l], gh[l], new int[]{packed[0][l], packed[1][l], has ? v : packed[0][l], fine ? packed[0][l] : history}, o, true,
-                    new int[]{gw[l], gh[l], w[l], h[l], own ? gw[l] : gw[l + 1], own ? gh[l] : gh[l + 1], has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, 2, fine ? 0 : 1},
-                    4, ratio, 1 / ratio, l < 2 ? 3 : 4, -1, 1, fine ? 0 : .002, fine ? 0 : .006, fine ? .5 : 1, 1 / up, up / (4 * gw[0]), up / (4 * gh[0]), 2, .005, fine ? 0 : 15, fine ? 0 : .25);
+            run(coarsest ? SEARCH4 : SEARCH, gw[l], gh[l], new int[]{packed[0][l], packed[1][l], has ? v : packed[0][l], fine || far ? packed[0][l] : history}, o, true,
+                    new int[]{gw[l], gh[l], w[l], h[l], own ? gw[l] : gw[l + 1], own ? gh[l] : gh[l + 1], has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, far ? 3 : 2, fine || far ? 0 : 1},
+                    4, ratio, 1 / ratio, l < 2 ? 3 : 4, -1, 1, fine ? 0 : .002, fine ? 0 : far ? .012 : .006, fine ? .5 : far ? 4 : 1, 1 / up, up / (4 * gw[0]), up / (4 * gh[0]), 2, .005, fine ? 0 : 15, fine ? 0 : .25);
             v = o;
         }
         mark("motion");
-        run(CUT, 8, 8 * gh[0], new int[]{v, look[0], look[1]}, cut, true, new int[]{20, 12, gw[0], gh[0], 8}, .038, .4);
+        run(CUT, 8, 8 * gh[0], new int[]{v, look[0], look[1]}, cut, true, new int[]{20, 12, gw[0], gh[0], 8}, .045, .2);
         mark("occlusion");
         final int cw = (aw + 3) / 4, ch = (ah + 3) / 4;
         final int[] cells = new int[5], jump = {8, 4, 2, 1};
@@ -192,7 +198,7 @@ final class Plan {
         }
         run(FIXED, cw, ch, new int[]{look[0], look[1], last}, still, true, new int[]{cw, ch, aw, ah, 2}, 4, .03, .25, .45, .4, 1, 2.5, .3);
         run(MIX, cw, ch, new int[]{last, still, cut}, how, true, new int[]{cw, ch}, 4, .4, .4, 1e-3);
-        run(MID, W, H, new int[]{a, b, last, how}, out, true, new int[]{W, H}, aw / (4. * cw), ah / (4. * ch), 1. / aw, 1. / ah);
+        run(MID, W, H, new int[]{a, b, last, how}, out, true, new int[]{W, H}, aw / (4. * cw), ah / (4. * ch), 1. / aw, 1. / ah, .5);
         mark("synthesis");
         run(KEEP, gw[0], gh[0], new int[]{v}, history, true, new int[]{gw[0], gh[0]}, 0, 0, 4);
         mark("history");
