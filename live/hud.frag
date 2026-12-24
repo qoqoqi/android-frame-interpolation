@@ -5,5 +5,6 @@ layout(push_constant) uniform P { ivec4 at; };  // pixel of the window's first c
 layout(location = 0) out mediump vec4 colour;
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
-    colour = unpackUnorm4x8(px[at.x + p.x * at.y + p.y * at.z]);
+    // A GPU also works out pixels next to the window and throws them away (Mesa's lavapipe whole blocks): those must not read outside.
+    colour = unpackUnorm4x8(px[clamp(at.x + p.x * at.y + p.y * at.z, 0, px.length() - 1)]);
 }

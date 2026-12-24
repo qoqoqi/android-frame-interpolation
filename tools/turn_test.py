@@ -22,7 +22,6 @@ binding, kept = sys.modules['vulkan._vulkan'], []
 make_struct = binding._new
 binding._new = lambda ctype, **kw: kept.append(made := make_struct(ctype, **kw)) or made
 
-SIZES = (1920, 1080), (1280, 960), (2880, 1800), (1284, 1082)
 RGBA, FIELD, RATE = vk.VK_FORMAT_R8G8B8A8_UNORM, vk.VK_FORMAT_R16G16B16A16_SFLOAT, vk.VK_FORMAT_R8_UINT
 GENERAL, ALL = vk.VK_IMAGE_LAYOUT_GENERAL, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
 RW = vk.VK_ACCESS_MEMORY_READ_BIT | vk.VK_ACCESS_MEMORY_WRITE_BIT
@@ -192,9 +191,6 @@ def scene(W, H, seed=5):
 
 
 def main():
-    if len(sys.argv) < 4:
-        # Each size in a process of its own: Mesa's lavapipe now and then crashes in the fourth device of one process.
-        sys.exit(max(abs(subprocess.run([sys.executable, *sys.argv, f'{w}x{h}']).returncode) for w, h in SIZES))
     glslang, spv = sys.argv[1], Path(sys.argv[2])
     failed = 0
     with tempfile.TemporaryDirectory() as td:
@@ -202,7 +198,7 @@ def main():
         for f, t in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('engine/rate.comp', 'rate'), ('live/hud.frag', 'hud'):
             subprocess.run([glslang, '-V', '--target-env', 'vulkan1.1', '-Os', '-o', str(td / f'{t}.spv'), str(ROOT / f)], check=True, stdout=subprocess.DEVNULL)
         for k in 'synth_frag', 'mid_frag', 'luma': (td / f'{k}.spv').write_bytes((spv / f'{k}.spv').read_bytes())
-        for W, H in [tuple(map(int, sys.argv[3].split('x')))]:
+        for W, H in (1920, 1080), (1280, 960), (2880, 1800), (1284, 1082):
             d = Draw(td, W, H)
             x, y, w, h = HUD
             rng = np.random.default_rng(1)
