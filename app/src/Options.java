@@ -9,8 +9,8 @@ import java.util.function.Predicate;
  * What of the user's choices for the picture applies, given all the others. The one place with these rules: the broker starts the
  * interpolation from it and the app greys out what it says does not apply. No Android here, so OptionsTest goes through every combination.
  *
- * The light mode goes before the method, the method before its own extras: HUD protection and the shorter search belong to the usual
- * method, a picture for every refresh to the finer one. The app keeps such choices from clashing (with()), so that each can have a
+ * The light mode goes before the method, the method before its own extras: HUD protection, the shorter search and VRS belong to the usual
+ * method (the finer one draws so little that VRS costs more than it saves: docs/GPU_SAVER.md), a picture for every refresh to the finer one. The app keeps such choices from clashing (with()), so that each can have a
  * switch of its own. What does not apply because of the light or the low latency mode stays chosen, for when it does again.
  */
 final class Options {
@@ -31,7 +31,7 @@ final class Options {
         fine = chosen.test("fine") && !light;
         hud = chosen.test("hud") && !light && !fine;
         save = chosen.test("save") && !light && !fine;
-        vrs = chosen.test("vrs") && !light;
+        vrs = chosen.test("vrs") && !light && !fine;
         more = chosen.test("more") && fine && !this.lead.equals("low");
         even = chosen.test("even");
         bar = chosen.test("bar");
@@ -50,7 +50,8 @@ final class Options {
             e.put("fine", true);
             e.put("hud", false);
             e.put("save", false);
-        } else if (on && (key.equals("hud") || key.equals("save")) || !on && key.equals("fine")) {
+            e.put("vrs", false);
+        } else if (on && (key.equals("hud") || key.equals("save") || key.equals("vrs")) || !on && key.equals("fine")) {
             e.put("fine", false);
             e.put("more", false);
         }

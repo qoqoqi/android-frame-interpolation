@@ -16,7 +16,7 @@ public class OptionsTest {
 
     /** No choice that another one hides, but for the light and the low latency mode. */
     private static boolean calm(Set<String> on) {
-        return on.contains("fine") ? !on.contains("hud") && !on.contains("save") : !on.contains("more");
+        return on.contains("fine") ? !on.contains("hud") && !on.contains("save") && !on.contains("vrs") : !on.contains("more");
     }
 
     public static void main(String[] args) {
@@ -33,13 +33,13 @@ public class OptionsTest {
             final boolean light = on.contains("light"), f = on.contains("fine"), hud = on.contains("hud"), save = on.contains("save"), vrs = on.contains("vrs"), low = lead.equals("low");
             check(Arrays.equals(o.plan(1280, 720), f && !light ? fine : usual[(light ? 1 : 0) + (hud ? 2 : 0) + (save ? 4 : 0)]), "plan: " + at);
             final Map<String, String> e = o.environment();
-            check(e.containsKey("FG_COARSE") == (vrs && !light), "coarse: " + at);
+            check(e.containsKey("FG_COARSE") == (vrs && !light && !f), "coarse: " + at);
             check(e.containsKey("FG_MORE") == (on.contains("more") && f && !light && !low), "more: " + at);  // Live ignored it with low latency
             check(e.containsKey("FG_LOW_LATENCY") == low && e.containsKey("FG_NOMARKS") != on.contains("marks"), at);
             check(e.containsKey("FG_UNEVEN") != on.contains("even") && e.containsKey("FG_KEEPBAR") != on.contains("bar"), at);
             check((o.size(1920, 1080)[0] == 1440) == on.contains("small"), "size: " + at);
             // never two methods at once, and nothing that was not chosen
-            check(!(o.fine && (o.hud || o.save || o.light)) && !(o.light && (o.hud || o.save || o.vrs || o.more)), at);
+            check(!(o.fine && (o.hud || o.save || o.vrs || o.light)) && !(o.light && (o.hud || o.save || o.vrs || o.more)), at);
             check(o.same(new Options(lead, on::contains)), at);
             // choices of 0.21 give the same as before, and nothing hides another any more
             if (!vrs) {
@@ -53,7 +53,6 @@ public class OptionsTest {
                 final Set<String> next = new HashSet<>(on);
                 apply(next, Options.with(key, to, on::contains));
                 check(calm(next) && next.contains(key) == to && next.contains("small") == (key.equals("small") ? to : on.contains("small")), key + " " + to + ": " + at);
-                check(next.contains("vrs") == (key.equals("vrs") ? to : vrs), "vrs goes with everything: " + at);
             }
         }
         final Options none = new Options("nonsense", Options::initial);
