@@ -748,10 +748,10 @@ public class MainActivity extends Activity {
         Ui.show(fresh, v != null);
         if (v == null) return;
         Ui.say(freshTitle, t("새 버전 ", "New version ") + v);
-        Ui.say(freshHow, Update.problem.isEmpty() ? t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept.") : Update.problem);
         final boolean waiting = Update.waiting();
-        Ui.say(update, waiting ? t("설치 승인 대기 중", "Waiting for approval") : Update.busy ? t("받는 중", "Downloading") : t("지금 업데이트", "Update now"));
-        update.setEnabled(!Update.busy && !waiting);
+        Ui.say(freshHow, !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept."));
+        Ui.say(update, Update.busy ? t("받는 중", "Downloading") : waiting ? t("설치 창 다시 열기", "Open the install window again") : t("지금 업데이트", "Update now"));
+        update.setEnabled(!Update.busy);
     }
 
     /** The chosen games' own icons say more than a number. */
