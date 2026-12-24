@@ -176,6 +176,12 @@ final class Ui {
         return w;
     }
 
+    /** Whether a choice counts at the moment. The system only darkens the switch a little, which looks the same as one that is on. */
+    static void counts(View v, boolean on) {
+        v.setEnabled(on);
+        v.setAlpha(on ? 1 : .45f);
+    }
+
     static CharSequence two(String name, String about) {
         if (about.isEmpty()) return name;
         final SpannableString s = new SpannableString(name + "\n" + about);

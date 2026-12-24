@@ -653,9 +653,9 @@ public class MainActivity extends Activity {
                 : "처음부터 쓰던 방식입니다.");
         Ui.show(ofUsual, !fine);
         Ui.show(ofFine, fine);
-        hud.setEnabled(!now.light);
-        save.setEnabled(!now.light);
-        more.setEnabled(!now.light && !now.lead.equals("low"));
+        Ui.counts(hud, !now.light);
+        Ui.counts(save, !now.light);
+        Ui.counts(more, !now.light && !now.lead.equals("low"));
         final String off = now.light ? "화질의 가벼운 처리가 켜져 있어 보간 방식과 여기 옵션은 지금 적용되지 않습니다."
                 : fine && now.lead.equals("low") ? "저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다." : "";
         Ui.say(noExtra, off);
