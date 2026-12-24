@@ -5,6 +5,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <vector>
 
 struct Even {
@@ -19,8 +20,16 @@ struct Even {
     // refresh more, as nothing can be shown before it was captured. Up to `most` refreshes a beat; a slower game gets one picture.
     bool more = false;
     double most = 4.5;
-    bool full(double p) const { return more && p > 2.5 && p <= most; }
-    bool fills() const { return !gaps.empty() && full(beat()); }
+    // A game right at a limit (48 fps at 120 Hz) would cross it many times a minute. So once the beat is known, it has to go
+    // well past the limit to change that, and what counts is the mean, in which an early and a late capture cancel out.
+    static constexpr double PAST = .2;
+    bool filling = false;
+    bool full(double p) const {
+        double past = 0;
+        if (gaps.size() == WINDOW) p = std::accumulate(gaps.begin(), gaps.end(), 0.) / WINDOW, past = filling ? PAST : -PAST / 2;
+        return more && p > 2.5 - past && p <= most + past;
+    }
+    bool fills() const { return more && filling; }  // whether the last step() did
 
     std::vector<int> gaps;
     size_t at = 0;
@@ -35,7 +44,7 @@ struct Even {
     void look() { n = 0, lo = 9, hi = -9; }
     void restart() {
         gaps.clear();
-        at = 0, late = 0, before = 0, wait = CALM, pulled = held = false, under = over = 0;
+        at = 0, late = 0, before = 0, wait = CALM, pulled = held = filling = false, under = over = 0;
         look();
     }
 
@@ -72,15 +81,15 @@ struct Even {
         if (*range.first == 1 && *range.second == 2) {
             before = std::max(start + 1, gap - 1);
             late = 0;
-            held = pulled = false;
+            held = pulled = filling = false;
             under = over = 0;
             wait = CALM;
             look();
             return {gap == 2 && start < 0 ? 0 : -1, before, start};
         }
         const double p = beat();
-        const bool fill = full(p);
-        const int half = fill ? int(std::ceil(p - .01)) - 1 : int(p / 2);  // the usual delay of the real frame
+        const bool fill = filling = full(p);
+        const int half = fill ? int(std::ceil(std::min(p, most + PAST) - .01)) - 1 : int(p / 2);  // the usual delay of the real frame
         const double least = std::min(0, 1 - half);
         double e = late + p - gap;
         if (e < least - .01) {  // too late even for the slack

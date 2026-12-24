@@ -79,7 +79,7 @@ All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been
 | When | Turn on | Note |
 |---|---|---|
 | Outlines of moving objects break up | **새 보간 방식** (New method, since 0.21) | Also took 25 to 30 % less GPU time for interpolation with test patterns. Better left off where the same pattern repeats, such as wire mesh or tiles. [Details](docs/QUALITY_SEARCH.md) (Korean) |
-| You want a 30 fps game at 120 fps | **30fps 게임을 120fps로** (30 fps games to 120 fps, since 0.22) | Turns the new method on as well. Controls respond about 8 ms later. |
+| You want a 30 fps game at 120 fps | **30fps 게임을 120fps로** (30 fps games to 120 fps, since 0.22) | Turns the new method and even spacing on as well. Controls respond about 8 ms later. |
 | You want interpolation to use less GPU | **VRS로 그리기** (Draw with VRS) and **움직임 탐색 줄이기** (Shorter motion search). In 0.20 and 0.21 both are one switch, GPU 절약 | With both on, GPU time fell by 15 to 19 % with test patterns. Neither is used together with the new method. Outlines of fast objects may get a little rougher. [Details](docs/GPU_SAVER.md) (Korean) |
 | The frame rate does not double on a device with a large screen | **해상도 줄여 처리** (Reduced size, since 0.22) | The picture gets a little softer and the GPU load drops. Not yet checked on a tablet. |
 | Fixed HUD or text looks torn | **HUD 보호** (HUD protection, since 0.18.5) | May flicker in some games. Took about 0.23 ms more GPU time per frame on the Duo. The new method has something similar built in, so the two are not used together. |
