@@ -50,7 +50,7 @@ with zipfile.ZipFile(work / 'u.apk') as src, zipfile.ZipFile(work / 'p.apk', 'w'
     for info in src.infolist():
         info.date_time = stamp
         z.writestr(info, src.read(info.filename))
-    for f, name in [(work / 'classes.dex', 'classes.dex')] + [(f, f'assets/live/{f.name}') for f in sorted((work / 'live').iterdir()) if f.suffix in ('.spv', '.so') or f.name == 'hudfont.bin']:
+    for f, name in [(work / 'classes.dex', 'classes.dex')] + [(f, f'assets/live/{f.name}') for f in sorted((work / 'live').iterdir()) if f.suffix in ('.spv', '.so')]:
         info = zipfile.ZipInfo(name, stamp)
         info.compress_type = zipfile.ZIP_DEFLATED
         info.external_attr = 0o644 << 16

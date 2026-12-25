@@ -167,10 +167,10 @@ public class Live {
         }
     }
 
-    // The text comes from letters drawn on a PC (tools/hud_font.py, Roboto, printable ASCII): this process has no fonts (apps
-    // get theirs from the process they are forked from), and loading the system's crashed on a Nothing A024 with Android 17.
-    // `small`: only the output rate, after a dot that says whether it interpolates (`on`).
-    static void paint(int w, int h, float dp, String in, String out, boolean on, boolean small) throws java.io.IOException {
+    // The text is drawn in dots of our own: this process has no fonts (apps get theirs from the process they are forked from),
+    // and loading the system's crashed on a Nothing A024 with Android 17. `small`: only the output rate and whether it
+    // interpolates (`on`), as a dot in front of it.
+    static void paint(int w, int h, float dp, String in, String out, boolean on, boolean small) {
         if (hudPicture == null || hudPicture.getWidth() != w || hudPicture.getHeight() != h) {
             hudPicture = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
             hudPixels = java.nio.ByteBuffer.allocateDirect(w * h * 4);
@@ -182,55 +182,24 @@ public class Live {
     }
 
     static final int TEAL = 0xFF4DD0C4, GREY = 0xFFC6D3D0, DIM = 0xFF5F6B69;
-    static String fontFile;  // <dir>/hudfont.bin
-    static int em;
-    static int[][] advance, left, top, width, height;  // [weight][letter from space on]; advance in 1/64 px
-    static byte[][][] coverage;
-
-    static void font() throws java.io.IOException {
-        if (coverage != null) return;
-        try (java.io.DataInputStream f = new java.io.DataInputStream(new java.io.BufferedInputStream(new java.util.zip.GZIPInputStream(new java.io.FileInputStream(fontFile))))) {
-            final byte[] magic = new byte[4];
-            f.readFully(magic);
-            if (!new String(magic, java.nio.charset.StandardCharsets.US_ASCII).equals("FGHF") || f.readUnsignedByte() != 1) throw new java.io.IOException("not a letter file");
-            final int size = f.readUnsignedShort(), weights = f.readUnsignedByte();
-            final int[][] ad = new int[weights][95], l = new int[weights][95], t = new int[weights][95], w = new int[weights][95], h = new int[weights][95];
-            final byte[][][] c = new byte[weights][95][];
-            for (int k = 0; k < weights; ++k)
-                for (int i = 0; i < 95; ++i) {
-                    ad[k][i] = f.readInt();
-                    l[k][i] = f.readShort();
-                    t[k][i] = f.readShort();
-                    w[k][i] = f.readUnsignedShort();
-                    h[k][i] = f.readUnsignedShort();
-                    c[k][i] = new byte[w[k][i] * h[k][i]];
-                    f.readFully(c[k][i]);
-                }
-            em = size;
-            advance = ad;
-            left = l;
-            top = t;
-            width = w;
-            height = h;
-            coverage = c;
-        }
-    }
-
-    static int letter(char ch) {
-        return ch >= 32 && ch < 127 ? ch - 32 : '-' - 32;  // anything else, the dash of "no rate yet" too, as a hyphen
-    }
-
-    /** Pixels across, at `size` pixels to the em. */
-    static float measure(String s, int weight, float size) {
-        float n = 0;
-        for (char ch : s.toCharArray()) n += advance[weight][letter(ch)] / 64f * size / em;
-        return n;
-    }
+    static final String CHARS = "0123456789-fps\uc6d0\ubcf8\u2022";  // ..., 원, 본, a dot
+    static final String[][] GLYPHS = {
+            {".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."}, {"..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."},
+            {".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"}, {"#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."},
+            {"...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."}, {"#####", "#....", "####.", "....#", "....#", "#...#", ".###."},
+            {"..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."}, {"#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."},
+            {".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."}, {".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."},
+            {".....", ".....", ".....", ".###.", ".....", ".....", "....."},
+            {"..##", ".#..", ".#..", "###.", ".#..", ".#..", ".#.."},
+            {".....", ".....", "####.", "#...#", "####.", "#....", "#...."},
+            {".....", ".....", ".####", "#....", ".###.", "....#", "####."},
+            {"..##...#", ".#..#..#", ".#..#.##", "..##...#", "######.#", "...#...#", "#.......", "#.......", "#######."},
+            {".#....#.", ".######.", ".#....#.", ".######.", "....#...", "########", "#.......", "#.......", "#######."},
+            {".....", ".###.", "#####", "#####", "#####", ".###.", "....."}};
 
     /** Into `px`, w x h of R, G, B, A, colour times alpha. */
-    static void picture(java.nio.ByteBuffer px, int w, int h, float dp, String in, String out, boolean on, boolean small) throws java.io.IOException {
-        font();
-        final int[] c = new int[w * h];  // A, R, G, B, colour not times alpha
+    static void picture(java.nio.ByteBuffer px, int w, int h, float dp, String in, String out, boolean on, boolean small) {
+        final int[] c = new int[w * h];
         final float r = small ? h * 0.3f : Math.min(12 * dp, h / 2f);
         for (int y = 0; y < h; ++y)  // a box of 0xD90E1514, its corners smoothed with 4 x 4 samples
             for (int x = 0; x < w; ++x) {
@@ -243,14 +212,17 @@ public class Live {
                 c[y * w + x] = 0xD9 * inside / 16 << 24 | 0x0E1514;
             }
         if (small) {
-            final float size = 0.62f * h, d = 0.3f * h, gap = 0.2f * h, base = (h + 0.711f * size) / 2;  // 0.711: Roboto's cap height
-            float x = (w - d - gap - measure(out, 1, size)) / 2;
-            dot(c, w, h, x + d / 2, base - 0.711f * size / 2, d / 2, on ? TEAL : DIM);
-            text(c, w, h, out, 1, x + d + gap, base, size, on ? TEAL : GREY);
+            final String n = " " + out;
+            final int cell = Math.max(1, Math.min(h / 11, w / (width("\u2022" + n) + 3)));
+            final int x = (w - (width("\u2022" + n) - 1) * cell) / 2, base = (h + 7 * cell) / 2;
+            text(c, w, h, n, text(c, w, h, "\u2022", x, base, cell, on ? TEAL : DIM), base, cell, on ? TEAL : GREY);
         } else {
-            final float x = text(c, w, h, out, 1, 12 * dp, 27 * dp, 25 * dp, TEAL);
-            text(c, w, h, "fps", 0, x + 4 * dp, 27 * dp, 13 * dp, TEAL);
-            text(c, w, h, "game " + in, 0, 12 * dp, 44 * dp, 12 * dp, GREY);
+            // whole pixels to a dot, never larger than meant, and the second line clear of the first however they round
+            final int big = Math.max(1, (int) (2.5f * dp)), less = Math.max(1, (int) (1.4f * dp)), left = Math.round(12 * dp);
+            final int first = Math.round(27 * dp), second = Math.max(Math.round(44 * dp), first + 1 + 9 * less);
+            final int x = text(c, w, h, out, left, first, big, TEAL);
+            text(c, w, h, "fps", x + Math.round(2 * dp), first, less, TEAL);
+            text(c, w, h, "\uc6d0\ubcf8 " + in, left, second, less, GREY);
         }
         px.clear();
         for (int v : c) {
@@ -259,56 +231,34 @@ public class Live {
         }
     }
 
-    /** `colour` over pixel i, `k` of it covered (0 to 1). */
-    static void blend(int[] c, int i, float k, int colour) {
-        if (k <= 0) return;
-        if (k > 1) k = 1;
-        final int v = c[i];
-        final float a = (v >>> 24) / 255f, out = k + a * (1 - k);
-        int rgb = 0;
-        for (int shift = 16; shift >= 0; shift -= 8) {
-            final float mixed = ((colour >> shift & 255) * k + (v >> shift & 255) * a * (1 - k)) / out;
-            rgb |= Math.min(255, Math.round(mixed)) << shift;
-        }
-        c[i] = Math.round(out * 255) << 24 | rgb;
+    /** Cells across, with one after the last letter. */
+    static int width(String s) {
+        int n = 0;
+        for (char ch : s.toCharArray()) n += ch == ' ' ? 3 : GLYPHS[glyph(ch)][0].length() + 1;
+        return n;
     }
 
-    static void dot(int[] c, int w, int h, float cx, float cy, float radius, int colour) {
-        for (int y = (int) Math.max(0, cy - radius - 1); y < Math.min(h, cy + radius + 1); ++y)
-            for (int x = (int) Math.max(0, cx - radius - 1); x < Math.min(w, cx + radius + 1); ++x) {
-                int n = 0;
-                for (int k = 0; k < 16; ++k) {
-                    final float dx = x + (k % 4 + 0.5f) / 4 - cx, dy = y + (k / 4 + 0.5f) / 4 - cy;
-                    if (dx * dx + dy * dy <= radius * radius) ++n;
-                }
-                blend(c, y * w + x, n / 16f, colour);
-            }
+    static int glyph(char ch) {
+        final int k = CHARS.indexOf(ch);
+        return k >= 0 ? k : CHARS.indexOf('-');  // also the dash of "no rate yet"
     }
 
-    /**
-     * Letters standing on `base`, starting at `x`, `size` pixels to the em, each pixel the share of the drawn letter that
-     * falls into it (so smaller is smoothed, not dropped). Returns where the next letter would start.
-     */
-    static float text(int[] c, int w, int h, String s, int weight, float x, float base, float size, int colour) {
-        final float scale = size / em;
+    /** Letters standing on `base`, `cell` pixels to a dot. Returns where the next one would start. */
+    static int text(int[] c, int w, int h, String s, int x, int base, int cell, int colour) {
         for (char ch : s.toCharArray()) {
-            final int g = letter(ch), gw = width[weight][g], gh = height[weight][g];
-            final byte[] a = coverage[weight][g];
-            final float ox = x + left[weight][g] * scale, oy = base + top[weight][g] * scale;
-            for (int y = (int) Math.max(0, Math.floor(oy)); y < Math.min(h, Math.ceil(oy + gh * scale)); ++y) {
-                final float sy0 = (y - oy) / scale, sy1 = (y + 1 - oy) / scale;
-                for (int px = (int) Math.max(0, Math.floor(ox)); px < Math.min(w, Math.ceil(ox + gw * scale)); ++px) {
-                    final float sx0 = (px - ox) / scale, sx1 = (px + 1 - ox) / scale;
-                    float sum = 0;
-                    for (int j = (int) Math.max(0, Math.floor(sy0)); j < Math.min(gh, Math.ceil(sy1)); ++j) {
-                        final float wy = Math.min(sy1, j + 1) - Math.max(sy0, j);
-                        for (int i = (int) Math.max(0, Math.floor(sx0)); i < Math.min(gw, Math.ceil(sx1)); ++i)
-                            sum += (a[j * gw + i] & 255) * wy * (Math.min(sx1, i + 1) - Math.max(sx0, i));
-                    }
-                    blend(c, y * w + px, sum / 255f * scale * scale, colour);
-                }
+            if (ch == ' ') {
+                x += 3 * cell;
+                continue;
             }
-            x += advance[weight][g] / 64f * scale;
+            final String[] g = GLYPHS[glyph(ch)];
+            final int top = base - g.length * cell;
+            for (int gy = 0; gy < g.length; ++gy)
+                for (int gx = 0; gx < g[gy].length(); ++gx) {
+                    if (g[gy].charAt(gx) != '#') continue;
+                    for (int y = Math.max(0, top + gy * cell); y < Math.min(h, top + (gy + 1) * cell); ++y)
+                        for (int i = Math.max(0, x + gx * cell); i < Math.min(w, x + (gx + 1) * cell); ++i) c[y * w + i] = colour;
+                }
+            x += (g[0].length() + 1) * cell;
         }
         return x;
     }
@@ -476,7 +426,6 @@ public class Live {
             System.exit(2);
         }
         Looper.prepareMainLooper();
-        fontFile = a[0] + "/hudfont.bin";
         try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(a[0] + "/plan.bin", "r")) {
             f.seek(8);
             W = Integer.reverseBytes(f.readInt());
