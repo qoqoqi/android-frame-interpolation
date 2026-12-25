@@ -15,14 +15,16 @@ import java.util.function.Predicate;
  */
 final class Options {
     /** The names of the choices, in the preferences and on the way to the broker. */
-    static final String[] KEYS = {"light", "small", "fine", "hud", "save", "vrs", "more", "even", "bar", "marks", "ease"};
+    static final String[] KEYS = {"light", "small", "fine", "hud", "save", "vrs", "more", "even", "bar", "marks", "ease", "linear", "cpuwait", "noturn", "keep", "copy"};
     /** The ones still being tried, all off at first. */
     static final String[] LAB = {"small", "fine", "hud", "save", "vrs", "more"};
+    /** Each switches one step off, to find what turns the screen black on some devices. */
+    static final String[] TRIALS = {"copy", "keep", "linear", "cpuwait", "noturn"};
     private static final Set<String> ON = Set.of("even", "bar", "ease");
 
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
-    final boolean light, small, fine, hud, save, vrs, more, even, bar, marks, ease;
+    final boolean light, small, fine, hud, save, vrs, more, even, bar, marks, ease, linear, cpuwait, noturn, keep, copy;
 
     Options(String lead, Predicate<String> chosen) {
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
@@ -37,6 +39,11 @@ final class Options {
         bar = chosen.test("bar");
         marks = chosen.test("marks");
         ease = chosen.test("ease");
+        linear = chosen.test("linear");
+        cpuwait = chosen.test("cpuwait");
+        noturn = chosen.test("noturn");
+        keep = chosen.test("keep");
+        copy = chosen.test("copy");
     }
 
     /** What a choice is before the user makes one. */
@@ -97,12 +104,18 @@ final class Options {
         if (!bar) e.put("FG_KEEPBAR", "1");
         if (vrs) e.put("FG_COARSE", "1");
         if (more) e.put("FG_MORE", "1");
+        if (linear) e.put("FG_LINEAR", "1");
+        if (cpuwait) e.put("FG_CPUWAIT", "1");
+        if (noturn) e.put("FG_NOTURN", "1");
+        if (keep) e.put("FG_KEEPLAYOUT", "1");
+        if (copy) e.put("FG_BYPASS", "1");
         return e;
     }
 
     /** Whether a running interpolation can go on with these. */
     boolean same(Options o) {
         return lead.equals(o.lead) && light == o.light && small == o.small && fine == o.fine && hud == o.hud && save == o.save && vrs == o.vrs && more == o.more
-                && even == o.even && bar == o.bar && marks == o.marks && eases() == o.eases();
+                && even == o.even && bar == o.bar && marks == o.marks && eases() == o.eases()
+                && linear == o.linear && cpuwait == o.cpuwait && noturn == o.noturn && keep == o.keep && copy == o.copy;
     }
 }

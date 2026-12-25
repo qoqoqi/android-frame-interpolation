@@ -381,6 +381,13 @@ public class MainActivity extends Activity {
         experiment(in, "small", t("해상도 줄여 처리", "Reduced size"), t("화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.", "Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double."));
         experiment(in, "save", t("움직임 탐색 줄이기", "Shorter motion search"), t("움직임을 덜 꼼꼼히 찾아 GPU를 덜 씁니다. 빠르게 움직이는 물체의 윤곽이 조금 거칠어질 수 있습니다. 새 보간 방식과는 함께 쓸 수 없습니다.", "Looks for motion less thoroughly to use less GPU. The outlines of fast objects may get a little rougher. Cannot be used together with the New method."));
         experiment(in, "hud", t("HUD 보호", "HUD protection"), t("고정된 글자와 HUD의 찢어짐을 줄입니다. GPU를 조금 더 씁니다. 새 보간 방식에는 비슷한 기능이 들어 있어 함께 쓸 수 없습니다.", "Reduces tearing of fixed text and HUD. Uses a little more GPU. The New method has something similar built in, so the two cannot be used together."));
+        Ui.section(this, in, t("검은 화면 원인 찾기", "Finding what turns the screen black"));
+        Ui.note(this, in, t("화면이 검게 번쩍이는 기기에서만 쓰세요. 한 번에 하나만 켜고 10초쯤 본 뒤 끄고 다음 것을 켜 보세요.", "Only for devices whose screen flashes black. Turn on one at a time, watch for about 10 seconds, turn it off and go on to the next."), 4);
+        experiment(in, "copy", t("1. 보간하지 않고 복사만", "1. Copy only"), t("새 그림을 만들지 않고 복사한 화면을 그대로 보여 줍니다. fps는 늘지 않습니다.", "Shows the copied screen as it is and makes no new pictures. The fps does not rise."));
+        experiment(in, "keep", t("2. 복사본 내용 지키기", "2. Keep the copy"), t("복사한 화면을 GPU가 넘겨받을 때 내용을 버리지 말라고 분명히 알립니다.", "Tells the GPU driver not to drop what is in the copied screen when taking it over."));
+        experiment(in, "linear", t("3. 압축하지 않은 복사본", "3. Copy without compression"), t("퀄컴 기기에서 압축하지 않은 화면을 씁니다. GPU를 더 씁니다.", "Uses an uncompressed copy on Qualcomm devices. Uses more GPU."));
+        experiment(in, "cpuwait", t("4. CPU로 기다리기", "4. Wait on the CPU"), t("화면 복사가 끝나기를 GPU 대신 CPU가 기다립니다. 조금 느려질 수 있습니다.", "The CPU waits for the copy to finish, not the GPU. May be a little slower."));
+        experiment(in, "noturn", t("5. 미리 돌리지 않기", "5. Do not turn beforehand"), t("그림을 패널 방향으로 돌리는 일을 시스템에 맡깁니다.", "Leaves turning the picture to the panel's direction to the system."));
         leave = Ui.button(this, in, t("실험 기능 모두 끄기", "Turn all of these off"), false);
         leave.setOnClickListener(v -> {
             Link.leaveLab();
@@ -664,13 +671,14 @@ public class MainActivity extends Activity {
         // lab
         final Options now = Link.options();
         final boolean low = now.lead.equals("low");
-        for (Map.Entry<String, Switch> e : lab.entrySet()) Ui.counts(e.getValue(), e.getKey().equals("small") || !now.light && !(low && e.getKey().equals("more")));
+        for (Map.Entry<String, Switch> e : lab.entrySet()) Ui.counts(e.getValue(), e.getKey().equals("small") || java.util.Arrays.asList(Options.TRIALS).contains(e.getKey()) || !now.light && !(low && e.getKey().equals("more")));
         final String off = now.light ? t("화질의 가벼운 처리가 켜져 있어 해상도 줄여 처리만 적용됩니다.", "Light processing is on under Picture, so only Reduced size works.") : low ? t("저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다.", "In Low latency mode, 30 fps games are not brought to 120 fps.")
                 : now.fine && !now.even && Link.chosen("more") ? t("화질의 간격 고르게가 꺼져 있어 30fps 게임을 120fps로 만들지 않습니다.", "Even spacing is off under Picture, so 30 fps games are not brought to 120 fps.") : "";
         Ui.say(labOff, off);
         Ui.show(labOff, !off.isEmpty());
         boolean any = false;
         for (String key : Options.LAB) any |= Link.chosen(key);
+        for (String key : Options.TRIALS) any |= Link.chosen(key);
         leave.setEnabled(any);
 
         // connection

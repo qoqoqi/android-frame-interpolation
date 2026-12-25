@@ -12,7 +12,7 @@ final class Session {
 
     final long start;
     long end;
-    String screen = "", window = "", layers = "", counts = "", why = "", working = "";
+    String screen = "", window = "", layers = "", counts = "", why = "", working = "", black = "";
     int seconds, rested, low = Integer.MAX_VALUE;
     long in, out;
 
@@ -48,6 +48,11 @@ final class Session {
     /** The five-second statistics; only those of real work are worth keeping. */
     void stat(String line) {
         if (line.contains(" rest=0 ")) working = line;
+    }
+
+    /** "BLACK <times so far>": the copy of the screen turned all black, which a fade in the game does as well. */
+    void black(String line) {
+        black = "검은 복사본: " + line.substring(6) + "번";
     }
 
     /** How the picture lies on the panel. `turn` and `mounted` count quarter turns. */
@@ -95,7 +100,7 @@ final class Session {
         if (seconds > 0) b.append(String.format(Locale.ROOT, ", 평균 %d → %dfps (가장 낮을 때 %d)", Math.round((double) in / seconds), Math.round((double) out / seconds), low));
         if (rested > 0) b.append(", 쉰 시간 ").append(rested).append("초");
         if (!why.isEmpty()) b.append("\n멈춘 까닭: ").append(why);
-        for (String l : new String[]{screen.isEmpty() ? "" : "보간 화면: " + screen, window, layers, counts, working}) if (!l.isEmpty()) b.append('\n').append(l);
+        for (String l : new String[]{screen.isEmpty() ? "" : "보간 화면: " + screen, window, layers, counts, black, working}) if (!l.isEmpty()) b.append('\n').append(l);
         return b.toString();
     }
 }

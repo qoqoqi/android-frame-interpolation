@@ -187,6 +187,7 @@ final class Link {
     static void leaveLab() {
         final SharedPreferences.Editor e = prefs.edit();
         for (String key : Options.LAB) e.remove(key);
+        for (String key : Options.TRIALS) e.remove(key);
         e.apply();
         send();
     }

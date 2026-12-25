@@ -536,11 +536,12 @@ public class Broker extends Binder {
                             if (slot.active == c) session.window(line);
                         });
                     }
-                    if (l.startsWith("GPU: ") || l.startsWith("FPS ") || l.startsWith("STAT ")) {
+                    if (l.startsWith("GPU: ") || l.startsWith("FPS ") || l.startsWith("STAT ") || l.startsWith("BLACK ")) {
                         final String line = l;
                         main.post(() -> {
                             if (slot.active != c) return;
                             if (line.startsWith("GPU: ")) gpu = line;
+                            else if (line.startsWith("BLACK ")) session.black(line);
                             else if (line.startsWith("STAT ")) {
                                 stat = line;
                                 session.stat(line);

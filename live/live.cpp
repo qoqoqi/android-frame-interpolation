@@ -174,7 +174,10 @@ struct Live : Engine {
     uint16_t* cutFlag = nullptr;  // first texel of the cut image, copied here: x is the scene-cut flag, a half
     VkSemaphore drawn;  // the system has finished drawing the capture
     PFN_vkImportSemaphoreFdKHR importFd = nullptr;
-    uint32_t* changed;
+    uint32_t* changed;  // [0]: texels unlike those of the capture before, [1]: texels that are not black
+    bool dark = true;   // the newest capture is all black
+    int blacks = 0;     // times a black capture followed one that was not
+    const bool keepLayout = std::getenv("FG_KEEPLAYOUT");
     VkBuffer count4;
     VkDescriptorPool cdp;
     uint32_t cells() const { return uint32_t(first[0]->pc[0] * first[0]->pc[1]); }
@@ -224,7 +227,7 @@ struct Live : Engine {
         di.pPoolSizes = ps;
         VK(vkCreateDescriptorPool(dev, &di, nullptr, &cdp));
         void* map;
-        count4 = hostBuffer(4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &map);
+        count4 = hostBuffer(8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &map);
         changed = static_cast<uint32_t*>(map);
         void* cutMap;
         cutBuf = hostBuffer(8, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &cutMap);  // one RGBA16F texel
@@ -343,7 +346,7 @@ struct Live : Engine {
         sa.descriptorSetCount = 1;
         sa.pSetLayouts = &cdsl;
         VK(vkAllocateDescriptorSets(dev, &sa, &ds));
-        const VkDescriptorBufferInfo bi{count4, 0, 4};
+        const VkDescriptorBufferInfo bi{count4, 0, 8};
         const VkDescriptorImageInfo ii[3] = {{smp, e.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
                                              {smp, img[size_t(first[slot ^ 1]->out)].view, VK_IMAGE_LAYOUT_GENERAL},
                                              {VK_NULL_HANDLE, img[size_t(first[slot]->out)].view, VK_IMAGE_LAYOUT_GENERAL}};
@@ -379,14 +382,15 @@ struct Live : Engine {
         vkCmdWriteTimestamp(ccb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, qp, q0);
         sync(ccb, true);
         if (behind[slot]) barrier(ccb, behind[slot]->im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, qf, VK_QUEUE_FAMILY_FOREIGN_EXT);
-        barrier(ccb, e.im, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_QUEUE_FAMILY_FOREIGN_EXT, qf);
+        // From UNDEFINED a driver may drop what the system drew; FG_KEEPLAYOUT: say that it is to be kept.
+        barrier(ccb, e.im, keepLayout ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_QUEUE_FAMILY_FOREIGN_EXT, qf);
         vkCmdWriteTimestamp(ccb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, q0 + 1);
         old = pic[slot];
         pic[slot] = own(in);
         behind[slot] = &e;  // stays where it is in the map
         view[slot] = e.view;
         pyramid[slot] = false;
-        *changed = 0;
+        changed[0] = changed[1] = 0;
         const bool looks = kernels[size_t(first[slot]->kernel)] == "look";
         VkPipeline& pp = cpipe[looks];
         if (!pp) pp = pipeline(load(std::string(looks ? "take_look" : "take") + (grouped ? ".spv" : "_plain.spv")), cpl);
@@ -404,7 +408,7 @@ struct Live : Engine {
             shrink(*behind[slot ^ 1], slot ^ 1);
             VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
             vkCmdPipelineBarrier(ccb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &m, 0, nullptr, 0, nullptr);
-            vkCmdFillBuffer(ccb, count4, 0, 4, 0);
+            vkCmdFillBuffer(ccb, count4, 0, 8, 0);
             sync(ccb);
         }
         seed = false;
@@ -436,6 +440,9 @@ struct Live : Engine {
         double ms[2];
         times(RING + 1, ms);
         check.push_back(ms[1]);
+        const bool black = !changed[1];
+        if (black && !dark && fps) std::printf("BLACK %d\n", ++blacks), std::fflush(stdout);
+        dark = black;
         return *changed;
     }
 

@@ -21,7 +21,7 @@ public class OptionsTest {
     }
 
     public static void main(String[] args) {
-        final int n = Options.KEYS.length;
+        final int n = Options.KEYS.length - Options.TRIALS.length;  // the trials come last and touch nothing else: below
         final byte[] fine = Plan.fine(1280, 720);
         final byte[][] usual = new byte[8][];
         for (int k = 0; k < 8; ++k) usual[k] = Plan.build(1280, 720, (k & 1) != 0, (k & 2) != 0, (k & 4) != 0);
@@ -56,6 +56,16 @@ public class OptionsTest {
                 apply(next, Options.with(key, to, on::contains));
                 check(calm(next) && next.contains(key) == to && next.contains("small") == (key.equals("small") ? to : on.contains("small")), key + " " + to + ": " + at);
             }
+        }
+        final String[] trials = {"copy", "FG_BYPASS", "keep", "FG_KEEPLAYOUT", "linear", "FG_LINEAR", "cpuwait", "FG_CPUWAIT", "noturn", "FG_NOTURN"};
+        check(trials.length == 2 * Options.TRIALS.length, "trials");
+        for (int k = 0; k < trials.length; k += 2) {
+            final String key = trials[k];
+            check(Arrays.asList(Options.TRIALS).contains(key) && Arrays.asList(Options.KEYS).indexOf(key) >= n && !Options.initial(key), key);
+            final Options off = new Options("auto", Options::initial), on = new Options("auto", x -> x.equals(key) || Options.initial(x));
+            final Map<String, String> e = on.environment();
+            check("1".equals(e.remove(trials[k + 1])) && e.equals(off.environment()) && !on.same(off), key);
+            check(Options.with(key, true, Options::initial).equals(Map.of(key, true)), key);
         }
         final Options none = new Options("nonsense", Options::initial);
         check(none.lead.equals("auto") && none.even && none.bar && !none.marks && !none.light && none.eases(), "initial");

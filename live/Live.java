@@ -469,7 +469,7 @@ public class Live {
             t.setVisibility(sc, true).apply();
         }
 
-        Surface in = open(a[0], new Surface(sc), a[2].equals("auto") ? 1 : Integer.parseInt(a[2]), a[2].equals("auto") ? 3 : Integer.parseInt(a[2]), a[3].startsWith("bypass"), a[3].endsWith("-trace") || System.getenv("FG_TRACE") != null);
+        Surface in = open(a[0], new Surface(sc), a[2].equals("auto") ? 1 : Integer.parseInt(a[2]), a[2].equals("auto") ? 3 : Integer.parseInt(a[2]), a[3].startsWith("bypass") || System.getenv("FG_BYPASS") != null, a[3].endsWith("-trace") || System.getenv("FG_TRACE") != null);
         mirror(in);
         hideBar();
         if (a[3].endsWith("-watch")) {

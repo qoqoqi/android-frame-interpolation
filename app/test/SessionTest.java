@@ -30,6 +30,9 @@ public class SessionTest {
         s.rate("FPS x");
         s.stat("STAT rest=0 light=1 gpu_ms=9");
         s.stat("STAT rest=1 light=0 gpu_ms=1");
+        final Session b = new Session(0);
+        b.black("BLACK 3");
+        check(b.text(1000).endsWith("검은 복사본: 3번"));
         s.window("window: x");
         check(s.window.isEmpty());
         s.window("window: 1920x1080, turned 0 of 1");
