@@ -18,10 +18,11 @@ public class Rate17Test {
     sys(3, 120);
     SurfaceControl.info.activeDisplayModeId = 1;
     check(!r.pin(false) && r.pin(true) && r.now() == 120, "120 Hz allowed, 60 Hz used: brought back to 120 Hz");
+    check(SurfaceControl.specs.appRequestRanges.physical.min == 119.75f && SurfaceControl.specs.appRequestRanges.render.min == 119.75f, "closed to apps");
     r.release();
     r.cool();
     sys(1, 60);
-    check(!r.pin(true) && r.hold(true) && r.now() == 120, "a limit of 60 Hz: only hold() lifts it");
+    check(!r.pin(true) && r.hold(true, false) && r.now() == 120, "a limit of 60 Hz: only hold() lifts it");
     r.release();
     check(SurfaceControl.specs.defaultMode == 1 && r.now() == 60, "and gives it back");
     System.out.println("Rate17Test ok");

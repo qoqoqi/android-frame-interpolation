@@ -46,7 +46,7 @@ final class Pin {
      * between, and a faster one is held back. So 120 Hz is asked for then, too, and not given up again: it would only fall anew.
      */
     void screen(float hz) {
-        low = !stay && hz > 0 && hz < 61 && seen >= 43 ? low + 1 : 0;  // also after rate() asked: where only 120 Hz is allowed, that alone changes nothing
+        low = !stay && fills(seen, hz) ? low + 1 : 0;  // also after rate() asked: where only 120 Hz is allowed, that alone changes nothing
         if (low >= START) on = stay = true;
     }
 
@@ -54,7 +54,15 @@ final class Pin {
         return on;
     }
 
-    /** Whether it was seen at 60 Hz with a game that filled it. */
+    /**
+     * Whether pictures at this rate leave a screen of 60 Hz or less no room for one in between. Not only 60 fps at 60 Hz: some
+     * devices run the screen at the rate of the video, 30 Hz for one of 30 fps (and 48 Hz for 24 fps, which leaves room).
+     */
+    static boolean fills(int fps, float hz) {
+        return hz > 0 && hz < 61 && fps >= 15 && fps > 0.7f * hz;
+    }
+
+    /** Whether it was seen at 60 Hz or less with a game that filled it. */
     boolean fell() {
         return stay;
     }

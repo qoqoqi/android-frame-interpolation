@@ -21,6 +21,9 @@ class Rate extends DisplayOverride {
     private static final float MARK = 1.5f;
     // The same for pin(): a broker that ended while it pinned 120 Hz must not take that for a heat limit.
     private static final float PIN = 1.25f;
+    // An app in front that asks for a rate itself (YouTube) gets it even outside of the range we set, as long as apps may ask for
+    // it. Where that left no room for new frames, the lowest rate apps may ask for goes up to this far below the kept one.
+    private static final float TIGHT_MARK = 0.5f, TIGHT_PIN = 0.25f;
 
     private float usual = Float.MAX_VALUE;  // what the system allows when it is not hot
     private int lower;  // seconds it has allowed less than that
@@ -28,6 +31,7 @@ class Rate extends DisplayOverride {
     private long id;
     private Class<?> control;
     private boolean pinning;  // what is replaced is pin()'s, not a heat limit
+    private boolean tight;    // and apps may not ask for less
 
     static int thermal() throws Throwable {
         Object s = Class.forName("android.os.IThermalService$Stub").getMethod("asInterface", IBinder.class)
@@ -60,13 +64,16 @@ class Rate extends DisplayOverride {
 
     /**
      * Call every second while the limit shall not count. True while it is replaced. `before`: at most the rate the system allowed
-     * before. 120 Hz is preferred: a doubled 60 fps game does not fit into 144.
+     * before. 120 Hz is preferred: a doubled 60 fps game does not fit into 144. `fallen`: as for pin().
      */
-    boolean hold(boolean before) throws Throwable {
+    boolean hold(boolean before, boolean fallen) throws Throwable {
         find();
         if (pinning) release();
         Object is = get();
-        if (ours != null && is.equals(ours)) return true;  // a screen that stands still may take it up later
+        if (ours != null && is.equals(ours)) {
+            if (tight == fallen) return true;  // a screen that stands still may take it up later
+            is = system;
+        }
         ours = null;
         Object info = info(), best = null, active = null;
         for (Object m : modes(info)) if (number(m, "id") == info.getClass().getField("activeDisplayModeId").getInt(info)) active = m;
@@ -77,8 +84,8 @@ class Rate extends DisplayOverride {
             if (best == null || (even(m) == even(best) ? rate(m) > rate(best) : even(m))) best = m;
         }
         if (best == null || top(is) > rate(best) - 1) return false;  // no limit
-        Object want = make(is, (int) number(best, "id"), rate(best), MARK);
-        apply(is, want);
+        apply(is, make(is, (int) number(best, "id"), rate(best), fallen ? rate(best) - TIGHT_MARK : MARK));
+        tight = fallen;
         return true;
     }
 
@@ -87,13 +94,17 @@ class Rate extends DisplayOverride {
      * 120 Hz mode of the same size, which holds 60 and 120 fps evenly. True while it is replaced. Nothing changes when the
      * system already allows 120 Hz or less (a heat limit, a user who chose 60 Hz), or there is no such mode.
      * `fallen`: the screen was seen at 60 Hz while the game filled it (Pin.fell()). Then a system that allows just 120 Hz counts,
-     * too: allowed is not used. It runs a video app at the rate of the video and goes higher only for a touch.
+     * too: allowed is not used. And apps may no longer ask for less: one in front that does (a video app, for the rate of its
+     * video) would be followed all the same, but for a moment after a touch.
      */
     boolean pin(boolean fallen) throws Throwable {
         find();
         if (ours != null && !pinning) release();  // a replaced heat limit is the system's to bring back now that it is gone
         Object is = get();
-        if (ours != null && is.equals(ours)) return true;
+        if (ours != null && is.equals(ours)) {
+            if (tight == fallen) return true;
+            is = system;
+        }
         ours = null;
         if (top(is) < (fallen ? 119 : 121)) return false;
         Object info = info(), active = null, best = null;
@@ -104,7 +115,8 @@ class Rate extends DisplayOverride {
             if (even(m)) best = m;
         }
         if (best == null) return false;
-        apply(is, make(is, (int) number(best, "id"), rate(best), PIN));
+        apply(is, make(is, (int) number(best, "id"), rate(best), fallen ? rate(best) - TIGHT_PIN : PIN));
+        tight = fallen;
         pinning = true;
         return true;
     }
@@ -119,8 +131,12 @@ class Rate extends DisplayOverride {
     }
 
     @Override boolean marked(Object specs) throws Throwable {
+        return marked(specs, MARK, TIGHT_MARK) || marked(specs, PIN, TIGHT_PIN);
+    }
+
+    private static boolean marked(Object specs, float loose, float below) throws Throwable {
         final float least = least(specs);
-        return least == MARK || least == PIN;
+        return least == loose || Math.abs(most(specs) - least - below) < 0.01f;
     }
 
     // ---- hidden interfaces, different up to Android 13 and since 14 ----
@@ -142,7 +158,7 @@ class Rate extends DisplayOverride {
         // The broker before this one may have ended while it held the rate. The system is still hot then, or it would have
         // sent a new wish: take over, with the limit the system has for that.
         Object is = get(), low = null;
-        if (least(is) == PIN) {
+        if (marked(is, PIN, TIGHT_PIN)) {
             // The rate was pinned, not limited: give back the fastest mode of that size, the system sends its own wish soon.
             Object info = info(), active = null, top = null;
             for (Object m : modes(info)) if (number(m, "id") == info.getClass().getField("activeDisplayModeId").getInt(info)) active = m;
@@ -156,7 +172,7 @@ class Rate extends DisplayOverride {
             pinning = true;
             return;
         }
-        if (least(is) != MARK) return;
+        if (!marked(is, MARK, TIGHT_MARK)) return;
         for (Object m : modes(info())) if (rate(m) < 61 && (low == null || rate(m) > rate(low))) low = m;
         if (low == null) return;
         system = make(is, (int) number(low, "id"), rate(low), 0);
@@ -212,6 +228,13 @@ class Rate extends DisplayOverride {
         return number(r.getClass().getField("physical").get(r), "min");
     }
 
+    /** The highest rate apps may ask for. */
+    private static float most(Object specs) throws Throwable {
+        if (android.os.Build.VERSION.SDK_INT < 34) return number(specs, "appRequestRefreshRateMax");
+        Object r = specs.getClass().getField("appRequestRanges").get(specs);
+        return number(r.getClass().getField("physical").get(r), "max");
+    }
+
     private static Object make(Object from, int mode, float rate, float least) throws Throwable {
         Class<?> c = from.getClass();
         Object to = c.getConstructor(c).newInstance(from);
@@ -252,7 +275,7 @@ class Rate extends DisplayOverride {
         Rate r = new Rate();
         System.out.println("thermal " + thermal() + ", " + r.now() + " Hz, " + r.get2());
         for (int k = 0; k < Integer.parseInt(a[0]); ++k) {
-            System.out.println("hold " + r.hold(true));
+            System.out.println("hold " + r.hold(true, false));
             Thread.sleep(1000);
             System.out.println("  " + r.now() + " Hz, " + r.get2());
         }
