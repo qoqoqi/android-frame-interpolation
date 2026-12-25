@@ -814,6 +814,8 @@ public class Starter extends JobService {
                 + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("60fps 이하 120Hz", Link.pin()) + on("가벼운 처리", Link.chosen("light")) + on("밀릴 때만 가벼운 처리", Link.chosen("ease"))
                 + on("간격 고르게", Link.chosen("even")) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("간단 표기", Link.fpsSmall()) + on("제스처 바 숨기기", Link.chosen("bar"))
                 + "\n실험실: " + lab()
+                + (Trial.pack == null ? "" : "\n시험 엔진: " + Trial.pack.name + " (" + Trial.pack.id + ")" + (s != null && s.getString("engine", "").isEmpty() ? ", 쓰이지 않음" : "") + (Trial.tries().isEmpty() ? "" : ", 켠 것 " + Trial.tries()))
+                + (Trial.problem.isEmpty() ? "" : "\n시험 엔진 문제: " + Trial.problem)
                 + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
                 + ends(c)
                 + (problem.isEmpty() ? "" : "\n문제: " + problem)

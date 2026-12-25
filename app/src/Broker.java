@@ -34,12 +34,12 @@ import java.util.zip.ZipFile;
 /**
  * Runs as the adb shell (uid 2000), started once per boot:
  *   CLASSPATH=<apk> app_process / --nice-name=fg_broker local.fg.control.Broker <apk>
- * Gives the app a binder and starts and stops the interpolation (../../live/Live) in a process of its own, so a crash
+ * Gives the app a binder and starts and stops the interpolation (Engine, ../../live/Live) in a process of its own, so a crash
  * there takes nothing else down. Only the app may call it.
  */
 public class Broker extends Binder {
     static final String PKG = "local.fg.control", DIR = "/data/local/tmp/fg_control";
-    static final int SET = FIRST_CALL_TRANSACTION, STATUS = SET + 1, PLACE = SET + 2, REVOKE = SET + 3, LOG = SET + 4;
+    static final int SET = FIRST_CALL_TRANSACTION, STATUS = SET + 1, PLACE = SET + 2, REVOKE = SET + 3, LOG = SET + 4, ENGINE = SET + 5;
     static final int OFF = 0, ON = 1, GAMES = 2;
 
     // Everything below is used on the main thread, except what status() reads.
@@ -50,7 +50,14 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     Options options = new Options("auto", Options::initial);
+    String choices = "", lead = "auto";  // as the user made them, for the engine; `options` is what this app makes of them
+    List<String> tries = new ArrayList<>();  // switches only the trial engine has
     boolean fps, fpsSmall, hold, pinning;
+
+    /** The trial engine in use, or null for the one in the app. Main thread, but for status(). */
+    volatile Pack pack;
+    volatile String packFailed = "", packWhy = "";  // the one that kept stopping, by its id: not taken again until the user puts it in again
+    private byte[] incoming;  // the parts that came so far; used by one call at a time (the app sends them in order)
     boolean resting;  // the last rate came while nothing was interpolated
     boolean handleSmall;
     final Rate screen = new Rate();
@@ -178,6 +185,7 @@ public class Broker extends Binder {
         Os.umask(077);  // what runs as the shell is nobody else's to write
         new File(DIR).mkdirs();
         Os.chmod(DIR, 0700);
+        empty(new File(DIR, "trial"));  // the app hands it over again
         try (ZipFile z = new ZipFile(apk)) {
             for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements(); ) {
                 ZipEntry f = e.nextElement();
@@ -222,7 +230,7 @@ public class Broker extends Binder {
 
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws android.os.RemoteException {
-        if (code < SET || code > LOG) return super.onTransact(code, data, reply, flags);
+        if (code < SET || code > ENGINE) return super.onTransact(code, data, reply, flags);
         if (Binder.getCallingUid() != appUid) throw new SecurityException();
         if (code == SET) {
             final Bundle b = data.readBundle();
@@ -243,6 +251,8 @@ public class Broker extends Binder {
                     System.out.println("revoke: " + e);
                 }
             });
+        } else if (code == ENGINE) {
+            reply.writeString(engine(data.readInt(), data.readInt(), data.createByteArray()));
         } else if (code == LOG) {
             reply.writeString((gpu.isEmpty() ? "" : gpu + "\n") + tail());
         } else {
@@ -254,9 +264,76 @@ public class Broker extends Binder {
             final Session s = session;
             b.putString("session", s == null ? "" : s.text(SystemClock.elapsedRealtime()));
             b.putInt("heat", running ? heat : 0);
+            final Pack p = pack;
+            b.putString("engine", p == null ? "" : p.name);
+            b.putString("engineFailed", packFailed);
+            b.putString("engineWhy", packWhy);
             reply.writeBundle(b);
         }
         return true;
+    }
+
+    /**
+     * One part of a trial engine from the app, `size` bytes in all; 0: back to the one in the app. The answer to the last part
+     * says what is wrong with it, or "". The app has checked it, too, but what runs as the shell is ours to check.
+     */
+    private synchronized String engine(int size, int from, byte[] part) {
+        if (size == 0) {
+            incoming = null;
+            main.post(() -> {
+                packFailed = packWhy = "";
+                use(null);
+            });
+            return "";
+        }
+        if (size < 0 || size > Pack.MAX || part == null) return "size";
+        if (from == 0) incoming = new byte[size];
+        if (incoming == null || incoming.length != size || from < 0 || from > size - part.length) return "order";
+        System.arraycopy(part, 0, incoming, from, part.length);
+        if (from + part.length < size) return "";
+        final byte[] all = incoming;
+        incoming = null;
+        try (ZipFile z = new ZipFile(apk); InputStream in = z.getInputStream(z.getEntry("assets/engine.cer"))) {
+            final Pack p = Pack.open(all, Pack.key(in));
+            main.post(() -> {
+                if (!p.id.equals(packFailed)) use(p);
+            });
+            return "";
+        } catch (Exception e) {
+            System.out.println("engine: " + e.getMessage());
+            return String.valueOf(e.getMessage());
+        }
+    }
+
+    /** Changes the engine: the one that runs is ended, and the next start takes the new one. */
+    private void use(Pack p) {
+        if (p == null ? pack == null : pack != null && p.id.equals(pack.id)) return;
+        pack = null;
+        final File to = new File(DIR, "trial");
+        empty(to);
+        if (p != null) {
+            to.mkdir();
+            try {
+                for (java.util.Map.Entry<String, byte[]> f : p.files.entrySet()) Files.write(new File(to, f.getKey()).toPath(), f.getValue());
+                pack = p;
+            } catch (java.io.IOException e) {  // the storage is full, as a rule
+                empty(to);
+                packFailed = p.id;
+                packWhy = String.valueOf(e.getMessage());
+            }
+        }
+        System.out.println("engine: " + (pack == null ? "the app's" : pack.name + " (" + pack.id + ")"));
+        crashes.clear();
+        gaveUp = false;
+        message = "";
+        kill();
+    }
+
+    /** Files only, one level: what use() wrote. A library still in use keeps its content until its process ends. */
+    private static void empty(File dir) {
+        final File[] all = dir.listFiles();
+        if (all != null) for (File f : all) f.delete();
+        dir.delete();
     }
 
     /** The end of our own log, for the diagnostics the user can pass on. */
@@ -275,8 +352,16 @@ public class Broker extends Binder {
 
     void set(Bundle b) {
         final Options now = new Options(b.getString("lead"), k -> b.getBoolean(k, Options.initial(k)));
-        final boolean restart = !now.same(options);
+        final StringBuilder on = new StringBuilder();
+        for (String k : Options.KEYS) if (b.getBoolean(k, Options.initial(k))) on.append(on.length() == 0 ? "" : " ").append(k);
+        final List<String> t = b.getStringArrayList("tries");
+        final List<String> trying = t == null ? new ArrayList<>() : t;
+        // a trial engine may have rules of its own for the choices, so with one every change counts
+        final boolean restart = pack == null ? !now.same(options) : !choices.equals(on.toString()) || !lead.equals(now.lead) || !tries.equals(trying);
         options = now;
+        choices = on.toString();
+        lead = now.lead;
+        tries = trying;
         mode = b.getInt("mode");
         fps = b.getBoolean("fps");
         fpsSmall = b.getBoolean("fpsSmall");
@@ -491,13 +576,7 @@ public class Broker extends Binder {
         if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
         try {
-            final int[] at = options.size(w, h);
-            Files.write(new File(DIR, "plan.bin").toPath(), options.plan(at[0], at[1]));
-            // with both, the interpolation changes to the light one by itself while the normal one is too much
-            final File other = new File(DIR, "light.bin");
-            if (!options.eases()) Files.deleteIfExists(other.toPath());
-            else Files.write(other.toPath(), Plan.build(at[0], at[1], true));
-            start();
+            start(w, h);
             childW = w;
             childH = h;
         } catch (Exception e) {
@@ -506,14 +585,17 @@ public class Broker extends Binder {
         }
     }
 
-    void start() throws Exception {
-        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", "low".equals(options.lead) ? "auto" : options.lead, "interp-watch").redirectErrorStream(true);
-        p.environment().put("CLASSPATH", apk);
+    void start(int w, int h) throws Exception {
+        final String dir = pack == null ? DIR : DIR + "/trial";
+        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", PKG + ".Engine", dir, "" + w, "" + h).redirectErrorStream(true);
+        p.environment().put("CLASSPATH", pack == null ? apk : dir + "/" + Pack.ENGINE);
+        p.environment().put("FG_CHOSEN", choices);
+        p.environment().put("FG_LEAD", lead);
+        if (pack != null) for (Pack.Try x : pack.tries) if (tries.contains(x.key)) p.environment().put(x.key, "1");
         p.environment().put("FG_FPS", "1");
         // Waits for the trial if it still runs (it ended long before any game, as a rule).
         if (android.os.Build.VERSION.SDK_INT >= 34 && !servers(apk))
             p.environment().put("FG_NO_SERVERS", "1");
-        p.environment().putAll(options.environment());
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
         // ("1,FG_NOREST": also this setting of Live, see docs/FLAGS.md)
         final String[] debug = ((String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log")).split(",");
@@ -648,6 +730,14 @@ public class Broker extends Binder {
         crashes.add(now);
         while (crashes.peek() < now - 60000) crashes.poll();
         gaveUp = crashes.size() >= 3;
+        if (gaveUp && pack != null) {
+            packWhy = why;
+            packFailed = pack.id;
+            use(null);  // counts from the start again, with the engine that is known to work
+            message = "시험 엔진이 계속 멈춰 앱에 든 엔진으로 돌아왔습니다: " + why;
+            System.out.println(message);
+            return;
+        }
         message = (gaveUp ? "보간이 계속 멈춰 중단했습니다: " : "보간이 멈춰 다시 시작합니다: ") + why;
         System.out.println(message);
     }
@@ -712,6 +802,7 @@ public class Broker extends Binder {
                 new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=fg_broker " + PKG + ".Broker " + Starter.quoted(n)
                         + " </dev/null >>" + DIR + ".log 2>&1 &").start().waitFor();
             } else {
+                empty(new File(DIR, "trial"));
                 File[] all = new File(DIR).listFiles();
                 if (all != null) for (File f : all) f.delete();
                 new File(DIR).delete();

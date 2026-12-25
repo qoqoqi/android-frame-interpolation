@@ -14,6 +14,7 @@ final class Lang {
 
     /** Korean sentences that were written down or came from the broker, which does not know the app's language. */
     private static final String[][] TOLD = {
+            {"시험 엔진이 계속 멈춰 앱에 든 엔진으로 돌아왔습니다: ", "The trial engine kept stopping, so the one in the app is back: "},
             {"화면 정보를 읽지 못했습니다: ", "Could not read the display information: "},
             {"시작하지 못했습니다: ", "Could not start: "},
             {"보간이 계속 멈춰 중단했습니다: ", "Interpolation kept stopping, so it was turned off: "},

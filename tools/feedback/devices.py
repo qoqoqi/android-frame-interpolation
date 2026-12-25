@@ -56,7 +56,7 @@ class Answer:
             self.seconds, self.fps = int(m[0]) * 60 + int(m[1]) - int(m[4] or 0), (float(m[2]), float(m[3]))
         elif m := find(r'^STAT rest=0 .*?\bin_fps=([\d.]+) .*?\bout_fps=([\d.]+)', d):  # five seconds of it, copied while it was at work
             self.fps = float(m[0]), float(m[1])
-        self.proven = bool(self.fps and self.fps[0] >= 15 and self.fps[1] >= TWICE * self.fps[0] and (self.seconds is None or self.seconds >= MINUTE))
+        self.proven = bool(not find(r'^(시험 엔진): ', d) and self.fps and self.fps[0] >= 15 and self.fps[1] >= TWICE * self.fps[0] and (self.seconds is None or self.seconds >= MINUTE))
         self.marks = {l.strip() for l in d.splitlines() if re.search(r'\(\d\d-\d\d \d\d:\d\d:\d\d\)$', l)} or {d}  # the dated lines of its log: two reports that share one are from one installation
 
     def text(self):

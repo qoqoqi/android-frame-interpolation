@@ -21,7 +21,7 @@ import java.net.URL;
 
 /** Only when the user presses the button: asks GitHub which release is the latest and, on the other button, hands it to the system to install. */
 public class Update extends JobService {
-    private static final String RELEASES = "https://github.com/qoqoqi/android-frame-interpolation/releases/";
+    static final String RELEASES = "https://github.com/qoqoqi/android-frame-interpolation/releases/";
     static final String PAGE = RELEASES + "latest";
     private static final int ID = 2;
     private static final long MAX_APK = 200L * 1024 * 1024;  // far above any real release; a lying or endless body must not fill the storage
@@ -108,7 +108,7 @@ public class Update extends JobService {
         }).start();
     }
 
-    private static HttpURLConnection open(String at) throws IOException {
+    static HttpURLConnection open(String at) throws IOException {
         final HttpURLConnection h = (HttpURLConnection) new URL(at).openConnection();
         h.setRequestProperty("User-Agent", "frame-interpolation");  // the usual one names the device
         h.setConnectTimeout(10000);

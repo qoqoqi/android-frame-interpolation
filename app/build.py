@@ -17,6 +17,17 @@ if key.exists() != secret.exists():  # never silently overwrite the password of 
              '새로 만들려면 둘 다 지우세요. 다만 새 열쇠로는 이미 설치된 앱을 업데이트할 수 없습니다.')
 work.mkdir(parents=True, exist_ok=True)
 
+if not key.exists():
+    key.parent.mkdir(parents=True, exist_ok=True)
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # the password file is readable by its owner only
+    with os.fdopen(fd, 'w') as f:
+        f.write(secrets.token_urlsafe(24))
+    print(f'새 서명 열쇠를 만들었습니다: {key} / {secret}. 둘 다 백업하세요. 잃어버리면 설치된 앱을 업데이트할 수 없습니다.')
+    run('keytool', '-genkeypair', '-keystore', key, '-storepass:file', secret, '-alias', 'fg', '-dname', 'CN=fg control', '-keyalg', 'RSA', '-keysize', '3072', '-validity', '10000')
+# what a trial engine (pack.py) is checked against
+run('keytool', '-exportcert', '-keystore', key, '-storepass:file', secret, '-alias', 'fg', '-file', work / 'engine.cer')
+
 run(sys.executable, '-I', here.parent / 'live/build.py', sdk, ndk, glslang, spv, work / 'live')
 cls = work / 'classes'
 shutil.rmtree(cls, ignore_errors=True)
@@ -34,6 +45,7 @@ run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.contro
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.FeedbackTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.SessionTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PinTest')
+run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PackTest')
 plans.check(f'{cls}{os.pathsep}{test}')
 run('java', '-cp', bt / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '31', '--lib', jar, '--output', work, *sorted(cls.rglob('*.class')))
 
@@ -51,20 +63,12 @@ with zipfile.ZipFile(work / 'u.apk') as src, zipfile.ZipFile(work / 'p.apk', 'w'
     for info in src.infolist():
         info.date_time = stamp
         z.writestr(info, src.read(info.filename))
-    for f, name in [(work / 'classes.dex', 'classes.dex')] + [(f, f'assets/live/{f.name}') for f in sorted((work / 'live').iterdir()) if f.suffix in ('.spv', '.so')]:
+    for f, name in [(work / 'classes.dex', 'classes.dex'), (work / 'engine.cer', 'assets/engine.cer')] + [(f, f'assets/live/{f.name}') for f in sorted((work / 'live').iterdir()) if f.suffix in ('.spv', '.so')]:
         info = zipfile.ZipInfo(name, stamp)
         info.compress_type = zipfile.ZIP_DEFLATED
         info.external_attr = 0o644 << 16
         z.writestr(info, f.read_bytes())
 shutil.move(work / 'p.apk', work / 'u.apk')
 run(bt / f'zipalign{exe}', '-f', '4', work / 'u.apk', work / 'a.apk')
-if not key.exists():
-    key.parent.mkdir(parents=True, exist_ok=True)
-    secret.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # the password file is readable by its owner only
-    with os.fdopen(fd, 'w') as f:
-        f.write(secrets.token_urlsafe(24))
-    print(f'새 서명 열쇠를 만들었습니다: {key} / {secret}. 둘 다 백업하세요. 잃어버리면 설치된 앱을 업데이트할 수 없습니다.')
-    run('keytool', '-genkeypair', '-keystore', key, '-storepass:file', secret, '-alias', 'fg', '-dname', 'CN=fg control', '-keyalg', 'RSA', '-keysize', '3072', '-validity', '10000')
 run('java', '-jar', bt / 'lib/apksigner.jar', 'sign', '--ks', key, '--ks-pass', f'file:{secret}', '--out', work / 'fgcontrol.apk', work / 'a.apk')
 print((work / 'fgcontrol.apk').stat().st_size // 1024, 'KiB')

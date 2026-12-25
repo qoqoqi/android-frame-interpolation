@@ -20,7 +20,7 @@
 
 ## 시험용 스위치
 
-앱에는 없습니다. `adb shell setprop debug.fg.log 1,FG_NOREST`처럼 켜면 다음에 보간이 시작될 때부터 적용됩니다. 끝나면 `setprop debug.fg.log 0`으로 되돌립니다.
+앱에는 없습니다. 시험 엔진은 이 가운데 고른 것을 앱의 실험실에 스위치로 보여 줄 수 있습니다([ENGINE_PACK.md](ENGINE_PACK.md)). `adb shell setprop debug.fg.log 1,FG_NOREST`처럼 켜면 다음에 보간이 시작될 때부터 적용됩니다. 끝나면 `setprop debug.fg.log 0`으로 되돌립니다.
 
 | 스위치 | 하는 일 |
 |---|---|

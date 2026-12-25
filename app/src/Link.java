@@ -94,6 +94,7 @@ final class Link {
             }
             Starter.problem = "";  // whoever started it, also a PC
             Starter.tellConnected(app);
+            engine();
             send();
             tidy(app);
         } catch (RemoteException ignored) {  // already gone
@@ -259,7 +260,45 @@ final class Link {
         b.putBoolean("pin", pin());
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
-        SEND.execute(() -> call(Broker.SET, b));
+        SEND.execute(() -> {
+            Trial.load(app);
+            b.putStringArrayList("tries", Trial.tries());
+            call(Broker.SET, b);
+        });
+    }
+
+    /** Hands the trial engine over, or tells the broker to go without one. In parts: a binder call takes less than a megabyte. */
+    static void engine() {
+        SEND.execute(() -> {
+            Trial.load(app);
+            final Pack p = Trial.pack;
+            final byte[] all = p == null ? new byte[0] : p.file;
+            int from = 0;
+            do {
+                final IBinder b = broker;
+                if (b == null) return;  // the next one gets it when it connects
+                final byte[] part = java.util.Arrays.copyOfRange(all, from, Math.min(all.length, from + 200000));
+                final Parcel d = Parcel.obtain(), r = Parcel.obtain();
+                try {
+                    d.writeInt(all.length);
+                    d.writeInt(from);
+                    d.writeByteArray(part);
+                    if (!b.transact(Broker.ENGINE, d, r, 0)) return;
+                    r.readException();
+                    final String wrong = r.readString();
+                    if (wrong != null && !wrong.isEmpty()) {
+                        Trial.problem = wrong;
+                        return;
+                    }
+                } catch (RemoteException | RuntimeException e) {  // its end is dealt with elsewhere
+                    return;
+                } finally {
+                    d.recycle();
+                    r.recycle();
+                }
+                from += part.length;
+            } while (from < all.length);
+        });
     }
 
     /** The registration was taken back: remember that the permissions still have to go, even if no broker is running. */
@@ -331,6 +370,9 @@ final class Link {
         new Thread(() -> {
             tidy(app);
             final Bundle s = status();
+            final Pack p = Trial.pack;
+            if (s != null && p != null && p.id.equals(s.getString("engineFailed", "")))
+                Trial.drop(app, t("시험 엔진이 계속 멈춰 앱에 든 엔진으로 돌아왔습니다. ", "The trial engine kept stopping, so the one in the app is back. ") + Lang.told(s.getString("engineWhy", "")));
             synchronized (Link.class) {
                 if (mine != asked) return;  // from a broker that has been replaced meanwhile
                 lastStatus = s;

@@ -45,7 +45,7 @@ import java.util.TreeSet;
 public class MainActivity extends Activity {
     private static final int HOME = 0, PICTURE = 1, LAB = 2, CONNECTION = 3, APP = 4;
     private static final String[][] PAGES = {{"홈", "Home"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
-    private static final int MODE = 100, PACE = 200;
+    private static final int MODE = 100, PACE = 200, PICK = 1;
     private static final int[] MODES = {Broker.OFF, Broker.GAMES, Broker.ON};  // the order on the screen
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -72,7 +72,10 @@ public class MainActivity extends Activity {
     private final Map<String, Switch> lab = new HashMap<>();  // by the names in Options.LAB
     private TextView labOff;
     private Switch even;  // on the picture page, but one of the experiments needs it
-    private Button leave;
+    private Button leave, fetch, pick, back;
+    private TextView engineNow;
+    private LinearLayout tries;  // the switches the trial engine brings
+    private String triesOf;      // whose they are
     // connection
     private Ui.Row[] rows;
     private static final Health.Need[] NEEDS = {Health.Need.REGISTERED, Health.Need.USB, Health.Need.WIFI, Health.Need.KEY, Health.Need.NOTICE, Health.Need.BATTERY};
@@ -383,6 +386,68 @@ public class MainActivity extends Activity {
             Link.leaveLab();
             refresh();
         });
+
+        Ui.section(this, in, t("시험 엔진", "Trial engine"));
+        Ui.note(this, in, t("보간하는 부분만 새것으로 바꿔 봅니다. 앱을 다시 설치하지 않고, 언제든 되돌릴 수 있습니다. 이 앱을 만든 사람이 서명한 엔진만 받습니다.", "Tries a newer version of just the interpolation. No new app is installed, and you can go back at any time. Only engines signed by the maker of this app are accepted."), 4);
+        engineNow = Ui.note(this, in, "", 10);
+        tries = Ui.column(this);
+        triesOf = null;
+        in.addView(tries);
+        fetch = Ui.button(this, in, t("시험 엔진 받기", "Get the trial engine"), false);
+        fetch.setOnClickListener(v -> {
+            new Thread(() -> Trial.fetch(getApplicationContext())).start();
+            main.postDelayed(this::refresh, 100);
+        });
+        pick = Ui.button(this, in, t("파일에서 넣기", "Use a file"), false);
+        pick.setOnClickListener(v -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK);
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(this, t("파일을 고르는 앱이 없습니다.", "There is no app to choose a file with."), Toast.LENGTH_LONG).show();
+            }
+        });
+        back = Ui.button(this, in, t("원래 엔진으로 되돌리기", "Go back to the app's engine"), false);
+        back.setOnClickListener(v -> {
+            Trial.drop(getApplicationContext(), "");
+            refresh();
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent i) {
+        super.onActivityResult(code, result, i);
+        if (code != PICK || result != RESULT_OK || i == null || i.getData() == null) return;
+        final Uri from = i.getData();
+        final android.content.Context c = getApplicationContext();
+        new Thread(() -> Trial.take(c, () -> {
+            try (java.io.InputStream in = c.getContentResolver().openInputStream(from)) {
+                if (in == null) throw new java.io.IOException(t("파일을 열지 못했습니다.", "Could not open the file."));
+                return Pack.read(in, Pack.MAX);
+            }
+        })).start();
+    }
+
+    /** Which engine it is, and the switches it brings. */
+    private void engine(String used) {
+        final Pack p = Trial.pack;
+        final String is = p == null ? "" : p.id;
+        if (!is.equals(triesOf)) {
+            triesOf = is;
+            tries.removeAllViews();
+            if (p != null) for (Pack.Try x : p.tries) {
+                final Switch w = Ui.toggle(this, tries, t(x.korean, x.english), t("이 시험 엔진에만 있는 스위치입니다.", "A switch only this trial engine has."), Link.prefs.getBoolean(Trial.PREFIX + x.key, false));
+                w.setOnCheckedChangeListener((v, c) -> Link.set(Trial.PREFIX + x.key, c));
+            }
+        }
+        final String about = p == null ? "" : t(p.korean, p.english);
+        Ui.say(engineNow, (p == null ? t("지금은 앱에 든 엔진을 씁니다.", "The engine in the app is in use.") : t("지금 엔진: ", "Engine: ") + p.name
+                + (used == null ? t(" (연결되면 적용됩니다)", " (applies once connected)") : used.equals(p.name) ? "" : t(" (적용하는 중)", " (being applied)")) + (about.isEmpty() ? "" : "\n" + about))
+                + (Trial.problem.isEmpty() ? "" : "\n" + Trial.problem));
+        engineNow.setTextColor(Trial.problem.isEmpty() ? Ui.DIM : Ui.WARN);
+        Ui.say(fetch, Trial.busy ? t("받는 중", "Downloading") : t("시험 엔진 받기", "Get the trial engine"));
+        fetch.setEnabled(!Trial.busy);
+        pick.setEnabled(!Trial.busy);
+        Ui.show(back, p != null);
     }
 
     private void experiment(LinearLayout in, String key, String name, String about) {
@@ -669,6 +734,7 @@ public class MainActivity extends Activity {
         boolean any = false;
         for (String key : Options.LAB) any |= Link.chosen(key);
         leave.setEnabled(any);
+        engine(live && s != null ? s.getString("engine", "") : null);
 
         // connection
         Ui.say(dropped, (live ? t("연결되어 있습니다.", "Connected.") : recovery == RecoveryStep.BUSY ? t("연결하는 중입니다.", "Connecting.") : t("연결되어 있지 않습니다.", "Not connected.")) + (Link.prefs.contains("droppedAt") ? t(" 마지막 끊김: ", " Last lost: ") + Lang.told(Starter.dropped()) + "." : ""));
@@ -691,7 +757,7 @@ public class MainActivity extends Activity {
                 right(t("자동 연결용 adb 열쇠", "adb key for automatic connection"), known || keyed, t("adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 정해 둔 몇 가지 명령(설정 변경 권한 받기, 보간 프로그램 시작, 그 기록 읽기)에만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다.", "A powerful key that can do everything adb can do. This app uses it only for a few fixed commands (getting the permission to change settings, starting the helper, reading its log). It is in the Android Keystore and cannot be taken out as a file.")),
                 right(t("시스템 설정 변경", "Change system settings"), Starter.allowed(this), t("자동으로 연결할 때 무선 디버깅을 잠깐 켰다 끄는 데 씁니다.", "Used to turn wireless debugging on and off again when connecting automatically.")),
                 right(t("다른 앱 위에 표시", "Show over other apps"), Settings.canDrawOverlays(this), t("프레임 표시창을 손가락으로 옮기는 데 씁니다.", "Used so that you can move the frame rate window with a finger.")),
-                right(t("네트워크", "Network"), true, t("이 기기의 adb에 접속하고, '업데이트 확인'이나 '지금 업데이트'를 누를 때만 GitHub에서 새 버전을 확인하고 받는 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.", "Used only to connect to adb on this device and, when you press 'Check for updates' or 'Update now', to look up and download a new version from GitHub. Neither the picture nor any information is sent out."))));
+                right(t("네트워크", "Network"), true, t("이 기기의 adb에 접속하고, '업데이트 확인'이나 '지금 업데이트', '시험 엔진 받기'를 누를 때만 GitHub에서 새 버전을 확인하고 받는 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.", "Used only to connect to adb on this device and, when you press 'Check for updates' or 'Update now', to look up and download a new version from GitHub. Neither the picture nor any information is sent out."))));
 
         // app
         check.setEnabled(!Update.checking && !Update.busy);
