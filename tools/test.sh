@@ -156,6 +156,9 @@ java -cp out/test/classes local.fg.control.SessionTest
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Pin.java app/test/PinTest.java
 java -cp out/test/classes local.fg.control.PinTest
 
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/GameRate.java app/test/GameRateTest.java
+java -cp out/test/classes local.fg.control.GameRateTest
+
 # Rate.java reads and sets the display mode through hidden interfaces. RateTest runs it against stand-ins of those few
 # classes (Android 13's shape, a 165 Hz panel) to check the 120 Hz pin, its release and the takeover after a restart.
 # It lives in app/test/stand-ins so that app/build.py, which compiles app/test against the real android.jar, leaves it out.

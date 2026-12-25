@@ -50,7 +50,11 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     Options options = new Options("auto", Options::initial);
-    boolean fps, fpsSmall, hold, pinning;
+    boolean fps, fpsSmall, hold, pinning, asking;
+    final Oplus oplus = new Oplus();
+    boolean refused;        // the system would not take such a request: not tried again until the user changes something
+    int askedOplus;         // how often in this interpolation
+    boolean toldIdle;       // its own way of lowering the rate is in the log
     boolean resting;  // the last rate came while nothing was interpolated
     boolean handleSmall;
     final Rate screen = new Rate();
@@ -112,6 +116,11 @@ public class Broker extends Binder {
         stopOthers();
         Broker b = new Broker(a[0]);
         b.unpack();
+        try {
+            if (Oplus.service() != null) b.oplus.clean();
+        } catch (Throwable e) {
+            System.out.println("ColorOS: " + cause(e));
+        }
         if (android.os.Build.VERSION.SDK_INT >= 34) new Thread(() -> System.out.println("system display library: " + (servers(a[0])
                 ? "ok" : "unusable, so no refresh rate control and a DisplayManager mirror (" + ServerJars.note + ")"))).start();
         new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start().waitFor();
@@ -285,6 +294,9 @@ public class Broker extends Binder {
         if (hold && !b.getBoolean("hold")) resetRate();
         hold = b.getBoolean("hold");
         pinning = b.getBoolean("pin", true);
+        asking = b.getBoolean("oplus");
+        refused = false;
+        if (!asking) letGo();
         final IBinder h = b.getBinder("handle");
         if (h != handle) {
             handle = h;
@@ -344,6 +356,9 @@ public class Broker extends Binder {
             }
             final boolean hot = Rate.thermal() >= Rate.HOT;
             if (slot.active == null) {
+                letGo();
+                askedOplus = 0;
+                toldIdle = false;
                 screen.release();
                 if (!hot) screen.cool();
                 pin.reset();
@@ -373,6 +388,8 @@ public class Broker extends Binder {
             if (!fell && pin.fell()) System.out.println("screen: at " + now + " Hz with a game at " + rate + ", apps may not ask for less from now on");
             else if (pin.left() == 1 || pin.left() == 10 || pin.left() == 30) System.out.println("screen: left 120 Hz all the same, for " + pin.left() + " s, asking again (" + screen.both() + ")");
             heat = !hot ? 0 : held ? 2 : now < 61 ? 1 : 0;
+            if (now > 0 && now < 61 && pin.wanted()) idle();
+            ask120(now, hot && !held);
             final String[] in = rate.split(" ");
             if (hold && !held && !pins && !tired && in.length > 1 && Pin.fills(Integer.parseInt(in[1]), now)) full = true;  // from the next second on
             if (now > 0 && Math.abs(now - hz) > 1) {
@@ -387,6 +404,45 @@ public class Broker extends Binder {
         }
     }
 
+    /** Has ColorOS keep 120 Hz for the app in front, if the user wants that. Nothing here may disturb the rest of rate(). */
+    private void ask120(float now, boolean limited) {
+        if (!asking || refused) return;
+        try {
+            if (!oplus.want(pin.wanted() && !limited ? foreground : "", now > 0 && now < 61, SystemClock.elapsedRealtime())) return;
+            final int n = ++askedOplus;
+            final boolean taken = oplus.taken;
+            if (n > 5 && n % 30 != 0) return;
+            main.postDelayed(() -> {
+                try {
+                    System.out.println("ColorOS: asked for 120 Hz (" + n + "), " + (taken ? "taken" : "not taken") + ", from " + now + " Hz, a second later " + screen.both());
+                } catch (Throwable e) {
+                    System.out.println("ColorOS: " + cause(e));
+                }
+            }, 1000);
+        } catch (Throwable e) {
+            refused = true;
+            System.out.println("ColorOS: could not ask for 120 Hz: " + cause(e));
+        }
+    }
+
+    private void letGo() {
+        try {
+            oplus.release();
+        } catch (Throwable e) {
+            System.out.println("ColorOS: could not take the request back: " + cause(e));
+        }
+    }
+
+    /** The screen went down to 60 Hz: on ColorOS, what that system says about doing so, once. */
+    private void idle() {
+        if (toldIdle) return;
+        toldIdle = true;
+        try {
+            if (Oplus.service() != null) asks.execute(() -> System.out.println("ColorOS: " + Oplus.idle(ask("/system/bin/dumpsys", "oplus_vrr_service"))));
+        } catch (Throwable ignored) {  // for the diagnostics only
+        }
+    }
+
     private boolean tooOften(long t) {
         if (!pin.fallen(t)) return false;
         System.out.println("screen: falls too often, left alone for a while");
@@ -397,6 +453,7 @@ public class Broker extends Binder {
     void changed(float to) {
         final long t = SystemClock.elapsedRealtime();
         if (!pinned || retryRateAt != 0 || pin.tired(t) || !pin.dropped(to)) return;
+        idle();
         if (tooOften(t) || t - broughtAt < 200) return;  // then rate() lets go of it
         broughtAt = t;
         try {
@@ -428,6 +485,7 @@ public class Broker extends Binder {
     }
 
     void free() {
+        letGo();
         try {
             screen.release();
         } catch (Throwable e) {

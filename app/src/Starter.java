@@ -860,6 +860,7 @@ public class Starter extends JobService {
         final boolean[] applies = {o.fine, o.more, o.hud, o.small};
         final StringBuilder b = new StringBuilder();
         for (int i = 0; i < keys.length; ++i) if (Link.chosen(keys[i])) b.append(b.length() == 0 ? "" : ", ").append(names[i]).append(applies[i] ? " 켬" : " 켬(지금은 적용 안 됨)");
+        if (Link.oplus()) b.append(b.length() == 0 ? "" : ", ").append("ColorOS에 120Hz 요청 켬");
         return b.length() == 0 ? "모두 끔" : b.toString();
     }
 

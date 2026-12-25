@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     // lab
     private final Map<String, Switch> lab = new HashMap<>();  // by the names in Options.LAB
     private TextView labOff;
+    private Switch oplus;
     private Switch even;  // on the picture page, but one of the experiments needs it
     private Button leave;
     // connection
@@ -378,6 +379,8 @@ public class MainActivity extends Activity {
         experiment(in, "more", t("30fps 게임을 120fps로", "30 fps games to 120 fps"), t("30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 새 보간 방식과 간격 고르게가 필요해서 함께 켜집니다.", "Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs the New method and Even spacing, which are turned on with it."));
         experiment(in, "small", t("해상도 줄여 처리", "Reduced size"), t("화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.", "Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double."));
         experiment(in, "hud", t("HUD 보호", "HUD protection"), t("고정된 글자와 HUD의 찢어짐을 줄입니다. GPU를 조금 더 씁니다. 새 보간 방식에는 비슷한 기능이 들어 있어 함께 쓸 수 없습니다.", "Reduces tearing of fixed text and HUD. Uses a little more GPU. The New method has something similar built in, so the two cannot be used together."));
+        oplus = toggle(in, t("ColorOS에 120Hz 요청", "Ask ColorOS for 120 Hz"), t("OPPO, OnePlus, realme 기기에서 보간하는 동안 화면이 자꾸 60Hz로 떨어질 때 켜 보세요. 60fps 이하 게임이나 영상을 보간하는 동안만 시스템에 120Hz를 요청하고, 끝나면 취소합니다. 배터리를 더 쓸 수 있습니다. 실제 기기에서는 아직 확인하지 못했습니다.", "For OPPO, OnePlus and realme devices whose screen keeps falling to 60 Hz. Asks the system for 120 Hz only while a game or video of 60 fps or less is interpolated, and takes it back afterwards. It may use more battery. Not checked on a real device yet."), "oplus", Link.oplus());
+        Ui.show(oplus, Oplus.maker());
         leave = Ui.button(this, in, t("실험 기능 모두 끄기", "Turn all of these off"), false);
         leave.setOnClickListener(v -> {
             Link.leaveLab();
@@ -608,6 +611,7 @@ public class MainActivity extends Activity {
         auto.setChecked(known && !again && Link.auto());
         for (Map.Entry<String, Switch> e : lab.entrySet()) e.getValue().setChecked(Link.chosen(e.getKey()));
         even.setChecked(Link.chosen("even"));
+        oplus.setChecked(Link.oplus());
         filling = false;
 
         // home
@@ -666,7 +670,7 @@ public class MainActivity extends Activity {
                 : now.fine && !now.even && Link.chosen("more") ? t("화질의 간격 고르게가 꺼져 있어 30fps 게임을 120fps로 만들지 않습니다.", "Even spacing is off under Picture, so 30 fps games are not brought to 120 fps.") : "";
         Ui.say(labOff, off);
         Ui.show(labOff, !off.isEmpty());
-        boolean any = false;
+        boolean any = Link.oplus();
         for (String key : Options.LAB) any |= Link.chosen(key);
         leave.setEnabled(any);
 
