@@ -493,7 +493,7 @@ public class Broker extends Binder {
             Files.write(new File(DIR, "plan.bin").toPath(), options.plan(at[0], at[1]));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
             final File other = new File(DIR, "light.bin");
-            if (options.light) Files.deleteIfExists(other.toPath());
+            if (!options.eases()) Files.deleteIfExists(other.toPath());
             else Files.write(other.toPath(), Plan.build(at[0], at[1], true));
             start();
             childW = w;

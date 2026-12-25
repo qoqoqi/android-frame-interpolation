@@ -42,6 +42,8 @@ public class OptionsTest {
             // never two methods at once, and nothing that was not chosen
             check(!(o.fine && (o.hud || o.save || o.vrs || o.light)) && !(o.light && (o.hud || o.save || o.vrs || o.more)), at);
             check(o.same(new Options(lead, on::contains)), at);
+            // the light plan is the original method without HUD protection: only a change from that one may lead to it
+            check(o.eases() == (!light && !f && !hud), "eases: " + at);
             // choices of 0.21 give the same as before, and nothing hides another any more
             if (!vrs) {
                 final Set<String> now = new HashSet<>(on);
