@@ -355,7 +355,7 @@ public class Broker extends Binder {
             if (hold && full) held = full = screen.hold(false);
             else if (hold && hot) held = screen.hold(true);
             else if (hot) screen.release();  // the heat limit stands, also over the pin
-            if (!hot && !held && pinning && pin.wanted()) pins = screen.pin();
+            if (!hot && !held && pinning && pin.wanted()) pins = screen.pin(pin.fell());
             if (!hot && !held && !pins) screen.cool();
             if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
             pinned = pins;

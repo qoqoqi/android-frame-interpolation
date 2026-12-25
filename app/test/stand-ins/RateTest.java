@@ -11,30 +11,37 @@ public class RateTest {
     Rate r = new Rate();
     r.cool();
     check(r.now() == 165, "165 Hz at first");
-    check(r.pin(), "pin() replaces the wish");
+    check(r.pin(false), "pin() replaces the wish");
     check(r.now() == 120 && SurfaceControl.specs.primaryRefreshRateMax == 120, "now 120 Hz: " + SurfaceControl.specs);
-    check(r.pin(), "keeps it the next second");
+    check(r.pin(false), "keeps it the next second");
     // the system sends a new wish (a game assistant, an app): taken over again
     SurfaceControl.specs = sys(5, 60, 165); SurfaceControl.info.activeDisplayModeId = 5;
-    check(r.pin() && r.now() == 120, "pinned again after the system replaced it");
+    check(r.pin(false) && r.now() == 120, "pinned again after the system replaced it");
     r.release();
     check(SurfaceControl.specs.equals(sys(5, 60, 165)), "release gives back the wish before: " + SurfaceControl.specs);
     // hot: the system limits to 60; pin() does nothing
     SurfaceControl.specs = sys(1, 60, 60); SurfaceControl.info.activeDisplayModeId = 1;
-    check(!r.pin() && r.now() == 60, "a heat limit stands");
+    check(!r.pin(false) && r.now() == 60, "a heat limit stands");
     // a user who chose 120 or less
     SurfaceControl.specs = sys(3, 60, 120); SurfaceControl.info.activeDisplayModeId = 3;
-    check(!r.pin() && SurfaceControl.specs.equals(sys(3, 60, 120)), "120 Hz chosen by the user: nothing changes");
+    check(!r.pin(false) && SurfaceControl.specs.equals(sys(3, 60, 120)), "120 Hz chosen by the user: nothing changes");
+    // the same, but the screen was seen at 60 Hz (a video app on a system that goes to 120 Hz only for a touch)
+    SurfaceControl.info.activeDisplayModeId = 1;
+    check(r.pin(true) && r.now() == 120 && SurfaceControl.specs.primaryRefreshRateMin == 120, "120 Hz allowed but not used: kept there: " + SurfaceControl.specs);
+    r.release();
+    check(SurfaceControl.specs.equals(sys(3, 60, 120)), "and given back: " + SurfaceControl.specs);
+    SurfaceControl.specs = sys(1, 60, 60); SurfaceControl.info.activeDisplayModeId = 1;
+    check(!r.pin(true) && r.now() == 60, "a limit of 60 Hz still stands");
     // no 120 Hz mode
     SurfaceControl.info.supportedDisplayModes = new Mode[]{new Mode(1, 1904, 3040, 60), new Mode(4, 1904, 3040, 144)};
     SurfaceControl.specs = sys(4, 60, 144); SurfaceControl.info.activeDisplayModeId = 4;
     Rate q = new Rate();
-    check(!q.pin() && SurfaceControl.specs.equals(sys(4, 60, 144)), "no 120 Hz mode: nothing changes");
+    check(!q.pin(false) && SurfaceControl.specs.equals(sys(4, 60, 144)), "no 120 Hz mode: nothing changes");
     // a broker that ended while pinned: the next one gives back the fastest mode, not a 60 Hz limit
     SurfaceControl.info.supportedDisplayModes = new Mode[]{new Mode(1, 1904, 3040, 60), new Mode(3, 1904, 3040, 120), new Mode(5, 1904, 3040, 165)};
     SurfaceControl.specs = sys(5, 60, 165); SurfaceControl.info.activeDisplayModeId = 5;
     Rate first = new Rate();
-    first.pin();
+    first.pin(false);
     Rate next = new Rate();
     next.release();
     check(SurfaceControl.specs.primaryRefreshRateMax == 120, "nothing found yet: find() runs on the first call");
@@ -48,7 +55,7 @@ public class RateTest {
     SurfaceControl.specs = sys(1, 60, 60); SurfaceControl.info.activeDisplayModeId = 1;  // hot wish
     check(h.hold(true), "hold lifts the heat limit");
     SurfaceControl.specs = sys(5, 60, 165); SurfaceControl.info.activeDisplayModeId = 5;  // cool again, system's new wish
-    check(h.pin() && r.now() >= 0 && SurfaceControl.specs.primaryRefreshRateMax == 120, "pin after the heat: " + SurfaceControl.specs);
+    check(h.pin(false) && r.now() >= 0 && SurfaceControl.specs.primaryRefreshRateMax == 120, "pin after the heat: " + SurfaceControl.specs);
     h.release();
     check(SurfaceControl.specs.equals(sys(5, 60, 165)), "and back to the cool wish: " + SurfaceControl.specs);
     System.out.println("RateTest ok");

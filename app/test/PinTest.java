@@ -73,6 +73,16 @@ public class PinTest {
         p.screen(0);
         check(!p.wanted(), "a 30 fps game has room at 60 Hz, and nothing is left from before");
 
+        // at 120 Hz after a touch it asks at once, which changes nothing where 120 Hz is the most; then the screen falls
+        p = new Pin();
+        feed(p, "FPS 60 120", 3);
+        p.screen(120);
+        check(p.wanted() && !p.fell(), "asked for, not fallen yet");
+        feed(p, "FPS 60 60 rest", 2);
+        p.screen(60);
+        p.screen(60);
+        check(p.fell(), "fallen although it was asked for");
+
         // a 90 fps game never asks
         p = new Pin();
         feed(p, "FPS 90 90", 100);
