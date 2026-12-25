@@ -4,7 +4,8 @@
 //   lead: refreshes from capture to the first frame made from it, or auto (1 to 3, as low as the device keeps up with)
 //   mode: interp | bypass (captured frames only); add -trace for one line per real frame,
 //         or -watch to end when the standard input closes and draw what
-//         it says (../app): "HUD <x> <y> <width> <height> <dp> <fps in> <fps out>" or "HUD off", "HZ <rate>".
+//         it says (../app): "HUD <x> <y> <width> <height> <dp> <fps in> <fps out> [on|rest|none] [full|small]" or "HUD off",
+//         "HZ <rate>".
 // Environment: the switches in docs/FLAGS.md.
 // Ends by itself. The overlay and the mirror belong to this process and vanish with it, also if it is killed.
 // The overlay is above all apps but takes no input: touch and buttons still reach the game.
@@ -129,19 +130,6 @@ public class Live {
         throw new IllegalStateException("no area " + name);
     }
 
-    static void fonts() throws Throwable {
-        Class<?> t = android.graphics.Typeface.class;
-        try {
-            t.getMethod("loadPreinstalledSystemFontMap").invoke(null);
-        } catch (java.lang.reflect.InvocationTargetException e) {
-            // a Lenovo tablet with Android 16 lets only apps read the new font list; the old one is open to all
-            Class<?> f = Class.forName("android.graphics.fonts.SystemFonts");
-            Object list = f.getMethod("getSystemPreinstalledFontConfigFromLegacyXml").invoke(null);
-            Object families = f.getMethod("buildSystemFallback", list.getClass()).invoke(null, list);
-            t.getMethod("setSystemFontMap", java.util.Map.class).invoke(null, f.getMethod("buildSystemTypefaces", list.getClass(), java.util.Map.class).invoke(null, list, families));
-        }
-    }
-
     // The frame rate window. While our picture is shown it is drawn into it (live.cpp), so the system has one layer less and
     // nothing to arrange anew: as a layer that changes every second it made a Xiaomi tablet flash black. Only while our
     // picture is away it is a layer. Neither is captured. Touches go to a window of the app at the same place.
@@ -166,9 +154,10 @@ public class Live {
             final int w = Math.max(1, Math.round(Integer.parseInt(s[3]) * across)), h = Math.max(1, Math.round(Integer.parseInt(s[4]) * down));
             hudX = Math.round(Float.parseFloat(s[1]) * across);
             hudY = Math.round(Float.parseFloat(s[2]) * down);
-            final String text = s[6] + " " + s[7] + " " + w + "x" + h;
+            final boolean on = s.length > 8 && s[8].equals("on"), small = s.length > 9 && s[9].equals("small");
+            final String text = s[6] + " " + s[7] + " " + w + "x" + h + (on ? " on" : "") + (small ? " small" : "");
             final boolean fresh = !hudText.equals(text);
-            if (fresh) paint(w, h, Float.parseFloat(s[5]) * across, s[6], s[7]);
+            if (fresh) paint(w, h, Float.parseFloat(s[5]) * across, s[6], s[7], on, small);
             hudInside = drawHud(fresh ? hudPixels : null, hudX, hudY, w, h);
             hudText = text;
         }
@@ -178,34 +167,100 @@ public class Live {
         }
     }
 
-    static void paint(int w, int h, float dp, String in, String out) throws Throwable {
-        if (hudPicture == null) {
-            // apps get their fonts from the process they are forked from; drawing text without any ends the process
-            fonts();
-            if (android.graphics.Typeface.DEFAULT == null || android.graphics.Typeface.DEFAULT_BOLD == null) throw new IllegalStateException("no fonts");
-        }
+    // The text is drawn in dots of our own: this process has no fonts (apps get theirs from the process they are forked from),
+    // and loading the system's crashed on a Nothing A024 with Android 17. `small`: only the output rate and whether it
+    // interpolates (`on`), as a dot in front of it.
+    static void paint(int w, int h, float dp, String in, String out, boolean on, boolean small) {
         if (hudPicture == null || hudPicture.getWidth() != w || hudPicture.getHeight() != h) {
             hudPicture = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
             hudPixels = java.nio.ByteBuffer.allocateDirect(w * h * 4);
         }
-        final android.graphics.Canvas c = new android.graphics.Canvas(hudPicture);
-        final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        c.drawColor(0, android.graphics.PorterDuff.Mode.CLEAR);
-        p.setColor(0xD90E1514);
-        c.drawRoundRect(0, 0, w, h, 12 * dp, 12 * dp, p);
-        p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        p.setTextSize(25 * dp);
-        p.setColor(0xFF4DD0C4);
-        c.drawText(out, 12 * dp, 27 * dp, p);
-        final float n = p.measureText(out);
-        p.setTypeface(android.graphics.Typeface.DEFAULT);
-        p.setTextSize(13 * dp);
-        c.drawText("fps", 16 * dp + n, 27 * dp, p);
-        p.setTextSize(12 * dp);
-        p.setColor(0xFFC6D3D0);
-        c.drawText("원본 " + in, 12 * dp, 44 * dp, p);
+        picture(hudPixels, w, h, dp, in, out, on, small);
         hudPixels.rewind();
-        hudPicture.copyPixelsToBuffer(hudPixels);  // R, G, B, A, colour times alpha
+        hudPicture.copyPixelsFromBuffer(hudPixels);
+        hudPixels.rewind();
+    }
+
+    static final int TEAL = 0xFF4DD0C4, GREY = 0xFFC6D3D0, DIM = 0xFF5F6B69;
+    static final String CHARS = "0123456789-fps\uc6d0\ubcf8\u2022";  // ..., 원, 본, a dot
+    static final String[][] GLYPHS = {
+            {".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."}, {"..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."},
+            {".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"}, {"#####", "...#.", "..#..", "...#.", "....#", "#...#", ".###."},
+            {"...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."}, {"#####", "#....", "####.", "....#", "....#", "#...#", ".###."},
+            {"..##.", ".#...", "#....", "####.", "#...#", "#...#", ".###."}, {"#####", "....#", "...#.", "..#..", ".#...", ".#...", ".#..."},
+            {".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."}, {".###.", "#...#", "#...#", ".####", "....#", "...#.", ".##.."},
+            {".....", ".....", ".....", ".###.", ".....", ".....", "....."},
+            {"..##", ".#..", ".#..", "###.", ".#..", ".#..", ".#.."},
+            {".....", ".....", "####.", "#...#", "####.", "#....", "#...."},
+            {".....", ".....", ".####", "#....", ".###.", "....#", "####."},
+            {"..##...#", ".#..#..#", ".#..#.##", "..##...#", "######.#", "...#...#", "#.......", "#.......", "#######."},
+            {".#....#.", ".######.", ".#....#.", ".######.", "....#...", "########", "#.......", "#.......", "#######."},
+            {".....", ".###.", "#####", "#####", "#####", ".###.", "....."}};
+
+    /** Into `px`, w x h of R, G, B, A, colour times alpha. */
+    static void picture(java.nio.ByteBuffer px, int w, int h, float dp, String in, String out, boolean on, boolean small) {
+        final int[] c = new int[w * h];
+        final float r = small ? h * 0.3f : Math.min(12 * dp, h / 2f);
+        for (int y = 0; y < h; ++y)  // a box of 0xD90E1514, its corners smoothed with 4 x 4 samples
+            for (int x = 0; x < w; ++x) {
+                int inside = 16;
+                if ((x < r || x + 1 > w - r) && (y < r || y + 1 > h - r)) for (int k = inside = 0; k < 16; ++k) {
+                    final float sx = x + (k % 4 + 0.5f) / 4, sy = y + (k / 4 + 0.5f) / 4;
+                    final float dx = Math.max(0, Math.max(r - sx, sx - (w - r))), dy = Math.max(0, Math.max(r - sy, sy - (h - r)));
+                    if (dx * dx + dy * dy <= r * r) ++inside;
+                }
+                c[y * w + x] = 0xD9 * inside / 16 << 24 | 0x0E1514;
+            }
+        if (small) {
+            final String n = " " + out;
+            final int cell = Math.max(1, Math.min(h / 11, w / (width("\u2022" + n) + 3)));
+            final int x = (w - (width("\u2022" + n) - 1) * cell) / 2, base = (h + 7 * cell) / 2;
+            text(c, w, h, n, text(c, w, h, "\u2022", x, base, cell, on ? TEAL : DIM), base, cell, on ? TEAL : GREY);
+        } else {
+            // whole pixels to a dot, never larger than meant, and the second line clear of the first however they round
+            final int big = Math.max(1, (int) (2.5f * dp)), less = Math.max(1, (int) (1.4f * dp)), left = Math.round(12 * dp);
+            final int first = Math.round(27 * dp), second = Math.max(Math.round(44 * dp), first + 1 + 9 * less);
+            final int x = text(c, w, h, out, left, first, big, TEAL);
+            text(c, w, h, "fps", x + Math.round(2 * dp), first, less, TEAL);
+            text(c, w, h, "\uc6d0\ubcf8 " + in, left, second, less, GREY);
+        }
+        px.clear();
+        for (int v : c) {
+            final int a = v >>> 24;
+            px.put((byte) ((v >> 16 & 255) * a / 255)).put((byte) ((v >> 8 & 255) * a / 255)).put((byte) ((v & 255) * a / 255)).put((byte) a);
+        }
+    }
+
+    /** Cells across, with one after the last letter. */
+    static int width(String s) {
+        int n = 0;
+        for (char ch : s.toCharArray()) n += ch == ' ' ? 3 : GLYPHS[glyph(ch)][0].length() + 1;
+        return n;
+    }
+
+    static int glyph(char ch) {
+        final int k = CHARS.indexOf(ch);
+        return k >= 0 ? k : CHARS.indexOf('-');  // also the dash of "no rate yet"
+    }
+
+    /** Letters standing on `base`, `cell` pixels to a dot. Returns where the next one would start. */
+    static int text(int[] c, int w, int h, String s, int x, int base, int cell, int colour) {
+        for (char ch : s.toCharArray()) {
+            if (ch == ' ') {
+                x += 3 * cell;
+                continue;
+            }
+            final String[] g = GLYPHS[glyph(ch)];
+            final int top = base - g.length * cell;
+            for (int gy = 0; gy < g.length; ++gy)
+                for (int gx = 0; gx < g[gy].length(); ++gx) {
+                    if (g[gy].charAt(gx) != '#') continue;
+                    for (int y = Math.max(0, top + gy * cell); y < Math.min(h, top + (gy + 1) * cell); ++y)
+                        for (int i = Math.max(0, x + gx * cell); i < Math.min(w, x + (gx + 1) * cell); ++i) c[y * w + i] = colour;
+                }
+            x += (g[0].length() + 1) * cell;
+        }
+        return x;
     }
 
     // The layer, if it is needed now. Says whether the transaction has something to apply.
@@ -295,13 +350,9 @@ public class Live {
             control = SurfaceControl.class;
             return (IBinder) control.getMethod("createDisplay", String.class, boolean.class).invoke(null, "fg_live", false);
         }
-        ClassLoader cl = (ClassLoader) Class.forName("com.android.internal.os.ClassLoaderFactory")
-                .getMethod("createClassLoader", String.class, String.class, String.class, ClassLoader.class, int.class, boolean.class, String.class)
-                .invoke(null, "/system/framework/services.jar", null, null, ClassLoader.getSystemClassLoader(), 0, true, null);
-        control = cl.loadClass("com.android.server.display.DisplayControl");
-        Method lib = Runtime.class.getDeclaredMethod("loadLibrary0", Class.class, String.class);
-        lib.setAccessible(true);
-        lib.invoke(Runtime.getRuntime(), control, "android_servers");
+        // the broker tried it in a process of its own (local.fg.control.ServerJars): where that died, so would we
+        if (System.getenv("FG_NO_SERVERS") != null) throw new IllegalStateException("system display library unusable here");
+        control = local.fg.control.ServerJars.load();
         // (name, secure, optimize for power, unique id, refresh rate); a Lenovo tablet has one more switch at the end
         Method make = null;
         for (Method m : control.getMethods())
