@@ -345,25 +345,14 @@ public class Live {
         return enabled ? immediateSurface : null;
     }
 
-    // The system's native code registers its methods on load and ends the process for a class it cannot find. Nothing OS has
-    // some of them in a second jar (com.android.server.am.NtResourceDetector, seen on a Nothing A024 with Android 17).
-    static String serverJars() {
-        final String extra = "/system/framework/nt-services.jar";
-        return "/system/framework/services.jar" + (new java.io.File(extra).isFile() ? java.io.File.pathSeparator + extra : "");
-    }
-
     static IBinder newDisplay() throws Throwable {
         if (android.os.Build.VERSION.SDK_INT < 34) {
             control = SurfaceControl.class;
             return (IBinder) control.getMethod("createDisplay", String.class, boolean.class).invoke(null, "fg_live", false);
         }
-        ClassLoader cl = (ClassLoader) Class.forName("com.android.internal.os.ClassLoaderFactory")
-                .getMethod("createClassLoader", String.class, String.class, String.class, ClassLoader.class, int.class, boolean.class, String.class)
-                .invoke(null, serverJars(), null, null, ClassLoader.getSystemClassLoader(), 0, true, null);
-        control = cl.loadClass("com.android.server.display.DisplayControl");
-        Method lib = Runtime.class.getDeclaredMethod("loadLibrary0", Class.class, String.class);
-        lib.setAccessible(true);
-        lib.invoke(Runtime.getRuntime(), control, "android_servers");
+        // the broker tried it in a process of its own (local.fg.control.ServerJars): where that died, so would we
+        if (System.getenv("FG_NO_SERVERS") != null) throw new IllegalStateException("system display library unusable here");
+        control = local.fg.control.ServerJars.load();
         // (name, secure, optimize for power, unique id, refresh rate); a Lenovo tablet has one more switch at the end
         Method make = null;
         for (Method m : control.getMethods())

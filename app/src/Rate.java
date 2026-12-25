@@ -4,7 +4,6 @@ import android.os.IBinder;
 import android.view.SurfaceControl;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 
 /**
  * Keeps the main screen at its highest refresh rate while the device is hot. At thermal status 4 (the ODIN3: 60 degrees at
@@ -88,13 +87,6 @@ class Rate extends DisplayOverride {
 
     // ---- hidden interfaces, different up to Android 13 and since 14 ----
 
-    // The system's native code registers its methods on load and ends the process for a class it cannot find. Nothing OS has
-    // some of them in a second jar (com.android.server.am.NtResourceDetector, seen on a Nothing A024 with Android 17).
-    private static String serverJars() {
-        final String extra = "/system/framework/nt-services.jar";
-        return "/system/framework/services.jar" + (new java.io.File(extra).isFile() ? java.io.File.pathSeparator + extra : "");
-    }
-
     private void find() throws Throwable {
         if (token != null) return;
         Class<?> g = Class.forName("android.hardware.display.DisplayManagerGlobal");
@@ -104,13 +96,8 @@ class Rate extends DisplayOverride {
         if (android.os.Build.VERSION.SDK_INT < 34) {
             control = SurfaceControl.class;
         } else {
-            ClassLoader cl = (ClassLoader) Class.forName("com.android.internal.os.ClassLoaderFactory")
-                    .getMethod("createClassLoader", String.class, String.class, String.class, ClassLoader.class, int.class, boolean.class, String.class)
-                    .invoke(null, serverJars(), null, null, ClassLoader.getSystemClassLoader(), 0, true, null);
-            control = cl.loadClass("com.android.server.display.DisplayControl");
-            Method lib = Runtime.class.getDeclaredMethod("loadLibrary0", Class.class, String.class);
-            lib.setAccessible(true);
-            lib.invoke(Runtime.getRuntime(), control, "android_servers");
+            if (Boolean.FALSE.equals(ServerJars.known())) throw new IllegalStateException("system display library unusable here: " + ServerJars.note);
+            control = ServerJars.load();
         }
         token = (IBinder) control.getMethod("getPhysicalDisplayToken", long.class).invoke(null, id);
         if (token == null) throw new IllegalStateException("no display token");

@@ -108,6 +108,8 @@ public class Broker extends Binder {
         stopOthers();
         Broker b = new Broker(a[0]);
         b.unpack();
+        if (android.os.Build.VERSION.SDK_INT >= 34) new Thread(() -> System.out.println("system display library: " + (servers(a[0])
+                ? "ok" : "unusable, so no refresh rate control and a DisplayManager mirror (" + ServerJars.note + ")"))).start();
         new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start().waitFor();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             final java.lang.Process c = b.slot.active;
@@ -315,10 +317,17 @@ public class Broker extends Binder {
         }
     }
 
+    /** Whether the system display library may be loaded here (see ServerJars). The first call tries; later ones wait for that answer. */
+    static boolean servers(String apk) {
+        return ServerJars.check(new String[]{"/system/bin/app_process", "/", "--nice-name=fg_probe", PKG + ".ServerJars"}, java.util.Map.of("CLASSPATH", apk), 10000);
+    }
+
     // A hot device is limited to 60 Hz. Either we lift that while the interpolation runs, or it has to know. Some systems also
     // limit single games (a Lenovo tablet: Genshin Impact). At 60 Hz a 60 fps game leaves no room for new frames, so that
     // limit is lifted, too, but only once the game was seen to fill the screen.
     void rate() {
+        // not before the trial in ServerJars has ended, and never where it found the library would end this process
+        if (android.os.Build.VERSION.SDK_INT >= 34 && !Boolean.TRUE.equals(ServerJars.known())) return;
         if (SystemClock.elapsedRealtime() < retryRateAt) {
             free();  // retry a failed release even when rate detection is disabled
             return;
@@ -490,6 +499,9 @@ public class Broker extends Binder {
         ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", "low".equals(options.lead) ? "auto" : options.lead, "interp-watch").redirectErrorStream(true);
         p.environment().put("CLASSPATH", apk);
         p.environment().put("FG_FPS", "1");
+        // Waits for the trial if it still runs (it ended long before any game, as a rule).
+        if (android.os.Build.VERSION.SDK_INT >= 34 && !servers(apk))
+            p.environment().put("FG_NO_SERVERS", "1");
         p.environment().putAll(options.environment());
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
         // ("1,FG_NOREST": also this setting of Live, see docs/FLAGS.md)
