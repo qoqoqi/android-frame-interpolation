@@ -435,22 +435,26 @@ public class Broker extends Binder {
                 return;
             }
             boolean held = false, pins = false;
+            final boolean tired = pin.tired(SystemClock.elapsedRealtime());
+            if (tired) full = false;  // nor by the other way
             if (hold && full) held = full = screen.hold(false, pin.fell());
             else if (hold && hot) held = screen.hold(true, pin.fell());
             else if (hot) screen.release();  // the heat limit stands, also over the pin
-            if (!hot && !held && pinning && pin.wanted()) pins = screen.pin(pin.fell(), pin.again());
+            if (!hot && !held && pinning && pin.wanted() && !tired) pins = screen.pin(pin.fell(), pin.again());
             if (!hot && !held && !pins) screen.cool();
             if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
             final boolean before = pinned && pins, fell = pin.fell();
             pinned = pins;
             final float now = screen.now();
-            if (before) pin.kept(now);
-            else pin.screen(hot && !held ? 0 : now);  // held and still at 60 Hz: an app in front asks for it
+            if (before) {
+                pin.kept(now);
+                if (pin.left() == 1) tooOften(SystemClock.elapsedRealtime());
+            } else pin.screen(hot && !held ? 0 : now);  // held and still at 60 Hz: an app in front asks for it
             if (!fell && pin.fell()) System.out.println("screen: at " + now + " Hz with a game at " + rate + ", apps may not ask for less from now on");
             else if (pin.left() == 1 || pin.left() == 10 || pin.left() == 30) System.out.println("screen: left 120 Hz all the same, for " + pin.left() + " s, asking again (" + screen.both() + ")");
             heat = !hot ? 0 : held ? 2 : now < 61 ? 1 : 0;
             final String[] in = rate.split(" ");
-            if (hold && !held && !pins && in.length > 1 && Pin.fills(Integer.parseInt(in[1]), now)) full = true;  // from the next second on
+            if (hold && !held && !pins && !tired && in.length > 1 && Pin.fills(Integer.parseInt(in[1]), now)) full = true;  // from the next second on
             if (now > 0 && Math.abs(now - hz) > 1) {
                 if (hz > 0) System.out.println("screen: " + hz + " -> " + now + " Hz, hot " + hot + ", held " + held + ", pinned " + pins);
                 tell("HZ " + now);
@@ -463,10 +467,17 @@ public class Broker extends Binder {
         }
     }
 
+    private boolean tooOften(long t) {
+        if (!pin.fallen(t)) return false;
+        System.out.println("screen: falls too often, left alone for a while");
+        return true;
+    }
+
     /** The screen has just changed its rate. While it is kept at 120 Hz it is brought back at once, not at the next look. */
     void changed(float to) {
         final long t = SystemClock.elapsedRealtime();
-        if (!pinned || retryRateAt != 0 || !pin.dropped(to) || t - broughtAt < 200) return;
+        if (!pinned || retryRateAt != 0 || pin.tired(t) || !pin.dropped(to)) return;
+        if (tooOften(t) || t - broughtAt < 200) return;  // then rate() lets go of it
         broughtAt = t;
         try {
             if (!screen.pin(true, true)) return;
