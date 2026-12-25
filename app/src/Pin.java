@@ -50,6 +50,15 @@ final class Pin {
         if (low >= START) on = stay = true;
     }
 
+    /**
+     * The same for a screen that was already kept at 120 Hz a second ago. Seen below that even once, the device left it for what an
+     * app asked for. Some go back and forth every other second (an OPPO OPD2515), which never makes START seconds in a row.
+     */
+    void kept(float hz) {
+        if (fills(seen, hz)) on = stay = true;
+        else screen(hz);
+    }
+
     boolean wanted() {
         return on;
     }
