@@ -198,7 +198,7 @@ for name, body in stubs.items():
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(body + '\n')
 PY
-javac -encoding UTF-8 --release 11 -d out/test/rate-classes $(find out/test/rate-stubs -name '*.java') app/src/DisplayOverride.java app/src/Rate.java app/test/stand-ins/RateTest.java
+javac -encoding UTF-8 --release 11 -d out/test/rate-classes $(find out/test/rate-stubs -name '*.java') app/src/DisplayOverride.java app/src/ServerJars.java app/src/Rate.java app/test/stand-ins/RateTest.java
 java -cp out/test/rate-classes local.fg.control.RateTest
 echo "== update"
 # Update.java needs android.jar to compile, which this script must not require. Its pure logic
