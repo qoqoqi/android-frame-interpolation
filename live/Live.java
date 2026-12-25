@@ -51,6 +51,7 @@ public class Live {
     // The shell may ask for the surface of a display area nobody else manages; this one spans the app layers.
     static void findApps() {
         try {
+            if (System.getenv("FG_NOAREA") != null) throw new IllegalStateException("switched off");
             apps = area("FEATURE_HIDE_DISPLAY_CUTOUT", "HideDisplayCutout:0:");
         } catch (Throwable e) {
             System.out.println("mirroring the system bars too (" + (e.getCause() != null ? e.getCause() : e) + ")");
@@ -414,6 +415,15 @@ public class Live {
             }
             copy = root = null;
             System.out.println("mirror: DisplayManager (" + c + ")");
+            // The mirrors above, and this one since Android 14, copy the windows only, and our picture is none. An older one copies
+            // the whole layer stack, so our picture has to be kept out of it. Nowhere else: display drivers of Qualcomm take
+            // a full-screen layer with this flag for the rounded-corner mask and show black instead (seen on the Retroid Pocket Nova).
+            if (android.os.Build.VERSION.SDK_INT < 34) {
+                try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                    SurfaceControl.Transaction.class.getMethod("setSkipScreenshot", SurfaceControl.class, boolean.class).invoke(t, sc, true);
+                    t.apply();
+                }
+            }
             vd = (VirtualDisplay) DisplayManager.class
                     .getMethod("createVirtualDisplay", String.class, int.class, int.class, int.class, Surface.class)
                     .invoke(null, "fg_live", W, H, DISPLAY, in);
@@ -455,12 +465,7 @@ public class Live {
             findApps();
             // right above the apps: system bars, volume and notifications are not in the copy, so they have to stay visible
             if (apps != null) tc.getMethod("setRelativeLayer", SurfaceControl.class, SurfaceControl.class, int.class).invoke(t, sc, apps, 1);
-            else {
-                // Keeps it out of a mirror of the whole screen. Not used otherwise: the display driver of the Retroid Pocket Nova
-                // takes a full-screen layer with this flag for its rounded-corner mask and shows black instead.
-                tc.getMethod("setSkipScreenshot", SurfaceControl.class, boolean.class).invoke(t, sc, true);
-                t.setLayer(sc, 0x7ffffff0);
-            }
+            else t.setLayer(sc, 0x7ffffff0);
             t.setVisibility(sc, true).apply();
         }
 
