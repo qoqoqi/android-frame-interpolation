@@ -42,6 +42,7 @@ public class OptionsTest {
             // never two methods at once, and nothing that was not chosen
             check(!(o.fine && (o.hud || o.save || o.vrs || o.light)) && !(o.light && (o.hud || o.save || o.vrs || o.more)), at);
             check(o.same(new Options(lead, on::contains)), at);
+            check(o.eases() == (on.contains("ease") && !light), "eases: " + at);  // its own switch, whatever else is chosen
             // choices of 0.21 give the same as before, and nothing hides another any more
             if (!vrs) {
                 final Set<String> now = new HashSet<>(on);
@@ -57,7 +58,7 @@ public class OptionsTest {
             }
         }
         final Options none = new Options("nonsense", Options::initial);
-        check(none.lead.equals("auto") && none.even && none.bar && !none.marks && !none.light, "initial");
+        check(none.lead.equals("auto") && none.even && none.bar && !none.marks && !none.light && none.eases(), "initial");
         for (String k : Options.LAB) check(!Options.initial(k) && Arrays.asList(Options.KEYS).contains(k), k);
         // a choice that does not apply must not restart the interpolation; one that does must
         final Options a = new Options("auto", Set.of("fine")::contains);

@@ -146,9 +146,60 @@ java -cp out/test/classes local.fg.control.PolicyTest
 echo "== options"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Options.java app/test/OptionsTest.java
 java -cp out/test/classes local.fg.control.OptionsTest
+echo "== system display library"
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/ServerJars.java app/test/ServerJarsTest.java
+java -cp out/test/classes local.fg.control.ServerJarsTest
 echo "== diagnostics"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Session.java app/test/SessionTest.java
 java -cp out/test/classes local.fg.control.SessionTest
+
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Pin.java app/test/PinTest.java
+java -cp out/test/classes local.fg.control.PinTest
+
+# Rate.java reads and sets the display mode through hidden interfaces. RateTest runs it against stand-ins of those few
+# classes (Android 13's shape, a 165 Hz panel) to check the 120 Hz pin, its release and the takeover after a restart.
+# It lives in app/test/stand-ins so that app/build.py, which compiles app/test against the real android.jar, leaves it out.
+rm -rf out/test/rate-classes out/test/rate-stubs
+python3 - <<'PY'
+from pathlib import Path
+stubs = {
+ 'android/hardware/display/DisplayManagerGlobal.java': r'''package android.hardware.display;
+public class DisplayManagerGlobal {
+  public static class Address { public long getPhysicalDisplayId() { return 7; } }
+  public static class Info { public Address address = new Address(); }
+  public static DisplayManagerGlobal getInstance() { return new DisplayManagerGlobal(); }
+  public Info getDisplayInfo(int d) { return new Info(); }
+}''',
+ 'android/os/Build.java': r'''package android.os; public class Build { public static class VERSION { public static final int SDK_INT = 33; } }''',
+ 'android/os/IBinder.java': r'''package android.os; public interface IBinder {}''',
+ 'android/view/SurfaceControl.java': r'''package android.view;
+import android.os.IBinder;
+public class SurfaceControl {
+  public static class Mode { public int id, width, height, group; public float refreshRate;
+    public Mode(int id, int w, int h, float r) { this.id = id; width = w; height = h; refreshRate = r; } }
+  public static class Info { public int activeDisplayModeId; public Mode[] supportedDisplayModes; }
+  public static class Specs { public int defaultMode; public float primaryRefreshRateMin, primaryRefreshRateMax, appRequestRefreshRateMin, appRequestRefreshRateMax;
+    public Specs() {}
+    public Specs(Specs o) { defaultMode = o.defaultMode; primaryRefreshRateMin = o.primaryRefreshRateMin; primaryRefreshRateMax = o.primaryRefreshRateMax; appRequestRefreshRateMin = o.appRequestRefreshRateMin; appRequestRefreshRateMax = o.appRequestRefreshRateMax; }
+    @Override public boolean equals(Object x) { if (!(x instanceof Specs)) return false; Specs o = (Specs) x; return defaultMode == o.defaultMode && primaryRefreshRateMin == o.primaryRefreshRateMin && primaryRefreshRateMax == o.primaryRefreshRateMax && appRequestRefreshRateMin == o.appRequestRefreshRateMin && appRequestRefreshRateMax == o.appRequestRefreshRateMax; }
+    @Override public int hashCode() { return defaultMode; }
+    @Override public String toString() { return "mode " + defaultMode + " primary " + primaryRefreshRateMin + "-" + primaryRefreshRateMax + " app " + appRequestRefreshRateMin + "-" + appRequestRefreshRateMax; } }
+  public static Info info = new Info();
+  public static Specs specs;
+  public static IBinder token = new IBinder() {};
+  public static IBinder getPhysicalDisplayToken(long id) { return token; }
+  public static Info getDynamicDisplayInfo(IBinder t) { return info; }
+  public static Specs getDesiredDisplayModeSpecs(IBinder t) { return new Specs(specs); }
+  public static boolean setDesiredDisplayModeSpecs(IBinder t, Specs s) { specs = new Specs(s); for (Mode m : info.supportedDisplayModes) if (m.id == s.defaultMode) info.activeDisplayModeId = m.id; return true; }
+}''',
+}
+for name, body in stubs.items():
+    p = Path('out/test/rate-stubs') / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(body + '\n')
+PY
+javac -encoding UTF-8 --release 11 -d out/test/rate-classes $(find out/test/rate-stubs -name '*.java') app/src/DisplayOverride.java app/src/ServerJars.java app/src/Rate.java app/test/stand-ins/RateTest.java
+java -cp out/test/rate-classes local.fg.control.RateTest
 echo "== update"
 # Update.java needs android.jar to compile, which this script must not require. Its pure logic
 # (version parsing/comparison) is what UpdateTest checks, so compile it against

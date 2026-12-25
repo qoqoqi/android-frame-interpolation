@@ -41,9 +41,10 @@ final class Handle extends Binder {
         if (code != SHOW && code != HIDE) return super.onTransact(code, data, reply, flags);
         if (Binder.getCallingUid() != 2000 && Binder.getCallingUid() != 0) throw new SecurityException();
         final int w = data.readInt(), h = data.readInt();
+        final boolean small = data.dataAvail() >= 4 && data.readInt() == 1;
         main.post(() -> {
             hide();
-            if (code == SHOW) show(w, h);
+            if (code == SHOW) show(w, h, small);
         });
         return true;
     }
@@ -58,14 +59,14 @@ final class Handle extends Binder {
         view = null;
     }
 
-    private void show(int w, int h) {
+    private void show(int w, int h, boolean small) {
         try {
             final Context c = app.createDisplayContext(app.getSystemService(DisplayManager.class).getDisplay(0)).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
             screenW = w;
             screenH = h;
             dp = c.getResources().getDisplayMetrics().density;
             wm = c.getSystemService(WindowManager.class);
-            at = new WindowManager.LayoutParams(Math.round(116 * dp), Math.round(52 * dp), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            at = new WindowManager.LayoutParams(Math.round((small ? 52 : 116) * dp), Math.round((small ? 20 : 52) * dp), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
             at.gravity = Gravity.TOP | Gravity.LEFT;
             at.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;

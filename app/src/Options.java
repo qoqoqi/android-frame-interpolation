@@ -15,14 +15,14 @@ import java.util.function.Predicate;
  */
 final class Options {
     /** The names of the choices, in the preferences and on the way to the broker. */
-    static final String[] KEYS = {"light", "small", "fine", "hud", "save", "vrs", "more", "even", "bar", "marks"};
+    static final String[] KEYS = {"light", "small", "fine", "hud", "save", "vrs", "more", "even", "bar", "marks", "ease"};
     /** The ones still being tried, all off at first. */
     static final String[] LAB = {"small", "fine", "hud", "save", "vrs", "more"};
-    private static final Set<String> ON = Set.of("even", "bar");
+    private static final Set<String> ON = Set.of("even", "bar", "ease");
 
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
-    final boolean light, small, fine, hud, save, vrs, more, even, bar, marks;
+    final boolean light, small, fine, hud, save, vrs, more, even, bar, marks, ease;
 
     Options(String lead, Predicate<String> chosen) {
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
@@ -36,6 +36,7 @@ final class Options {
         more = chosen.test("more") && fine && even && !this.lead.equals("low");
         bar = chosen.test("bar");
         marks = chosen.test("marks");
+        ease = chosen.test("ease");
     }
 
     /** What a choice is before the user makes one. */
@@ -74,6 +75,15 @@ final class Options {
         return small ? Plan.smaller(w, h) : new int[]{w, h};
     }
 
+    /**
+     * Whether the interpolation may change to the light plan by itself while the chosen one is too much (live/ease.hpp). A switch
+     * of its own: the light plan is the original method's, without HUD protection, so with the new method or HUD protection a
+     * change takes away what was chosen for a while (a Y700 report). Whether that is worth it is for the user to say.
+     */
+    boolean eases() {
+        return ease && !light;
+    }
+
     byte[] plan(int w, int h) {
         return fine ? Plan.fine(w, h) : Plan.build(w, h, light, hud, save);
     }
@@ -93,6 +103,6 @@ final class Options {
     /** Whether a running interpolation can go on with these. */
     boolean same(Options o) {
         return lead.equals(o.lead) && light == o.light && small == o.small && fine == o.fine && hud == o.hud && save == o.save && vrs == o.vrs && more == o.more
-                && even == o.even && bar == o.bar && marks == o.marks;
+                && even == o.even && bar == o.bar && marks == o.marks && eases() == o.eases();
     }
 }

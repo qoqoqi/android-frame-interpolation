@@ -50,8 +50,12 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     Options options = new Options("auto", Options::initial);
-    boolean fps, hold;
+    boolean fps, fpsSmall, hold, pinning;
+    boolean resting;  // the last rate came while nothing was interpolated
+    boolean handleSmall;
     final Rate screen = new Rate();
+    final Pin pin = new Pin();  // whether the game is slow enough to want 120 Hz
+    boolean pinned;
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
     boolean full;           // the game has as many pictures as the limited screen can show
@@ -106,6 +110,8 @@ public class Broker extends Binder {
         stopOthers();
         Broker b = new Broker(a[0]);
         b.unpack();
+        if (android.os.Build.VERSION.SDK_INT >= 34) new Thread(() -> System.out.println("system display library: " + (servers(a[0])
+                ? "ok" : "unusable, so no refresh rate control and a DisplayManager mirror (" + ServerJars.note + ")"))).start();
         new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start().waitFor();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             final java.lang.Process c = b.slot.active;
@@ -273,8 +279,10 @@ public class Broker extends Binder {
         options = now;
         mode = b.getInt("mode");
         fps = b.getBoolean("fps");
+        fpsSmall = b.getBoolean("fpsSmall");
         if (hold && !b.getBoolean("hold")) resetRate();
         hold = b.getBoolean("hold");
+        pinning = b.getBoolean("pin", true);
         final IBinder h = b.getBinder("handle");
         if (h != handle) {
             handle = h;
@@ -312,10 +320,17 @@ public class Broker extends Binder {
         }
     }
 
+    /** Whether the system display library may be loaded here (see ServerJars). The first call tries; later ones wait for that answer. */
+    static boolean servers(String apk) {
+        return ServerJars.check(new String[]{"/system/bin/app_process", "/", "--nice-name=fg_probe", PKG + ".ServerJars"}, java.util.Map.of("CLASSPATH", apk), 10000);
+    }
+
     // A hot device is limited to 60 Hz. Either we lift that while the interpolation runs, or it has to know. Some systems also
     // limit single games (a Lenovo tablet: Genshin Impact). At 60 Hz a 60 fps game leaves no room for new frames, so that
     // limit is lifted, too, but only once the game was seen to fill the screen.
     void rate() {
+        // not before the trial in ServerJars has ended, and never where it found the library would end this process
+        if (android.os.Build.VERSION.SDK_INT >= 34 && !Boolean.TRUE.equals(ServerJars.known())) return;
         if (SystemClock.elapsedRealtime() < retryRateAt) {
             free();  // retry a failed release even when rate detection is disabled
             return;
@@ -329,22 +344,28 @@ public class Broker extends Binder {
             if (slot.active == null) {
                 screen.release();
                 if (!hot) screen.cool();
+                pin.reset();
+                pinned = false;
                 heat = 0;
                 hz = 0;
                 full = false;
                 return;
             }
-            boolean held = false;
+            boolean held = false, pins = false;
             if (hold && full) held = full = screen.hold(false);
             else if (hold && hot) held = screen.hold(true);
-            else if (hot) screen.release();
-            if (!hot && !held) screen.cool();
+            else if (hot) screen.release();  // the heat limit stands, also over the pin
+            if (!hot && !held && pinning && pin.wanted()) pins = screen.pin();
+            if (!hot && !held && !pins) screen.cool();
+            if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
+            pinned = pins;
             final float now = screen.now();
+            pin.screen(hot || held ? 0 : now);
             heat = !hot ? 0 : held ? 2 : now < 61 ? 1 : 0;
             final String[] in = rate.split(" ");
-            if (hold && !held && now > 0 && now < 61 && in.length > 1 && Integer.parseInt(in[1]) >= 43) full = true;  // from the next second on
+            if (hold && !held && !pins && now > 0 && now < 61 && in.length > 1 && Integer.parseInt(in[1]) >= 43) full = true;  // from the next second on
             if (now > 0 && Math.abs(now - hz) > 1) {
-                if (hz > 0) System.out.println("screen: " + hz + " -> " + now + " Hz, hot " + hot + ", held " + held);
+                if (hz > 0) System.out.println("screen: " + hz + " -> " + now + " Hz, hot " + hot + ", held " + held + ", pinned " + pins);
                 tell("HZ " + now);
                 hz = now;
             }
@@ -356,6 +377,8 @@ public class Broker extends Binder {
     }
 
     void resetRate() {
+        pin.reset();
+        pinned = false;
         full = false;
         heat = 0;
         hz = 0;
@@ -375,9 +398,10 @@ public class Broker extends Binder {
     // The frame rate window is there while the interpolation runs: the app takes the touches, the interpolation draws.
     void hud() {
         final boolean want = fps && slot.active != null;
-        if (handleW != (want ? childW : 0) || handleH != (want ? childH : 0)) {
+        if (handleW != (want ? childW : 0) || handleH != (want ? childH : 0) || handleSmall != fpsSmall) {
             handleW = want ? childW : 0;
             handleH = want ? childH : 0;
+            handleSmall = fpsSmall;
             place = "";
             tell("HUD off");
             if (handle != null) {
@@ -385,6 +409,7 @@ public class Broker extends Binder {
                 try {
                     p.writeInt(handleW);
                     p.writeInt(handleH);
+                    p.writeInt(fpsSmall ? 1 : 0);
                     handle.transact(want ? Handle.SHOW : Handle.HIDE, p, null, FLAG_ONEWAY);
                 } catch (android.os.RemoteException e) {  // the app is gone, and its window with it
                     handle = null;
@@ -393,7 +418,8 @@ public class Broker extends Binder {
                 }
             }
         }
-        if (want && !place.isEmpty()) tell("HUD " + place + " " + (rate.isEmpty() ? "– –" : rate.substring(4)));
+        if (want && !place.isEmpty())
+            tell("HUD " + place + " " + (rate.isEmpty() ? "– – none" : rate.substring(4) + (resting ? " rest" : " on")) + (fpsSmall ? " small" : " full"));
     }
 
     /**
@@ -469,7 +495,7 @@ public class Broker extends Binder {
             Files.write(new File(DIR, "plan.bin").toPath(), options.plan(at[0], at[1]));
             // with both, the interpolation changes to the light one by itself while the normal one is too much
             final File other = new File(DIR, "light.bin");
-            if (options.light) Files.deleteIfExists(other.toPath());
+            if (!options.eases()) Files.deleteIfExists(other.toPath());
             else Files.write(other.toPath(), Plan.build(at[0], at[1], true));
             start();
             childW = w;
@@ -484,6 +510,9 @@ public class Broker extends Binder {
         ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", "low".equals(options.lead) ? "auto" : options.lead, "interp-watch").redirectErrorStream(true);
         p.environment().put("CLASSPATH", apk);
         p.environment().put("FG_FPS", "1");
+        // Waits for the trial if it still runs (it ended long before any game, as a rule).
+        if (android.os.Build.VERSION.SDK_INT >= 34 && !servers(apk))
+            p.environment().put("FG_NO_SERVERS", "1");
         p.environment().putAll(options.environment());
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
         // ("1,FG_NOREST": also this setting of Live, see docs/FLAGS.md)
@@ -516,8 +545,10 @@ public class Broker extends Binder {
                                 stat = line;
                                 session.stat(line);
                             } else {
+                                resting = line.endsWith(" rest");
                                 rate = line.replace(" rest", "");
                                 session.rate(line);
+                                pin.rate(line);
                                 hud();
                             }
                         });

@@ -313,7 +313,9 @@ public class MainActivity extends Activity {
 
         Ui.section(this, in, t("게임하는 동안", "While you play"));
         toggle(in, t("프레임 표시창", "Frame rate window"), t("보간된 초당 프레임 수를 게임 위에 보여 줍니다. 끌어서 옮길 수 있습니다.", "Shows the interpolated frames per second on top of the game. Drag it to move it."), "fps", Link.fps());
+        toggle(in, t("간단 표기", "Compact"), t("프레임 표시창을 작게 줄여 지금 화면의 fps와 보간 여부만 보여 줍니다. 앞의 점이 청록색이면 보간 중, 회색이면 보간하지 않는 중입니다.", "Makes the frame rate window small: only the frames per second on screen and whether it interpolates. A teal dot in front means interpolating, a grey one means not."), "fpsSmall", Link.fpsSmall());
         toggle(in, t("120Hz 유지", "Keep 120 Hz"), t("시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 120Hz를 지키지만 더 뜨거울 수 있습니다.", "When the system holds the screen at 60 Hz, 60 fps games are not interpolated. This keeps 120 Hz, but the device may get hotter."), "hold", Link.hold());
+        toggle(in, t("60fps 이하 게임은 120Hz로", "120 Hz for games up to 60 fps"), t("144Hz나 165Hz 화면에서는 60fps가 고르게 나뉘지 않아 끊겨 보입니다. 켜 두면 60fps 이하 게임을 보간하는 동안만 화면을 120Hz로 맞춥니다. 120Hz 이하 화면에서는 아무 일도 하지 않습니다.", "60 fps does not fit evenly into a 144 or 165 Hz screen and looks jerky. This sets the screen to 120 Hz, only while a game of 60 fps or less is interpolated. It does nothing on screens up to 120 Hz."), "pin", Link.pin());
     }
 
     /** A rendered action may be stale when the network or broker changes; resolve it again when pressed. */
@@ -359,7 +361,8 @@ public class MainActivity extends Activity {
         });
         even = toggle(in, t("간격 고르게", "Even spacing"), t("게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.", "Shows frames at a steady pace even when the game delivers them unevenly. Only then does latency grow, by up to 8 ms (at 120 Hz)."), "even", Link.chosen("even"));
         Ui.section(this, in, t("부담", "Load"));
-        toggle(in, t("가벼운 처리", "Light processing"), t("GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 꺼 두어도 프레임이 밀리면 자동으로 잠시 가볍게 처리합니다. 켜면 실험실에서는 해상도 줄여 처리만 적용됩니다.", "Always lowers the GPU load. The picture gets a little worse. Even when this is off, the app switches to light processing for a moment when frames fall behind. While it is on, only Reduced size works in the Lab."), "light", Link.chosen("light"));
+        toggle(in, t("가벼운 처리", "Light processing"), t("GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 켜면 실험실에서는 해상도 줄여 처리만 적용됩니다.", "Always lowers the GPU load. The picture gets a little worse. While it is on, only Reduced size works in the Lab."), "light", Link.chosen("light"));
+        toggle(in, t("밀릴 때만 가벼운 처리", "Light processing when needed"), t("프레임이 밀릴 때만 잠시 가벼운 처리로 바꿉니다. 그동안에는 새 보간 방식과 HUD 보호가 적용되지 않습니다. 그 화질을 계속 유지하려면 꺼 두세요.", "Changes to light processing for a while, only when frames fall behind. The new method and HUD protection do not apply during that time. Turn this off to always keep their picture."), "ease", Link.chosen("ease"));
         Ui.section(this, in, t("화면", "Screen"));
         toggle(in, t("제스처 바 숨기기", "Hide the gesture bar"), t("보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "Hides the gesture bar at the bottom while interpolating, so that frames are not shown late. If the wallpaper is black when you return home from a game, try turning this off."), "bar", Link.chosen("bar"));
         toggle(in, t("동작 표시", "Activity marks"), t("왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "Shows white squares at the top left. Two mean interpolating, one means the original picture."), "marks", Link.chosen("marks"));
