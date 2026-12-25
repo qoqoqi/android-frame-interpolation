@@ -2,6 +2,10 @@
 
 베타(**프레임 보간 베타**)는 정식 앱과 나란히 설치되는 다른 앱입니다. 번호, 설정, 등록을 정식 앱과 따로 가집니다. 정식 앱의 변경 내역은 [CHANGELOG.md](CHANGELOG.md)에 있습니다.
 
+## 0.6 (2026-12-25)
+
+- **120Hz로 맞춰도 화면이 60Hz로 떨어지는 기기:** 정식 0.23.5와 같은 수정입니다. 확인한 범위는 [CHANGELOG.md](https://github.com/qoqoqi/android-frame-interpolation/blob/v0.23.5/CHANGELOG.md)의 0.23.5에 적었습니다.
+
 ## 0.5 (2026-12-25)
 
 - **화면이 60Hz와 120Hz를 계속 오가며 보간이 쉬던 문제:** 정식 0.23.4와 같은 수정입니다. 확인한 범위는 [CHANGELOG.md](https://github.com/qoqoqi/android-frame-interpolation/blob/v0.23.4/CHANGELOG.md)의 0.23.4에 적었습니다.
