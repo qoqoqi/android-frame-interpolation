@@ -1,0 +1,8 @@
+// First proof only: the mean of the two frames.
+layout(local_size_x = 16, local_size_y = 16) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, imageSize(O0)))) return;
+    vec2 p = (vec2(g) + 0.5) / vec2(imageSize(O0));
+    imageStore(O0, g, 0.5 * (textureLod(sampler2D(I0, S1), p, 0.0) + textureLod(sampler2D(I1, S1), p, 0.0)));
+}

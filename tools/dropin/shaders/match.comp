@@ -1,0 +1,212 @@
+// Search: block matching as in motion/shaders/search.comp, then on the finest step the best of the vectors around as in pick.comp.
+// Other part: fixed text as in fixed.comp.
+// I0, I1 features of the older frame, I2, I3 of the newer one, I4 the field of the step before.
+layout(local_size_x = 8, local_size_y = 8) in;
+#ifndef LAM
+#define LAM 0.004
+#endif
+#ifndef LAM_PARENT
+#define LAM_PARENT 0.006
+#endif
+#ifndef LAM_HISTORY
+#define LAM_HISTORY 0.04
+#endif
+#ifndef LAM_FAR
+#define LAM_FAR 0.012
+#endif
+#ifndef CAP
+#define CAP 2.0
+#endif
+#ifndef STEPS
+#define STEPS 4
+#endif
+const float ADAPT = 15.0, ADAPT_TO = 0.25;
+GLOBAL vec2 size, centre;
+GLOBAL float sa, sb;
+shared vec4 tried[64];
+
+mediump float raw(vec2 v) {
+    vec2 ca = centre + sa * v, cb = centre + sb * v;
+    vec2 outside = max(-ca, vec2(0.0)) + max(ca - (size - 1.0), vec2(0.0)) + max(-cb, vec2(0.0)) + max(cb - (size - 1.0), vec2(0.0));
+    vec2 pa = (ca - 1.5 * STRIDE) / size, pb = (cb - 1.5 * STRIDE) / size, d = 2.0 * STRIDE / size;
+    mediump vec4 t = vec4(0.0);
+    for (int k = 0; k < 4; ++k) {
+        vec2 o = vec2(k & 1, k >> 1) * d;
+        mediump vec4 a = textureLod(sampler2D(I0, S1), pa + o, 0.0), b = textureLod(sampler2D(I2, S1), pb + o, 0.0);
+        t += abs(a - b);
+    }
+    return dot(t, vec4(1.0 / 16.0)) + min(0.002 * (outside.x + outside.y), 0.05);
+}
+
+vec2 kept(ivec2 p) {  // p.x counts vectors
+    p.x *= 4;
+    return unpackVector(vec4(imageLoad(O1, p).x, imageLoad(O1, p + ivec2(1, 0)).x, imageLoad(O1, p + ivec2(2, 0)).x, imageLoad(O1, p + ivec2(3, 0)).x));
+}
+
+void search(ivec2 g, int step) {
+    ivec2 grid = gridOf(ivec2(size), S);
+    if (any(greaterThanEqual(g, grid))) return;
+    centre = (vec2(g) + 0.5) * S;
+    sa = -2.0 * U.timestamp;
+    sb = 2.0 + sa;
+    float lam = LAM, lamP = LAM_PARENT;
+    vec2 base = vec2(0.0), at = vec2(0.0);
+    ivec2 parents = ivec2(0);
+    if (step > FIRST) {
+        parents = gridOf(textureSize(I4, 0), S);
+        at = clamp(centre * 0.125, vec2(0.5), vec2(parents) - 0.5);
+        base = 2.0 * textureLod(sampler2D(I4, S1), at / vec2(textureSize(I4, 0)), 0.0).xy;
+    }
+    mediump float r0 = raw(vec2(0.0)), rb = zero(base) ? r0 : raw(base);
+    float part = mix(1.0, ADAPT_TO, clamp(r0 * ADAPT - 0.5, 0.0, 1.0));
+    lam *= part;
+    lamP *= part;
+    vec2 v = base;
+    float best = rb + lam * min(length(base), CAP);
+    if (r0 < best) { best = r0; rb = r0; v = vec2(0.0); }
+    for (int k = 0; k < (step > FIRST ? 4 : 0); ++k) {
+        ivec2 n = ivec2(k < 2 ? 2 * k - 1 : 0, k < 2 ? 0 : 2 * k - 5);
+        vec2 c = 2.0 * texelFetch(I4, clamp(ivec2(at) + n, ivec2(0), parents - 1), 0).xy;
+        mediump float r = raw(c);
+        float t = r + lam * min(length(c), CAP) + lamP;
+        if (t < best) { best = t; rb = r; v = c; }
+    }
+    for (int k = 0; k < (step == LAST - 1 ? 2 : 0); ++k) {  // the last pair of frames, kept by gamma2: a cheap one brings back mistakes, which wipe out moving text
+        vec2 c = kept(g + ivec2(0, k * grid.y));
+        mediump float r = raw(c);
+        float t = r + lam * min(length(c), CAP) + LAM_HISTORY;
+        if (t < best) { best = t; rb = r; v = c; }
+    }
+    // The coarsest step, a few blocks only, looks again four times as far where nothing near fits. Near first: looking far at once
+    // jumps to the next tile of a pattern.
+    for (int turn = 0; turn < (step == FIRST ? 2 : 1); ++turn) {
+        float s = turn == 0 ? 1.0 : 4.0, l = turn == 0 ? lamP : LAM_FAR * part;
+        int steps = turn == 1 ? 3 : step == LAST - 1 ? STEPS : 2;
+        if (turn == 1) best = rb + lam * min(length(v), CAP);
+        bool settled = zero(v) && best <= l * s / float(1 << (steps - 1));
+        for (int it = 0; it < steps && !settled; ++it, s *= 0.5) {
+            vec2 c0 = v;
+            for (int k = 0; k < 9; ++k) {
+                if (k == 4) continue;
+                vec2 o = vec2(k % 3 - 1, k / 3 - 1) * s, c = c0 + o;
+                mediump float r = raw(c);
+                float t = r + lam * min(length(c), CAP) + l * length(o);
+                if (t < best) { best = t; rb = r; v = c; }
+            }
+        }
+    }
+    imageStore(O0, g, packVector(v));
+    imageStore(O0, g + ivec2(grid.x, 0), packCost(vec2(rb, r0)));
+}
+
+// The rest has only 2x2 cells of 4x4 texels for a group of 64 lanes, so sixteen lanes share a cell.
+#ifdef PYRAMID  // no colours there: the finer brightness instead
+#define LOOK_A I1
+#define LOOK_B I3
+#define WEIGHTS vec4(1.75)
+#else
+#define LOOK_A I0
+#define LOOK_B I2
+#define WEIGHTS vec4(1.0, 2.0, 2.0, 2.0)
+#endif
+const vec2 AT[5] = vec2[](vec2(0.0), vec2(2.0, 1.0), vec2(-2.0, -1.0), vec2(-1.0, 2.0), vec2(1.0, -2.0));
+const ivec2 AROUND[16] = ivec2[](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(2, 0), ivec2(-2, 0), ivec2(0, 2), ivec2(0, -2),
+                                 ivec2(4, 0), ivec2(-4, 0), ivec2(0, 4), ivec2(0, -4), ivec2(1, 1), ivec2(-1, 1), ivec2(1, -1), ivec2(-1, -1));
+#ifndef GOOD
+#define GOOD 0.03
+#endif
+
+float look(vec2 v) {
+    float s = 0.0;
+    for (int k = 0; k < 5; ++k) {
+        vec2 p = centre + AT[k];
+        s += dot(abs(textureLod(sampler2D(LOOK_A, S1), (p + sa * v) / size, 0.0) - textureLod(sampler2D(LOOK_B, S1), (p + sb * v) / size, 0.0)), WEIGHTS);
+    }
+    return s / 5.0;
+}
+
+vec4 over(vec4 x, vec4 least) { return step(least, x); }
+
+vec2 coarse(ivec2 g, ivec2 o) {
+    ivec2 n = gridOf(textureSize(I4, 0), S);
+    return 2.0 * texelFetch(I4, clamp(g / 2 + o, ivec2(0), n - 1), 0).xy;
+}
+
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1;
+    vec4 frame = vec4(0.0);  // steps done, cut, mean costs
+    if (U.first_iter == 0u) frame = texelFetch(I4, textureSize(I4, 0) - 1, 0);
+    int step = int(frame.x + 0.5);
+    size = vec2(e + 1);
+    sa = -2.0 * U.timestamp;
+    sb = 2.0 + sa;
+    float mark = imageLoad(O1, e - ivec2(1, 0)).x;
+    bool on = U.first_iter_s == 0u, picks = on && step == LAST && abs(mark - MARK_FIXED) > 0.01, fixes = on && step == LAST && abs(mark - MARK_SEARCH) > 0.01;
+    if (on && same(g, e)) imageStore(O0, e, vec4(float(step) / 255.0));
+    if (on && !any(greaterThan(g, e)) && !same(g, e) && step >= FIRST && step < LAST && abs(mark - MARK_FIXED) > 0.01) search(g, step);
+
+    int lane = int(gl_LocalInvocationIndex), k = lane & 15, cell = lane - k;
+    ivec2 grid = gridOf(e + 1, S), n = gridOf(textureSize(I4, 0), S);
+    g = 2 * ivec2(gl_WorkGroupID.xy) + ivec2((lane >> 4) & 1, lane >> 5);
+    picks = picks && all(lessThan(g, grid));
+#ifndef HUD
+    fixes = false;
+#endif
+    fixes = fixes && all(lessThan(g, grid));
+    centre = (vec2(g) + 0.5) * S;
+
+    // the vector of the step before, and standing still
+    if (picks && k < 2) {
+        vec2 c = vec2(0.0);
+        if (k == 0) c = 2.0 * textureLod(sampler2D(I4, S1), clamp((vec2(g) + 0.5) * 0.5, vec2(0.5), vec2(n) - 0.5) / vec2(textureSize(I4, 0)), 0.0).xy;
+        tried[lane] = vec4(c, look(c), 0.0);
+    }
+    barrier();
+    vec4 best = tried[cell];
+    float still = tried[cell + 1].z;
+    if (still < best.z) best = tried[cell + 1];
+    bool more = picks && best.z >= GOOD;
+    barrier();
+    if (more) {
+        vec2 c = coarse(g, AROUND[k]);
+        tried[lane] = vec4(c, look(c), 0.0);
+    }
+    barrier();
+    if (picks && k == 0) {
+        if (more) {
+            float t = best.z;
+            for (int i = 0; i < 16; ++i) if (tried[cell + i].z + 0.002 < t) { t = tried[cell + i].z + 0.002; best = tried[cell + i]; }
+        }
+        imageStore(O0, g, packVector(best.xy));
+        imageStore(O0, g + ivec2(grid.x, 0), packCost(vec2(best.z, still)));
+    }
+    barrier();
+
+    // Fixed text and HUD over a moving picture: outlines that keep their place and direction in both frames
+    if (fixes && k < 5) {
+        vec2 v = coarse(g, k == 0 ? ivec2(0) : AROUND[k - 1]);
+        tried[lane] = vec4(dot(v, v));
+    }
+    barrier();
+    float moved = 0.0;
+    for (int i = 0; i < 5; ++i) moved = max(moved, tried[cell + i].x);
+    moved = smoothstep(1.0, 2.5, sqrt(moved));
+    barrier();
+    if (fixes && k < 8 && moved > 0.0) {  // every second quad, like a chess board
+        int row = k >> 1;
+        vec2 p = (vec2(g * 4 + ivec2(4 * (k & 1) + 2 * (row & 1), 2 * row)) - 1.0) / size;
+        vec4 a = textureGather(sampler2D(I0, S1), p), b = textureGather(sampler2D(I2, S1), p);
+        vec4 da = vec4(a.z - a.w, a.y - a.x, a.x - a.w, a.y - a.z), db = vec4(b.z - b.w, b.y - b.x, b.x - b.w, b.y - b.z);
+        vec4 most = max(abs(da), abs(db)), both = max(min(da, db), -max(da, db)), strong = over(most, vec4(0.03));
+        tried[lane] = vec4(dot(most, strong), dot(both * over(both, 0.3 * most), strong), 0.0, 0.0);
+    }
+    barrier();
+#ifndef HUD
+    if (on && step == LAST && k == 0 && all(lessThan(g, grid))) imageStore(O2, g, vec4(0.0));
+#endif
+    if (fixes && k == 0) {
+        vec2 s = vec2(0.0);
+        if (moved > 0.0) for (int i = 0; i < 8; ++i) s += tried[cell + i].xy;
+        imageStore(O2, g, vec4(smoothstep(0.15, 0.3, s.y / (s.x + 1e-4)) * smoothstep(0.2, 0.4, 2.0 * s.y) * moved));
+    }
+}

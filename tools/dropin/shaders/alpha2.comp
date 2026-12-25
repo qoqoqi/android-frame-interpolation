@@ -1,0 +1,7 @@
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), n = (textureSize(I0, 0) + 1) / 2;
+    if (any(greaterThanEqual(g, imageSize(O0)))) return;
+    imageStore(O0, g, texelFetch(I0, min(g + ivec2(0, n.y), textureSize(I0, 0) - 1), 0));
+    imageStore(O1, g, texelFetch(I0, g, 0));
+}
