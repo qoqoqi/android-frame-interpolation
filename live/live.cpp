@@ -1022,22 +1022,37 @@ extern "C" JNIEXPORT jboolean JNICALL Java_Live_drawHud(JNIEnv* env, jclass, job
     return JNI_TRUE;
 }
 
-// Tells the broker of each change of the refresh rate as it happens ("SCREEN <rate>"), so that it need not wait for its next look.
-static void watchScreen() {
-    std::thread([] {
-        ALooper_prepare(0);
-        AChoreographer* c = AChoreographer_getInstance();
-        if (!c) return;
-        AChoreographer_registerRefreshRateCallback(c, [](int64_t period, void*) {
-            static int64_t before = 0;
-            if (period <= 0 || std::abs(period - before) < period / 50) return;
-            before = period;
-            std::printf("SCREEN %.2f\n", 1e9 / double(period));
+// Tells the broker of a change of the refresh rate within some refreshes ("SCREEN <rate>"), so that it need not wait for its next look.
+// Measured from the refreshes themselves: the callback Android has for changes said nothing on a TB324ZC.
+struct ScreenWatch {
+    AChoreographer* c = nullptr;
+    int64_t last = 0, step = 0, told = 0;  // ns
+    int same = 0;
+
+    static void tick(int64_t t, void* p) {
+        auto& w = *static_cast<ScreenWatch*>(p);
+        const int64_t d = t - w.last;
+        w.last = t;
+        if (d > 0 && std::abs(d - w.step) < w.step / 10) ++w.same;
+        else w.step = d, w.same = 1;
+        if (w.same == 3 && std::abs(d - w.told) > w.told / 10) {  // one or two long ones are only this thread being late
+            w.told = d;
+            std::printf("SCREEN %.2f\n", 1e9 / double(d));
             std::fflush(stdout);
-        }, nullptr);
-        for (;;) if (ALooper_pollOnce(-1, nullptr, nullptr, nullptr) == ALOOPER_POLL_ERROR) return;
-    }).detach();
-}
+        }
+        AChoreographer_postFrameCallback64(w.c, tick, p);
+    }
+
+    static void start() {
+        std::thread([] {
+            ALooper_prepare(0);
+            static ScreenWatch w;
+            if (!(w.c = AChoreographer_getInstance())) return;
+            AChoreographer_postFrameCallback64(w.c, tick, &w);
+            while (ALooper_pollOnce(-1, nullptr, nullptr, nullptr) != ALOOPER_POLL_ERROR) {}
+        }).detach();
+    }
+};
 
 extern "C" JNIEXPORT void JNICALL Java_Live_refresh(JNIEnv*, jclass, jdouble hz) {
     if (hz >= 20 && hz <= 500) live.cycleNow = int64_t(1e9 / hz);
@@ -1060,7 +1075,7 @@ extern "C" JNIEXPORT void JNICALL Java_Live_run(JNIEnv* env, jclass c, jdouble s
             return window;
         };
     }
-    watchScreen();
+    ScreenWatch::start();
     live.run(seconds);
     if (dump) {
         const char* d = env->GetStringUTFChars(dump, nullptr);
