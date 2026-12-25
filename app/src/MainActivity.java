@@ -77,6 +77,7 @@ public class MainActivity extends Activity {
     private Choices listed;  // whose they are
     private Button leave, fetch, pick, back;
     private TextView engineNow;
+    private Switch oplus;
     // connection
     private Ui.Row[] rows;
     private static final Health.Need[] NEEDS = {Health.Need.REGISTERED, Health.Need.USB, Health.Need.WIFI, Health.Need.KEY, Health.Need.NOTICE, Health.Need.BATTERY};
@@ -445,7 +446,7 @@ public class MainActivity extends Activity {
             Ui.say(mutes[p], said.toString());
             Ui.show(mutes[p], said.length() > 0);
         }
-        boolean any = false;
+        boolean any = Link.oplus();
         for (Choices.Item i : c.items) any |= i.page.equals("lab") && !i.heading() && !c.value(i.key, Link::kept).equals(i.first);
         leave.setEnabled(any);
     }
@@ -456,6 +457,8 @@ public class MainActivity extends Activity {
         Ui.heading(this, in, t("실험실", "Lab"));
         Ui.note(this, in, t("아직 시험하고 있는 기능입니다. 처음에는 모두 꺼져 있습니다. 게임에 따라 더 나빠질 수도 있으니, 이상하면 끄세요.", "Features still being tested. All are off at first. Some games may look worse with them, so turn them off if something looks wrong."), 4);
         list(1, in);
+        oplus = toggle(in, t("ColorOS에 120Hz 요청", "Ask ColorOS for 120 Hz"), t("OPPO, OnePlus, realme 기기에서 보간하는 동안 화면이 자꾸 60Hz로 떨어질 때 켜 보세요. 60fps 이하 게임이나 영상을 보간하는 동안만 시스템에 120Hz를 요청하고, 끝나면 취소합니다. 배터리를 더 쓸 수 있습니다. 실제 기기에서는 아직 확인하지 못했습니다.", "For OPPO, OnePlus and realme devices whose screen keeps falling to 60 Hz. Asks the system for 120 Hz only while a game or video of 60 fps or less is interpolated, and takes it back afterwards. It may use more battery. Not checked on a real device yet."), "oplus", Link.oplus());
+        Ui.show(oplus, Oplus.maker());
         leave = Ui.button(this, in, t("실험 기능 모두 끄기", "Turn all of these off"), false);
         leave.setOnClickListener(v -> {
             Link.leaveLab();
@@ -714,6 +717,7 @@ public class MainActivity extends Activity {
         final Choices can = Trial.choices();
         lists(can);
         fill(can);
+        oplus.setChecked(Link.oplus());
         filling = false;
 
         // home

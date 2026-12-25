@@ -867,6 +867,7 @@ public class Starter extends JobService {
             for (Choices.Item o : i.options) if (o.key.equals(v)) said = o.korean;
             b.append(b.length() == 0 ? "" : ", ").append(i.korean).append(said).append(off.contains(i.key) && v.equals("1") ? "(지금은 적용 안 됨)" : "");
         }
+        if (Link.oplus()) b.append(b.length() == 0 ? "" : ", ").append("ColorOS에 120Hz 요청 켬");
         return b.toString();
     }
 

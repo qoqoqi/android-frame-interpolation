@@ -184,7 +184,7 @@ final class Link {
 
     /** Everything that is still being tried, off. */
     static void leaveLab() {
-        final SharedPreferences.Editor e = prefs.edit();
+        final SharedPreferences.Editor e = prefs.edit().remove("oplus");
         for (Choices.Item i : Trial.choices().items) if (i.page.equals("lab") && !i.heading()) e.remove(CHOICE + i.key);
         e.apply();
         send();
@@ -198,6 +198,11 @@ final class Link {
     /** Keep a faster screen at 120 Hz for games of 60 fps or less (Pin). */
     static boolean pin() {
         return prefs.getBoolean("pin", true);
+    }
+
+    /** Ask ColorOS for 120 Hz, too (Oplus). Still being tried. */
+    static boolean oplus() {
+        return prefs.getBoolean("oplus", false);
     }
 
     static boolean fps() {
@@ -230,6 +235,7 @@ final class Link {
         b.putBoolean("fpsSmall", fpsSmall());
         b.putBoolean("hold", hold());
         b.putBoolean("pin", pin());
+        b.putBoolean("oplus", oplus());
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
         SEND.execute(() -> {
