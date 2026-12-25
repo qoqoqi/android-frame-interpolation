@@ -11,7 +11,7 @@ final class Pin {
     static final int SLOW = 62, FAST = 75;  // in fps: at most this asks for the pin, at least this for a while ends it
     static final int START = 2, END = 3;     // seconds in a row
 
-    private int slow, fast, low, seen;
+    private int slow, fast, low, seen, left;
     private boolean on, stay;
 
     /**
@@ -55,8 +55,29 @@ final class Pin {
      * app asked for. Some go back and forth every other second (an OPPO OPD2515), which never makes START seconds in a row.
      */
     void kept(float hz) {
-        if (fills(seen, hz)) on = stay = true;
+        left = fills(seen, hz) ? left + 1 : 0;
+        if (left > 0) on = stay = true;
         else screen(hz);
+    }
+
+    /** The same, told the moment the rate changed. True if 120 Hz should be asked for at once. */
+    boolean dropped(float hz) {
+        if (!fills(seen, hz)) return false;
+        on = stay = true;
+        return true;
+    }
+
+    /**
+     * Whether to ask for 120 Hz anew: the screen left it with the range for apps closed, too. That OPPO does, but came back to 120 Hz
+     * each time the range was set. Usually dropped() was there before. Every second for half a minute, then every ten, should that do nothing.
+     */
+    boolean again() {
+        return left > 0 && (left <= 30 || left % 10 == 0);
+    }
+
+    /** Seconds in a row it was seen below although it was kept. */
+    int left() {
+        return left;
     }
 
     boolean wanted() {
@@ -78,7 +99,7 @@ final class Pin {
 
     /** A new interpolation, or the old one gone: nothing is known about the game. */
     void reset() {
-        slow = fast = low = seen = 0;
+        slow = fast = low = seen = left = 0;
         on = stay = false;
     }
 }
