@@ -50,7 +50,7 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     Options options = new Options("auto", Options::initial);
-    boolean fps, fpsSmall, hold;
+    boolean fps, fpsSmall, hold, pinning;
     boolean resting;  // the last rate came while nothing was interpolated
     boolean handleSmall;
     final Rate screen = new Rate();
@@ -282,6 +282,7 @@ public class Broker extends Binder {
         fpsSmall = b.getBoolean("fpsSmall");
         if (hold && !b.getBoolean("hold")) resetRate();
         hold = b.getBoolean("hold");
+        pinning = b.getBoolean("pin", true);
         final IBinder h = b.getBinder("handle");
         if (h != handle) {
             handle = h;
@@ -354,7 +355,7 @@ public class Broker extends Binder {
             if (hold && full) held = full = screen.hold(false);
             else if (hold && hot) held = screen.hold(true);
             else if (hot) screen.release();  // the heat limit stands, also over the pin
-            if (!hot && !held && pin.wanted()) pins = screen.pin();
+            if (!hot && !held && pinning && pin.wanted()) pins = screen.pin();
             if (!hot && !held && !pins) screen.cool();
             if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
             pinned = pins;

@@ -49,6 +49,9 @@ final class Link {
             put(Options.since021(Link::chosen));
             prefs.edit().putBoolean("apart", true).apply();
         }
+        // A switch since 0.22.2, on as it always was, but off for who had already chosen what it takes away. Decided once, here:
+        // from now on no other choice changes it.
+        if (!prefs.contains("ease")) put(Map.of("ease", !chosen("fine") && !chosen("hud")));
     }
 
     static void connected(IBinder b) {
@@ -208,6 +211,11 @@ final class Link {
         return prefs.getBoolean("hold", true);
     }
 
+    /** Keep a faster screen at 120 Hz for games of 60 fps or less (Pin). */
+    static boolean pin() {
+        return prefs.getBoolean("pin", true);
+    }
+
     static boolean fps() {
         return prefs.getBoolean("fps", true);
     }
@@ -248,6 +256,7 @@ final class Link {
         b.putBoolean("fps", fps());
         b.putBoolean("fpsSmall", fpsSmall());
         b.putBoolean("hold", hold());
+        b.putBoolean("pin", pin());
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
         SEND.execute(() -> call(Broker.SET, b));
