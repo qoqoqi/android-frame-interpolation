@@ -856,8 +856,8 @@ public class Starter extends JobService {
     /** The experiments: chosen, and whether each applies with the rest as it is. */
     private static String lab() {
         final Options o = Link.options();
-        final String[] names = {"새 보간 방식", "30fps를 120fps로", "HUD 보호", "해상도 줄여 처리"}, keys = {"fine", "more", "hud", "small"};
-        final boolean[] applies = {o.fine, o.more, o.hud, o.small};
+        final String[] names = {"새 보간 방식", "30fps를 120fps로", "HUD 보호", "해상도 줄여 처리", "30fps 장면 멈춤", "주사율 맞추기"}, keys = {"fine", "more", "hud", "small", "pause30", "vrr"};
+        final boolean[] applies = {o.fine, o.more, o.hud, o.small, o.pause30, o.vrr};
         final StringBuilder b = new StringBuilder();
         for (int i = 0; i < keys.length; ++i) if (Link.chosen(keys[i])) b.append(b.length() == 0 ? "" : ", ").append(names[i]).append(applies[i] ? " 켬" : " 켬(지금은 적용 안 됨)");
         return b.length() == 0 ? "모두 끔" : b.toString();

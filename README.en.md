@@ -83,6 +83,8 @@ All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been
 |---|---|---|
 | Outlines of moving objects break up | **새 보간 방식** (New method, since 0.21) | Also took 25 to 30 % less GPU time for interpolation with test patterns. Better left off where the same pattern repeats, such as wire mesh or tiles. [Details](docs/QUALITY_SEARCH.md) (Korean) |
 | You want a 30 fps game at 120 fps | **30fps 게임을 120fps로** (30 fps games to 120 fps, since 0.22) | Turns the new method and even spacing on as well. Controls respond about 8 ms later. |
+| You want 30 fps cutscenes left as they are | **30fps 장면에서 보간 멈춤** (Pause in 30 fps scenes) | Pauses after about a second at 30 fps or less and goes on when the game is faster. Leave it off for games that always run at 30. Cannot be used with 30 fps games to 120 fps. |
+| Spacing is uneven in a 45 or 72 fps game | **게임 fps에 주사율 맞추기** (Match the screen rate to the game) | 90 Hz for 45 fps, 144 Hz for 72 fps, on screens that have the rate. The screen may flicker at a change. |
 | You want interpolation to use less GPU | **새 보간 방식** (New method); if it is still too heavy, **가벼운 처리** (Light processing) on the picture page | **VRS로 그리기** (Draw with VRS) and **움직임 탐색 줄이기** (Shorter motion search) were removed in 0.23: the new method is lighter and looks better. |
 | The frame rate does not double on a device with a large screen | **해상도 줄여 처리** (Reduced size, since 0.22) | The picture gets a little softer and the GPU load drops. Not yet checked on a tablet. |
 | Fixed HUD or text looks torn | **HUD 보호** (HUD protection, since 0.18.5) | May flicker in some games. Took about 0.23 ms more GPU time per frame on the Duo. The new method has something similar built in, so the two are not used together. |

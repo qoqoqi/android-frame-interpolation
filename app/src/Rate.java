@@ -11,7 +11,8 @@ import java.lang.reflect.Field;
  * replaces that wish and gives it back afterwards. The thermal limits of CPU and GPU, and the shutdown, are not touched.
  * The rate it goes back to is the one the system allowed before, so a user who chose 60 Hz keeps it.
  * The system sends its wish only when it changes, so it is checked every second.
- * It also keeps a faster screen (144, 165 Hz) at 120 Hz while a game of 60 fps or less is interpolated (pin(), Pin.java).
+ * It also keeps a faster screen (144, 165 Hz) at 120 Hz while a game of 60 fps or less is interpolated (pin(), Pin.java),
+ * or the screen at twice the frame rate of the game (Vrr.java).
  */
 class Rate extends DisplayOverride {
     static final int HOT = 4;  // PowerManager.THERMAL_STATUS_CRITICAL
@@ -32,6 +33,7 @@ class Rate extends DisplayOverride {
     private Class<?> control;
     private boolean pinning;  // what is replaced is pin()'s, not a heat limit
     private boolean tight;    // and apps may not ask for less
+    private float kept;       // the rate pin() asked for
 
     static int thermal() throws Throwable {
         Object s = Class.forName("android.os.IThermalService$Stub").getMethod("asInterface", IBinder.class)
@@ -98,25 +100,32 @@ class Rate extends DisplayOverride {
      * video) would be followed all the same, but for a moment after a touch.
      */
     boolean pin(boolean fallen) throws Throwable {
+        return pin(120, fallen);
+    }
+
+    /** As pin() for 120 Hz, or for another rate of the panel (Vrr), which the system only has to allow. */
+    boolean pin(float want, boolean fallen) throws Throwable {
         find();
         if (ours != null && !pinning) release();  // a replaced heat limit is the system's to bring back now that it is gone
+        if (ours != null && Math.abs(kept - want) > 1) release();  // first what the system wanted, then the new rate
         Object is = get();
         if (ours != null && is.equals(ours)) {
             if (tight == fallen) return true;
             is = system;
         }
         ours = null;
-        if (top(is) < (fallen ? 119 : 121)) return false;
+        if (top(is) < (want != 120 ? want - 1 : fallen ? 119 : 121)) return false;
         Object info = info(), active = null, best = null;
         for (Object m : modes(info)) if (number(m, "id") == info.getClass().getField("activeDisplayModeId").getInt(info)) active = m;
         if (active == null) return false;
         for (Object m : modes(info)) {
             if (number(m, "width") != number(active, "width") || number(m, "height") != number(active, "height") || number(m, "group") != number(active, "group")) continue;
-            if (even(m)) best = m;
+            if (Math.abs(rate(m) - want) < 1) best = m;
         }
         if (best == null) return false;
         apply(is, make(is, (int) number(best, "id"), rate(best), fallen ? rate(best) - TIGHT_PIN : PIN));
         tight = fallen;
+        kept = want;
         pinning = true;
         return true;
     }
@@ -170,6 +179,7 @@ class Rate extends DisplayOverride {
             system = loose(make(is, (int) number(top, "id"), rate(top), 0));
             ours = is;
             pinning = true;
+            kept = top(is);
             return;
         }
         if (!marked(is, MARK, TIGHT_MARK)) return;

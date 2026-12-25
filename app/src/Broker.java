@@ -55,6 +55,8 @@ public class Broker extends Binder {
     boolean handleSmall;
     final Rate screen = new Rate();
     final Pin pin = new Pin();  // whether the game is slow enough to want 120 Hz
+    final Vrr vrr = new Vrr();  // whether another rate fits the game better
+    float pinnedRate;
     boolean pinned;
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
@@ -345,6 +347,7 @@ public class Broker extends Binder {
                 screen.release();
                 if (!hot) screen.cool();
                 pin.reset();
+                vrr.reset();
                 pinned = false;
                 heat = 0;
                 hz = 0;
@@ -355,9 +358,15 @@ public class Broker extends Binder {
             if (hold && full) held = full = screen.hold(false, pin.fell());
             else if (hold && hot) held = screen.hold(true, pin.fell());
             else if (hot) screen.release();  // the heat limit stands, also over the pin
-            if (!hot && !held && pinning && pin.wanted()) pins = screen.pin(pin.fell());
+            if (!options.vrr) vrr.reset();
+            // with a picture in every refresh a game at 45 fps is smooth at 120 Hz as it is
+            int fit = options.more && vrr.wanted() == 90 ? 0 : vrr.wanted();
+            if (!hot && !held && fit > 0) pins = screen.pin(fit, pin.fell());
+            if (!pins) fit = 120;  // no match, or the panel or the system does not have it
+            if (!hot && !held && !pins && pinning && pin.wanted()) pins = screen.pin(pin.fell());
             if (!hot && !held && !pins) screen.cool();
-            if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
+            if (pins != pinned || pins && fit != pinnedRate) System.out.println("screen: " + (pins ? "kept at " + fit + " Hz for a game at " : "back to its own rate, game at ") + rate);
+            pinnedRate = fit;
             final boolean before = pinned && pins, fell = pin.fell();
             pinned = pins;
             final float now = screen.now();
@@ -381,6 +390,7 @@ public class Broker extends Binder {
 
     void resetRate() {
         pin.reset();
+        vrr.reset();
         pinned = false;
         full = false;
         heat = 0;
@@ -552,6 +562,7 @@ public class Broker extends Binder {
                                 rate = line.replace(" rest", "");
                                 session.rate(line);
                                 pin.rate(line);
+                                vrr.rate(line);
                                 hud();
                             }
                         });

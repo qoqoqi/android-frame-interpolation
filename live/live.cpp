@@ -8,6 +8,7 @@
 #include "pace.hpp"
 #include "rest.hpp"
 #include "sift.hpp"
+#include "slow.hpp"
 
 #include <android/native_window_jni.h>
 #include <jni.h>
@@ -66,6 +67,7 @@ struct Live : Engine {
     static constexpr double MOST = 6.5;  // no more pictures than the ring of frames has room for
     Even even;  // which of the refreshes after the lead
     Rest rest;
+    Slow slowScene;  // FG_PAUSE30: no pictures in between while the game shows 30 fps or less
     // With something new in every refresh no refresh is free: once the system has skipped one, all frames after it are late,
     // too. Leaving out an interpolated frame can end that, but not always (Mario Kart in Skull: never). Then it is tried less
     // and less often: late by the same 8 ms all the time is no judder, missing frames are.
@@ -666,9 +668,9 @@ struct Live : Engine {
         }
         const double el = double(now() - windowStart) / 1e9;
         if (el < 5) return;
-        std::printf("STAT rest=%d light=%d eased=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
+        std::printf("STAT rest=%d paused=%d light=%d eased=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
                     "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d\n",
-                    int(rest.state != Rest::WORK), id, eased, pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
+                    int(rest.state != Rest::WORK), int(slowScene.paused), id, eased, pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
                     pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp), worse,
                     int(immediate), fifoFrames, fifoGaps, fifoMisses);
         std::fflush(stdout);
@@ -784,7 +786,7 @@ struct Live : Engine {
                 // A prepared frame owns an acquired image across captures.
                 // The low-latency path can reconnect the producer at a capture.
                 const bool ahead = !lowLatency && acquireLimit >= 2 && have && !bypass &&
-                    pace.lead <= EARLY && rest.state == Rest::WORK;
+                    pace.lead <= EARLY && rest.state == Rest::WORK && !slowScene.paused;
                 if (ahead) prepare();
                 report();
                 if (pending) continue;
@@ -823,7 +825,7 @@ struct Live : Engine {
             }
             const bool isolated = !immediate && !bypass && pace.isolatedHold(gap, r, even.gaps);
             const Even::Slot slot = next.step(gap, isolated);
-            const bool interp = have && !bypass && (immediate ? gap >= 1 : slot.mid >= 0) && rest.state == Rest::WORK;
+            const bool interp = have && !bypass && (immediate ? gap >= 1 : slot.mid >= 0) && rest.state == Rest::WORK && !slowScene.paused;
             if (flip) ease.light = s / 1000000000 & 1;
             if (ease.on && ease.light != bool(id) && rest.state == Rest::WORK) swap();  // not earlier: take() has to fill its images first
             take(in, fd);
@@ -890,6 +892,10 @@ struct Live : Engine {
             got.push_back(double(at - s) / 1e6);
             arrive.push_back(double(now() - s) / 1e6);
             if (have) ++inGaps[gap];
+            if (have && rest.state == Rest::WORK && slowScene.picture(gap * r)) {
+                if (!slowScene.paused) clearHistory();  // the histories are from before the pause
+                if (trace) std::printf("PAUSE %d %lld\n", int(slowScene.paused), static_cast<long long>(s));
+            }
             stamp = s;
             if (lowLatency && !bypass) latency.capture(s, r);
             even = next;
@@ -980,6 +986,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     if (const char* e = std::getenv("FG_RECORD")) live.record = e;
     live.direct = true;
     live.even.on = !std::getenv("FG_UNEVEN");
+    live.slowScene.on = std::getenv("FG_PAUSE30") != nullptr;
     live.images = 6;  // a frame can be sent five refreshes ahead
     live.turns = !std::getenv("FG_NOTURN");
     live.init();
