@@ -61,6 +61,7 @@ public class OptionsTest {
         // a choice that does not apply must not restart the interpolation; one that does must
         final Options a = new Options("auto", Set.of("fine")::contains);
         check(a.same(new Options("auto", Set.of("fine", "hud")::contains)) && !a.same(new Options("auto", Set.of("fine", "more", "even")::contains)), "restart");
+        check(a.same(new Options("auto", Set.of("fine", "vrr")::contains)), "the screen rate needs no restart");
         System.out.println((3 << n) + " combinations of the options ok");
     }
 }

@@ -15,14 +15,14 @@ import java.util.function.Predicate;
  */
 final class Options {
     /** The names of the choices, in the preferences and on the way to the broker. */
-    static final String[] KEYS = {"light", "small", "fine", "hud", "more", "pause30", "even", "bar", "ease"};
+    static final String[] KEYS = {"light", "small", "fine", "hud", "more", "pause30", "vrr", "even", "bar", "ease"};
     /** The ones still being tried, all off at first. */
-    static final String[] LAB = {"small", "fine", "hud", "more", "pause30"};
+    static final String[] LAB = {"small", "fine", "hud", "more", "pause30", "vrr"};
     private static final Set<String> ON = Set.of("even", "bar", "ease");
 
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
-    final boolean light, small, fine, hud, more, pause30, even, bar, ease;
+    final boolean light, small, fine, hud, more, pause30, vrr, even, bar, ease;
 
     Options(String lead, Predicate<String> chosen) {
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
@@ -33,6 +33,7 @@ final class Options {
         hud = chosen.test("hud") && !light && !fine;
         more = chosen.test("more") && fine && even && !this.lead.equals("low");
         pause30 = chosen.test("pause30") && !more;
+        vrr = chosen.test("vrr");  // the app's own (Vrr.java): a change does not restart the interpolation
         bar = chosen.test("bar");
         ease = chosen.test("ease");
     }

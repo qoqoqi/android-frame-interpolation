@@ -74,6 +74,22 @@ public class RateTest {
     check(h.pin(false) && r.now() >= 0 && SurfaceControl.specs.primaryRefreshRateMax == 120, "pin after the heat: " + SurfaceControl.specs);
     h.release();
     check(SurfaceControl.specs.equals(sys(5, 60, 165)), "and back to the cool wish: " + SurfaceControl.specs);
+    // other rates for the game's frame rate (Vrr): changed, left again, and only where the system allows them
+    SurfaceControl.info.supportedDisplayModes = new Mode[]{new Mode(1, 1904, 3040, 60), new Mode(2, 1904, 3040, 90), new Mode(3, 1904, 3040, 120), new Mode(4, 1904, 3040, 144)};
+    SurfaceControl.specs = sys(4, 60, 144); SurfaceControl.info.activeDisplayModeId = 4;
+    Rate v = new Rate(); v.cool();
+    check(v.pin(90, false) && v.now() == 90 && v.pin(90, false), "90 Hz for a 45 fps game");
+    check(v.pin(144, false) && v.now() == 144, "from there to 144 Hz");
+    check(v.pin(false) && v.now() == 120, "and to 120 Hz");
+    v.release();
+    check(SurfaceControl.specs.equals(sys(4, 60, 144)), "the first wish comes back: " + SurfaceControl.specs);
+    check(!v.pin(165, false) && SurfaceControl.specs.equals(sys(4, 60, 144)), "no such mode: nothing changes");
+    SurfaceControl.specs = sys(3, 60, 120); SurfaceControl.info.activeDisplayModeId = 3;
+    check(!v.pin(144, false), "not above what the system allows");
+    check(v.pin(90, false) && v.now() == 90, "below it, yes");
+    check(!v.pin(false) && SurfaceControl.specs.equals(sys(3, 60, 120)), "120 Hz was the most anyway: 90 Hz is not left behind: " + SurfaceControl.specs);
+    check(v.pin(90, false) && !v.pin(144, false) && SurfaceControl.specs.equals(sys(3, 60, 120)), "nor for a rate that is refused");
+    v.release();
     System.out.println("RateTest ok");
   }
 }
