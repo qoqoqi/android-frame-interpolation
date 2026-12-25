@@ -28,10 +28,26 @@ public class RateTest {
     // the same, but the screen was seen at 60 Hz (a video app on a system that goes to 120 Hz only for a touch)
     SurfaceControl.info.activeDisplayModeId = 1;
     check(r.pin(true) && r.now() == 120 && SurfaceControl.specs.primaryRefreshRateMin == 120, "120 Hz allowed but not used: kept there: " + SurfaceControl.specs);
+    check(SurfaceControl.specs.appRequestRefreshRateMin == 119.75f && SurfaceControl.specs.appRequestRefreshRateMin <= SurfaceControl.specs.primaryRefreshRateMin, "apps may not ask for less");
     r.release();
     check(SurfaceControl.specs.equals(sys(3, 60, 120)), "and given back: " + SurfaceControl.specs);
     SurfaceControl.specs = sys(1, 60, 60); SurfaceControl.info.activeDisplayModeId = 1;
     check(!r.pin(true) && r.now() == 60, "a limit of 60 Hz still stands");
+    // pinned from 144 Hz, then an app in front pulls the screen down: the same pin, closed to apps, and the first wish given back
+    SurfaceControl.specs = sys(4, 60, 144); SurfaceControl.info.activeDisplayModeId = 4;
+    check(r.pin(false) && SurfaceControl.specs.appRequestRefreshRateMin == 1.25f, "apps may ask for less at first");
+    SurfaceControl.info.activeDisplayModeId = 1;
+    check(r.pin(true) && r.now() == 120 && SurfaceControl.specs.appRequestRefreshRateMin == 119.75f, "no longer once that left no room");
+    Rate after = new Rate(); after.cool(); after.release(); after.cool();
+    check(SurfaceControl.specs.defaultMode == 5 && SurfaceControl.specs.appRequestRefreshRateMin == 0, "a new broker knows it as ours");
+    SurfaceControl.specs = sys(4, 60, 144); SurfaceControl.info.activeDisplayModeId = 4;
+    Rate g = new Rate(); g.cool(); g.pin(false); g.pin(true); g.release();
+    check(SurfaceControl.specs.equals(sys(4, 60, 144)), "the first wish comes back: " + SurfaceControl.specs);
+    // the same with a limit of the system that is lifted
+    SurfaceControl.specs = sys(1, 60, 60); SurfaceControl.info.activeDisplayModeId = 1;
+    check(g.hold(false, false) && g.hold(false, true) && r.now() == 120 && SurfaceControl.specs.appRequestRefreshRateMin == 119.5f, "held, closed to apps");
+    g.release();
+    check(SurfaceControl.specs.equals(sys(1, 60, 60)), "and the limit comes back");
     // no 120 Hz mode
     SurfaceControl.info.supportedDisplayModes = new Mode[]{new Mode(1, 1904, 3040, 60), new Mode(4, 1904, 3040, 144)};
     SurfaceControl.specs = sys(4, 60, 144); SurfaceControl.info.activeDisplayModeId = 4;
@@ -53,7 +69,7 @@ public class RateTest {
     SurfaceControl.specs = sys(5, 60, 165); SurfaceControl.info.activeDisplayModeId = 5;
     Rate h = new Rate(); h.cool();
     SurfaceControl.specs = sys(1, 60, 60); SurfaceControl.info.activeDisplayModeId = 1;  // hot wish
-    check(h.hold(true), "hold lifts the heat limit");
+    check(h.hold(true, false), "hold lifts the heat limit");
     SurfaceControl.specs = sys(5, 60, 165); SurfaceControl.info.activeDisplayModeId = 5;  // cool again, system's new wish
     check(h.pin(false) && r.now() >= 0 && SurfaceControl.specs.primaryRefreshRateMax == 120, "pin after the heat: " + SurfaceControl.specs);
     h.release();

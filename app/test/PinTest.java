@@ -83,6 +83,19 @@ public class PinTest {
         p.screen(60);
         check(p.fell(), "fallen although it was asked for");
 
+        // a screen that takes the rate of the video: 30 fps at 30 Hz has no room, 24 fps at 48 Hz has
+        p = new Pin();
+        feed(p, "FPS 30 30 rest", 2);
+        p.screen(30);
+        p.screen(30);
+        check(p.fell(), "a 30 fps video fills a 30 Hz screen");
+        p = new Pin();
+        feed(p, "FPS 24 48", 5);
+        p.screen(48);
+        p.screen(48);
+        check(!p.fell(), "a 24 fps video does not fill a 48 Hz screen");
+        check(Pin.fills(43, 60) && !Pin.fills(42, 60) && !Pin.fills(30, 60) && Pin.fills(24, 24) && !Pin.fills(5, 5) && !Pin.fills(120, 120), "where the limit is");
+
         // a 90 fps game never asks
         p = new Pin();
         feed(p, "FPS 90 90", 100);

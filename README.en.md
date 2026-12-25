@@ -4,7 +4,7 @@
 
 An app that makes new frames between the frames on the screen of an Android device, without root. A 30 fps game is shown at 60 fps, a 60 fps game at 120 fps. It also works for video, such as YouTube.
 
-This is one person's project. The current version is **0.23.2**. It is not guaranteed to work on every device.
+This is one person's project. The current version is **0.23.3**. It is not guaranteed to work on every device.
 
 > [!IMPORTANT]
 > **If you try it, please send feedback.** I only have a few devices to test on, so your reports are the only way to know whether it works on others.
