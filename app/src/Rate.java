@@ -86,14 +86,16 @@ class Rate extends DisplayOverride {
      * Call every second while it is not hot and Pin wants it: keeps a screen that runs faster than 120 Hz (144, 165) at its
      * 120 Hz mode of the same size, which holds 60 and 120 fps evenly. True while it is replaced. Nothing changes when the
      * system already allows 120 Hz or less (a heat limit, a user who chose 60 Hz), or there is no such mode.
+     * `fallen`: the screen was seen at 60 Hz while the game filled it (Pin.fell()). Then a system that allows just 120 Hz counts,
+     * too: allowed is not used. It runs a video app at the rate of the video and goes higher only for a touch.
      */
-    boolean pin() throws Throwable {
+    boolean pin(boolean fallen) throws Throwable {
         find();
         if (ours != null && !pinning) release();  // a replaced heat limit is the system's to bring back now that it is gone
         Object is = get();
         if (ours != null && is.equals(ours)) return true;
         ours = null;
-        if (top(is) < 121) return false;
+        if (top(is) < (fallen ? 119 : 121)) return false;
         Object info = info(), active = null, best = null;
         for (Object m : modes(info)) if (number(m, "id") == info.getClass().getField("activeDisplayModeId").getInt(info)) active = m;
         if (active == null) return false;
