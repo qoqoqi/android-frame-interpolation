@@ -155,6 +155,7 @@ java -cp out/test/classes local.fg.control.PinTest
 
 # Rate.java reads and sets the display mode through hidden interfaces. RateTest runs it against stand-ins of those few
 # classes (Android 13's shape, a 165 Hz panel) to check the 120 Hz pin, its release and the takeover after a restart.
+# It lives in app/test/stand-ins so that app/build.py, which compiles app/test against the real android.jar, leaves it out.
 rm -rf out/test/rate-classes out/test/rate-stubs
 python3 - <<'PY'
 from pathlib import Path
@@ -194,7 +195,7 @@ for name, body in stubs.items():
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(body + '\n')
 PY
-javac -encoding UTF-8 --release 11 -d out/test/rate-classes $(find out/test/rate-stubs -name '*.java') app/src/DisplayOverride.java app/src/Rate.java app/test/RateTest.java
+javac -encoding UTF-8 --release 11 -d out/test/rate-classes $(find out/test/rate-stubs -name '*.java') app/src/DisplayOverride.java app/src/Rate.java app/test/stand-ins/RateTest.java
 java -cp out/test/rate-classes local.fg.control.RateTest
 echo "== update"
 # Update.java needs android.jar to compile, which this script must not require. Its pure logic
