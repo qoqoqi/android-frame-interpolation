@@ -123,6 +123,18 @@ public class PinTest {
         p.kept(50);
         check(!p.fell(), "a 24 fps video at 50 Hz still has room");
 
+        // brought back too often: left alone for a minute, then for two
+        p = new Pin();
+        long t = 5000;
+        for (int k = 0; k < 5; ++k, t += 2000) check(!p.fallen(t) && !p.fallen(t + 300) && !p.tired(t), "five falls, each seen twice");
+        check(p.fallen(t) && p.tired(t) && p.tired(t + 59000) && !p.tired(t + 60000), "the sixth in half a minute");
+        t += 60000;
+        for (int k = 0; k < 5; ++k, t += 1000) check(!p.fallen(t), "counted anew");
+        check(p.fallen(t) && p.tired(t + 119000) && !p.tired(t + 120000), "twice as long");
+        p.reset();
+        check(!p.tired(t), "a new interpolation starts afresh");
+        for (int k = 0; k < 40; ++k) check(!p.fallen(t += 7000), "now and then is fine");
+
         // a 90 fps game never asks
         p = new Pin();
         feed(p, "FPS 90 90", 100);

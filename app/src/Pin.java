@@ -14,6 +14,32 @@ final class Pin {
     private int slow, fast, low, seen, left;
     private boolean on, stay;
 
+    static final int FALLS = 6, WITHIN = 30000, PAUSE = 60000;  // that many falls in that time (ms) end it for a minute, then two, up to eight
+    private final long[] falls = new long[FALLS];
+    private int fall;
+    private long lastFall, until, pause;
+
+    /**
+     * The screen fell although it was kept, at this time (ms). Brought back each time, a screen that falls every second or two would
+     * go up and down all the while, which looks worse than one that stays at 60 Hz. True if that is now left alone for a while.
+     */
+    boolean fallen(long t) {
+        if (tired(t) || lastFall != 0 && t - lastFall < 1000) return false;  // one fall may be seen twice
+        final long first = falls[fall];  // the oldest of the last FALLS - 1 and this one
+        falls[fall] = lastFall = t;
+        fall = (fall + 1) % (FALLS - 1);
+        if (first == 0 || t - first > WITHIN) return false;
+        java.util.Arrays.fill(falls, 0);
+        pause = pause == 0 ? PAUSE : Math.min(2 * pause, 8 * PAUSE);
+        until = t + pause;
+        return true;
+    }
+
+    /** Whether the screen is left alone for now, as it fell too often. */
+    boolean tired(long t) {
+        return t < until;
+    }
+
     /**
      * One "FPS" line. Menus and still pictures say nothing. While the picture goes through as it is (" rest") only a fast game
      * counts: pinned at 120 Hz, a game above about 86 fps is never seen in any other way. A slow rate at rest is the screen's own.
@@ -99,7 +125,9 @@ final class Pin {
 
     /** A new interpolation, or the old one gone: nothing is known about the game. */
     void reset() {
-        slow = fast = low = seen = left = 0;
+        slow = fast = low = seen = left = fall = 0;
+        lastFall = until = pause = 0;
+        java.util.Arrays.fill(falls, 0);
         on = stay = false;
     }
 }
