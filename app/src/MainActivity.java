@@ -441,7 +441,7 @@ public class MainActivity extends Activity {
             }
             final StringBuilder said = new StringBuilder();
             for (Map.Entry<String, StringBuilder> e : why.entrySet())
-                said.append(said.length() == 0 ? "" : "\n").append(e.getKey()).append(t("을(를) 쓰는 동안 적용되지 않습니다: ", " is on, so these do not apply: ")).append(e.getValue());
+                said.append(said.length() == 0 ? "" : "\n").append(e.getKey()).append(t(" 때문에 지금은 적용되지 않습니다: ", " is on, so these do not apply: ")).append(e.getValue());
             Ui.say(mutes[p], said.toString());
             Ui.show(mutes[p], said.length() > 0);
         }
