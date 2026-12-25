@@ -22,7 +22,9 @@ import java.net.URL;
 /** Only when the user presses the button: asks GitHub which release is the latest and, on the other button, hands it to the system to install. */
 public class Update extends JobService {
     static final String RELEASES = "https://github.com/qoqoqi/android-frame-interpolation/releases/";
-    static final String PAGE = RELEASES + "latest";
+    static final String PAGE = Which.BETA ? RELEASES : RELEASES + "latest";
+    /** Betas are pre-releases, which "latest" never points to: their tags have to be read from the list. */
+    private static final String LIST = "https://api.github.com/repos/qoqoqi/android-frame-interpolation/releases?per_page=50";
     private static final int ID = 2;
     private static final long MAX_APK = 200L * 1024 * 1024;  // far above any real release; a lying or endless body must not fill the storage
     static volatile boolean busy;
@@ -55,10 +57,16 @@ public class Update extends JobService {
         String fetch() {
             if (cancelled) return null;
             try {
-                final HttpURLConnection h = open(PAGE);
+                final HttpURLConnection h = open(Which.BETA ? LIST : PAGE);
                 connection = h;
                 try {
                     if (cancelled) return null;
+                    if (Which.BETA) {
+                        if (h.getResponseCode() != 200) return null;
+                        try (InputStream in = h.getInputStream()) {
+                            return beta(new String(Pack.read(in, 8 << 20), java.nio.charset.StandardCharsets.UTF_8));
+                        }
+                    }
                     h.setRequestMethod("HEAD");
                     h.setInstanceFollowRedirects(false);
                     return version(h.getHeaderField("Location"));
@@ -138,7 +146,7 @@ public class Update extends JobService {
                 Link.prefs.edit().remove(SESSION).apply();  // so that Result does not take the end of this one for news of the next
                 all.abandonSession(x.getSessionId());
             }
-            final HttpURLConnection h = open(RELEASES + "download/v" + v + "/frame-interpolation-" + v + ".apk");
+            final HttpURLConnection h = open(RELEASES + (Which.BETA ? "download/app-" + v + "-beta/frame-interpolation-" + v + "-beta.apk" : "download/v" + v + "/frame-interpolation-" + v + ".apk"));
             try {
                 if (h.getResponseCode() != 200) throw new IOException(t("응답 ", "response ") + h.getResponseCode());
                 final long size = h.getContentLengthLong();
@@ -202,6 +210,14 @@ public class Update extends JobService {
         return v.matches("v\\d{1,4}(\\.\\d{1,4}){1,3}") ? v.substring(1) : null;
     }
 
+    /** The newest beta in GitHub's list of releases; "0" where there is none, so that nothing is newer than this one. */
+    static String beta(String list) {
+        String best = "0";
+        final java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"tag_name\"\\s*:\\s*\"app-(\\d{1,4}(?:\\.\\d{1,4}){1,3})-beta\"").matcher(list);
+        while (m.find()) if (newer(m.group(1), best)) best = m.group(1);
+        return best;
+    }
+
     /** 0.10 comes after 0.9. */
     static boolean newer(String a, String b) {
         final String[] x = a.split("\\."), y = b.split("\\.");
@@ -210,11 +226,6 @@ public class Update extends JobService {
             if (d != 0) return d > 0;
         }
         return false;
-    }
-
-    /** The numbers began anew at 0.1 after 0.23, with the engine that can be swapped: 0.1 stands right after 0.23, and before 0.23.1 and 0.24. Nothing below 0.9 was published before. */
-    static String place(String v) {
-        return newer("0.9", v) ? "0.23." + v : v;
     }
 
     static String installed(Context c) {
@@ -228,6 +239,6 @@ public class Update extends JobService {
     /** The version to tell the user about, or null. */
     static String newest(Context c) {
         final String v = Link.prefs.getString("latest", "");
-        return !v.isEmpty() && newer(place(v), place(installed(c))) ? v : null;
+        return !v.isEmpty() && newer(v, installed(c)) ? v : null;
     }
 }

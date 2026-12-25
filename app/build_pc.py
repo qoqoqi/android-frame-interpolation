@@ -1,4 +1,4 @@
-"""python build_pc.py <fgcontrol.apk> <platform-tools dir> <out_dir>
+"""python build_pc.py <fgcontrol.apk> <platform-tools dir> <out_dir> [--beta]
 
 Builds the setup tool for Windows with the compiler that comes with Windows, and puts everything a user needs into
 <out_dir>: the tool with the app inside, adb and the manual."""
@@ -7,7 +7,10 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 apk, tools, out = (Path(a).resolve() for a in sys.argv[1:4])
 csc = Path(r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe')
-EXE = '프레임보간 설치도구.exe'
+sys.path.insert(0, str(here))
+import which
+beta = '--beta' in sys.argv[4:]
+EXE = '프레임보간 베타 설치도구.exe' if beta else '프레임보간 설치도구.exe'
 
 
 def icon(n=48):
@@ -33,13 +36,11 @@ for name in (EXE, '사용설명서.html', 'LICENSE', 'THIRD_PARTY.md'):  # lefto
 shutil.rmtree(out / 'adb', ignore_errors=True)
 with tempfile.TemporaryDirectory() as t:
     t = Path(t)
-    manifest = (here / 'AndroidManifest.xml').read_text('utf-8')
+    manifest = which.manifest(beta)
     (t / 'version').write_text(re.search(r'versionCode="(\d+)"', manifest)[1])
     # the tool compares its own version with the latest release, so it has to be the app's
     name = (re.search(r'versionName="([\d.]+)"', manifest)[1].split('.') + ['0'] * 3)[:4]
-    if name[0] == '0' and int(name[1]) < 9:  # the numbers began anew at 0.1 after 0.23 (Update.java)
-        name = ['0', '23'] + name[:2]
-    (t / 'Version.cs').write_text(f'[assembly: System.Reflection.AssemblyVersion("{".".join(name)}")]\n')
+    (t / 'Version.cs').write_text(f'[assembly: System.Reflection.AssemblyVersion("{".".join(name)}")]\nstatic class Which {{ public const bool Beta = {str(beta).lower()}; }}\n')
     (t / 'icon.ico').write_bytes(icon())
     (t / 'app.manifest').write_text('''<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker"/></requestedPrivileges></security></trustInfo>

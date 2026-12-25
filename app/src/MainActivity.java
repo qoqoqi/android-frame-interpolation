@@ -549,7 +549,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton(t("취소", "Cancel"), null).show());
         trust = Ui.button(this, in, t("신뢰 지우기", "Forget trust"), false);
         trust.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(t("이 앱의 열쇠를 지울까요?", "Delete this app's key?"))
-                .setMessage(t("앱이 가진 adb 열쇠를 지웁니다. 다시 등록하려면 새로 페어링해야 하고, 그때 '페어링된 기기' 목록에 fg-control이 새로 생깁니다. 지금 목록에 있는 fg-control 항목은 열쇠가 없으면 쓸모없으니, 이어서 열리는 개발자 옵션에서 무선 디버깅 > 페어링된 기기로 가서 지우세요.", "Deletes the adb key this app holds. To register again you have to pair anew, which adds a new fg-control entry to 'Paired devices'. The fg-control entries in the list now are useless without the key, so delete them under Wireless debugging > Paired devices in the developer options, which open next."))
+                .setMessage(t("앱이 가진 adb 열쇠를 지웁니다. 다시 등록하려면 새로 페어링해야 하고, 그때 '페어링된 기기' 목록에 fg-control 항목이 새로 생깁니다. 지금 목록에 있는 fg-control 항목은 열쇠가 없으면 쓸모없으니, 이어서 열리는 개발자 옵션에서 무선 디버깅 > 페어링된 기기로 가서 지우세요.", "Deletes the adb key this app holds. To register again you have to pair anew, which adds a new fg-control entry to 'Paired devices'. The fg-control entries in the list now are useless without the key, so delete them under Wireless debugging > Paired devices in the developer options, which open next.").replace("fg-control", Which.KEY))
                 .setPositiveButton(t("지우기", "Delete"), (d, w) -> new Thread(() -> {
                     Starter.forgetKey(getApplicationContext());
                     keyed = Adb.hasKey();

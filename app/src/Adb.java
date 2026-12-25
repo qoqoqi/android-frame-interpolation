@@ -210,13 +210,13 @@ final class Adb implements Closeable {
                 return "pm grant " + Broker.PKG + " " + Manifest.permission.WRITE_SECURE_SETTINGS + " 2>&1";
             case START_BROKER:
                 final String apk = Starter.quoted(c.getApplicationInfo().sourceDir);
-                return "CLASSPATH=" + apk + " setsid app_process / --nice-name=fg_broker " + Broker.PKG + ".Broker " + apk + " </dev/null >" + Broker.DIR + ".log 2>&1 & sleep 1";
+                return "CLASSPATH=" + apk + " setsid app_process / --nice-name=" + Which.BROKER + " " + Which.CODE + ".Broker " + apk + " </dev/null >" + Broker.DIR + ".log 2>&1 & sleep 1";
             case BROKER_LOG:
-                return "tail -n 8 " + Broker.DIR + ".log 2>&1; echo \"[프로세스 $(pidof fg_broker)]\"";
+                return "tail -n 8 " + Broker.DIR + ".log 2>&1; echo \"[프로세스 $(pidof " + Which.BROKER + ")]\"";
             case MARK_ENROLLED:
-                return "touch /data/local/tmp/fg_enrolled";
+                return "touch " + Which.MARK + "enrolled";
             case MARK_REFUSED:
-                return "touch /data/local/tmp/fg_refused";
+                return "touch " + Which.MARK + "refused";
         }
         throw new IllegalArgumentException();
     }
@@ -381,7 +381,7 @@ final class Adb implements Closeable {
 
     /** Our key as the daemon lists it: adb's own format, then a name that shows in the system's lists. */
     private static String publicKey(KeyStore.PrivateKeyEntry key) {
-        return text((RSAPublicKey) key.getCertificate().getPublicKey()) + " fg-control";
+        return text((RSAPublicKey) key.getCertificate().getPublicKey()) + " " + Which.KEY;
     }
 
     // adb's own format of a public key

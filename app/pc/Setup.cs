@@ -1,5 +1,6 @@
 // The PC side with a window: installs the app and, if the user wants that, registers it to connect by itself, with the instructions next to each button.
 // Built by ../build_pc.py with the C# 5 compiler that comes with Windows; nothing has to be installed to run it.
+#pragma warning disable 162, 429  // what only the other of the two (Which.Beta) does
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -118,7 +119,9 @@ class Device
 
 class SetupWindow : Form
 {
-    const string Package = "local.fg.control", Log = "/data/local/tmp/fg_control.log", Done = "/data/local/tmp/fg_enrolled", Refused = "/data/local/tmp/fg_refused", Files = "/sdcard/Android/data/" + Package + "/files", Token = Files + "/enroll-token", Result = Files + "/enroll-result";
+    // the beta is an app of its own (Which.java)
+    const string Code = "local.fg.control", Package = Which.Beta ? Code + ".beta" : Code, Log = Which.Beta ? "/data/local/tmp/fg_control_beta.log" : "/data/local/tmp/fg_control.log", Helper = Which.Beta ? "fg_beta_broker" : "fg_broker",
+        Mark = Which.Beta ? "/data/local/tmp/fg_beta_" : "/data/local/tmp/fg_", Done = Mark + "enrolled", Refused = Mark + "refused", Files = "/sdcard/Android/data/" + Package + "/files", Token = Files + "/enroll-token", Result = Files + "/enroll-result";
     static readonly string Here = AppDomain.CurrentDomain.BaseDirectory;
     readonly string adb = FindAdb();
     readonly int version = int.Parse(Encoding.ASCII.GetString(Resource("version")));
@@ -163,7 +166,7 @@ class SetupWindow : Form
 
     SetupWindow()
     {
-        Text = T("프레임 보간 설치 도구", "Frame Interpolation Installer");
+        Text = Which.Beta ? T("프레임 보간 베타 설치 도구", "Frame Interpolation Beta Installer") : T("프레임 보간 설치 도구", "Frame Interpolation Installer");
         Font = Look.Font(9.5f, false);
         BackColor = Look.Back;
         AutoScaleDimensions = new SizeF(96, 96);
@@ -181,7 +184,7 @@ class SetupWindow : Form
 
         var all = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, Padding = new Padding(20, 16, 20, 16) };
         all.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        all.Controls.Add(new Label { Text = T("프레임 보간 설치 도구", "Frame Interpolation Installer"), Font = Look.Font(17, true), ForeColor = Look.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 2) });
+        all.Controls.Add(new Label { Text = Which.Beta ? T("프레임 보간 베타 설치 도구", "Frame Interpolation Beta Installer") : T("프레임 보간 설치 도구", "Frame Interpolation Installer"), Font = Look.Font(17, true), ForeColor = Look.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 2) });
         all.Controls.Add(new Label { Text = T("기기마다 한 번만 하면 됩니다. 3번까지 마치면 그 뒤로는 PC가 필요 없습니다.", "Once per device. After step 3 you no longer need the PC."), ForeColor = Look.Dim, AutoSize = true, Margin = new Padding(2, 0, 0, 12) });
         var fresh = new LinkLabel { AutoSize = true, Visible = false, Font = Look.Font(10.5f, true), LinkColor = Look.Accent, ActiveLinkColor = Look.Text, Margin = new Padding(0, 0, 0, 12) };
         fresh.LinkClicked += delegate { Process.Start(Latest); };
@@ -239,6 +242,7 @@ class SetupWindow : Form
     // The address of the latest release ends with its version. Null when this is the latest or when it cannot be found out.
     static string Newest()
     {
+        if (Which.Beta) return null;  // "latest" is never a beta; the app itself finds the next one
         try
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
@@ -260,11 +264,11 @@ class SetupWindow : Form
         }
     }
 
-    // "0.18" as 0.18.0.0: a part that is not there counts as less than 0 otherwise. The numbers began anew at 0.1 after 0.23 (Update.java, build_pc.py).
+    // "0.18" as 0.18.0.0: a part that is not there counts as less than 0 otherwise.
     static Version Full(string v)
     {
         var p = v.Split('.').Select(int.Parse).Concat(new[] { 0, 0, 0 }).ToArray();
-        return p[0] == 0 && p[1] < 9 ? new Version(0, 23, p[0], p[1]) : new Version(p[0], p[1], p[2], p[3]);
+        return new Version(p[0], p[1], p[2], p[3]);
     }
 
     LinkLabel Link(string s, EventHandler go)
@@ -346,7 +350,7 @@ class SetupWindow : Form
             if (m.Groups[2].Value == "offline") why = T("기기가 응답하지 않습니다. 화면 잠금을 풀고 케이블을 뽑았다 다시 꽂으세요.", "The device does not answer. Unlock it, unplug the cable and plug it in again.");
             if (m.Groups[2].Value != "device") continue;
             var d = new Device { Serial = m.Groups[1].Value };
-            var t = Shell(d.Serial, "echo N=$(getprop ro.serialno); echo M=$(getprop ro.product.model); echo R=$(getprop ro.build.version.release); echo S=$(getprop ro.build.version.sdk); echo B=$(pidof fg_broker); "
+            var t = Shell(d.Serial, "echo N=$(getprop ro.serialno); echo M=$(getprop ro.product.model); echo R=$(getprop ro.build.version.release); echo S=$(getprop ro.build.version.sdk); echo B=$(pidof " + Helper + "); "
                 + "pm path " + Package + " >/dev/null && dumpsys package " + Package + " | grep -E 'versionCode=|WRITE_SECURE_SETTINGS: granted'", 10);
             d.Model = Get(t, @"^M=(.+)$") ?? d.Serial;
             d.Release = Get(t, @"^R=(.+)$") ?? "?";
@@ -407,14 +411,14 @@ class SetupWindow : Form
         var now = before;
         for (var end = DateTime.Now.AddSeconds(20); before != null && (now == null || now == before) && DateTime.Now < end; now = Broker(serial)) System.Threading.Thread.Sleep(1000);
         if (now == null || now == before) bad = Start(serial);
-        Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/.MainActivity", 10);
+        Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/" + Code + ".MainActivity", 10);
         return bad;
     }
 
     // The process id of the running part, or null.
     string Broker(string serial)
     {
-        return Get(Shell(serial, "echo B=$(pidof fg_broker)", 10), @"^B=(\d+)");
+        return Get(Shell(serial, "echo B=$(pidof " + Helper + ")", 10), @"^B=(\d+)");
     }
 
     void Tell(string s)
@@ -470,10 +474,10 @@ class SetupWindow : Form
             var token = new byte[32];
             using (var rng = new RNGCryptoServiceProvider()) rng.GetBytes(token);
             // The app makes its own folder when it opens; a folder the shell made first might not be the app's to delete in.
-            Shell(serial, "rm -f " + Result + "; am start --display 0 -n " + Package + "/.MainActivity; for i in 1 2 3 4 5 6 7 8 9 10; do [ -d " + Files + " ] && break; sleep 0.5; done; mkdir -p " + Files, 15);
+            Shell(serial, "rm -f " + Result + "; am start --display 0 -n " + Package + "/" + Code + ".MainActivity; for i in 1 2 3 4 5 6 7 8 9 10; do [ -d " + Files + " ] && break; sleep 0.5; done; mkdir -p " + Files, 15);
             Shell(serial, "printf '5555 " + BitConverter.ToString(token).Replace("-", "").ToLowerInvariant() + "' > " + Token, 10);
             if (!Shell(serial, "ls " + Token + " 2>/dev/null", 10).Contains(Token)) return T("기기에 등록 토큰을 쓰지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.", "Could not write the registration token to the device. Check its storage and try again.");
-            Shell(serial, "am start --display 0 -n " + Package + "/.MainActivity --ei enroll 5555", 15);
+            Shell(serial, "am start --display 0 -n " + Package + "/" + Code + ".MainActivity --ei enroll 5555", 15);
             var began = false;
             var late = DateTime.Now.AddSeconds(20);
             for (var end = DateTime.Now.AddSeconds(125); !ok && !refused && DateTime.Now < end; System.Threading.Thread.Sleep(1000))
@@ -499,7 +503,7 @@ class SetupWindow : Form
         if (refused) return T("기기가 앱에 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요. 등록하지 않아도 '지금 USB로 연결'로 쓸 수 있습니다.", "The device did not give the app the permission. If the developer options have 'USB debugging (Security settings)' or 'Disable permission monitoring', turn it on and register again. Without registering you can still use 'Connect over USB now'.");
         if (!ok) return T("등록하지 못했습니다. 기기 화면을 켜 두고, 뜨는 창에서 '항상 허용'을 체크한 뒤 허용을 눌러 주세요.", "Could not register. Keep the device's screen on, tick 'Always allow' in the window that comes up and allow it.");
         // Let the app connect by itself once, so that the device asks about wireless debugging now and not after a reboot.
-        Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/.MainActivity", 10);
+        Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/" + Code + ".MainActivity", 10);
         for (var end = DateTime.Now.AddSeconds(70); DateTime.Now < end; System.Threading.Thread.Sleep(1000))
         {
             if (Broker(serial) == null) continue;
@@ -520,7 +524,7 @@ class SetupWindow : Form
 
     string Start(string serial)
     {
-        var t = Shell(serial, "p=$(pm path " + Package + " | head -1 | cut -d: -f2); CLASSPATH=$p setsid app_process / --nice-name=fg_broker " + Package + ".Broker $p </dev/null >" + Log + " 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do sleep 0.5; grep -qE 'broker running|시작 실패' " + Log + " && break; done; cat " + Log, 20);
+        var t = Shell(serial, "p=$(pm path " + Package + " | head -1 | cut -d: -f2); CLASSPATH=$p setsid app_process / --nice-name=" + Helper + " " + Code + ".Broker $p </dev/null >" + Log + " 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do sleep 0.5; grep -qE 'broker running|시작 실패' " + Log + " && break; done; cat " + Log, 20);
         return t.Contains("broker running") ? null : T("연결하지 못했습니다. 잠시 뒤 다시 시도하세요.", "Could not connect. Try again in a moment.");
     }
 

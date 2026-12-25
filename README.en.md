@@ -4,7 +4,7 @@
 
 An app that makes new frames between the frames on the screen of an Android device, without root. A 30 fps game is shown at 60 fps, a 60 fps game at 120 fps. It also works for video, such as YouTube.
 
-This is one person's project. The current version is **0.1** (beta; the numbers began anew after 0.23). It is not guaranteed to work on every device.
+This is one person's project. The current version is **0.23**. **The beta is an app of its own**, installed beside this one, with its own numbers ([beta changes, in Korean](CHANGELOG-BETA.md)). It is not guaranteed to work on every device.
 
 > [!IMPORTANT]
 > **If you try it, please send feedback.** I only have a few devices to test on, so your reports are the only way to know whether it works on others.
@@ -74,7 +74,7 @@ All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been
 ## Good to know
 - **It adds latency.** The app has to wait for the next frame, so the picture is about 30 to 40 ms late (measured with 0.17 on the Retroid Pocket Duo, 60→120: real frames 31 to 32 ms late on average). It does not suit fighting or rhythm games.
 - **Fast objects may look smeared or doubled around the edges.** When the scene changes suddenly, the two scenes may mix for a moment. 0.10 reduced this, but it remains in dark and soft pictures. 0.16 reduced doubled still captions and HUD text.
-- **Trial engine:** the interpolation alone can be swapped as one file, without installing the app again (since 0.1 beta). See **실험실** (Lab) → **시험 엔진**. [Details, in Korean](docs/ENGINE_PACK.md)
+- **Trial engine:** the interpolation alone can be swapped as one file, without installing the app again (in the beta app only, for now). See **실험실** (Lab) → **시험 엔진**. [Details, in Korean](docs/ENGINE_PACK.md)
 - **Experimental features are together under 실험실 (Lab)** since 0.22; up to 0.21 they are under 화질 (Picture). All are off at first and each has its own switch. The app turns off what cannot be used together. They have not been checked enough in real games, so please tell me how they went.
 
 | When | Turn on | Note |
@@ -108,7 +108,7 @@ Quality was measured on a PC with footage of five games, GPU time on the devices
 ## Permissions and privacy
 - The app uses adb (USB debugging) rights to read the screen and to show the interpolated picture. **The picture is only processed on the device. It is not stored or sent.**
 - To use the app without a PC after a restart you can register it for automatic connection. The app then holds a key that can do everything adb can do, and the permission to change system settings, which it uses to turn wireless debugging on and off. Registering is optional and can be undone in the app. If the app were ever compromised, this key would be too, so keep that in mind when you decide.
-- The app looks up the newest release number of this repository only when you press **업데이트 확인**, and downloads a new version when you press **지금 업데이트**. **시험 엔진 받기** (Get the trial engine) downloads the trial engine (since 0.1 beta). The installer checks once when it starts. No device details or usage data are sent. GitHub sees your IP address, as with any website. The app never checks by itself.
+- The app looks up the newest release number of this repository only when you press **업데이트 확인**, and downloads a new version when you press **지금 업데이트**. **시험 엔진 받기** (Get the trial engine) downloads the trial engine (beta app). The installer checks once when it starts. No device details or usage data are sent. GitHub sees your IP address, as with any website. The app never checks by itself.
 - **로그인 없이 보내기** first shows you what would be sent. When you press **열기** (Open), a Google form opens and that content goes to Google; it only counts as an answer when you press **Submit** in the form. It holds the device, screen, app settings, connection state and recent errors. It does not hold Wi-Fi names or addresses, serial numbers, screen content or game names. Only the maker of the app sees the answers. Only from answers that agree to it, the device name, chip, versions and result go into the public list of devices.
 - What the app holds and why is described in [How it works](docs/HOW_IT_WORKS.md#권한) (Korean).
 

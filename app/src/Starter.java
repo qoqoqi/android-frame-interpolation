@@ -802,7 +802,7 @@ public class Starter extends JobService {
         final Bundle s = Link.status();
         final PowerManager power = c.getSystemService(PowerManager.class);
         final String log = Link.log();
-        return "프레임 보간 " + version
+        return "프레임 보간 " + (Which.BETA ? "베타 " : "") + version
                 + "\n기기: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL + ")"
                 + "\nAndroid " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n연결: " + (s != null ? "됨" : "안 됨") + ", 등록: " + (enrolled() ? "함" : "안 함") + ", 설정 변경 권한: " + (allowed(c) ? "있음" : "없음")

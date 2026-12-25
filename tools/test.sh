@@ -133,6 +133,8 @@ if not manifest == readme == changelog:
     sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}')
 print('version', manifest, 'agrees in manifest, README and CHANGELOG')
 PY
+echo "== beta"
+python3 app/which.py
 echo "== plans"
 rm -rf out/test/classes
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/test/PlanTest.java
@@ -280,7 +282,7 @@ for name, text in stubs.items():
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(text + '\n', 'utf-8')
 PY
-javac -encoding UTF-8 --release 11 -d out/test/classes $(find out/test/stubs -name '*.java') app/src/Lang.java app/src/Update.java app/test/UpdateTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes $(find out/test/stubs -name '*.java') app/src/Lang.java app/src/Which.java app/src/Choices.java app/src/Pack.java app/src/Update.java app/test/UpdateTest.java
 java -cp out/test/classes local.fg.control.UpdateTest
 echo "== pairing"
 # The pairing client of 'PC 없이 등록' (Spake2, Pairing) is plain Java; tools/pair_interop/run.sh checks it against BoringSSL and the real adb.

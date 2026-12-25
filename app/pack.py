@@ -14,7 +14,7 @@ run = lambda *c: subprocess.run([str(x) for x in c], check=True)
 shutil.rmtree(tmp, ignore_errors=True)
 tmp.mkdir()
 api = re.search(r'int API = (\d+);', (here / 'src/Pack.java').read_text('utf-8'))[1]
-app = re.search(r'versionCode="(\d+)"', (here / 'AndroidManifest.xml').read_text('utf-8'))[1]
+app = re.search(r'versionCode="(\d+)"', (work / 'AndroidManifest.xml').read_text('utf-8'))[1]  # as built: the app and its beta count apart
 assert all(k in ('ko', 'en', 'try') and '\n' not in v for k, v in more), more
 own = [p for n in ('Engine', 'Options', 'Plan', 'ServerJars') for p in cls.glob(f'local/fg/control/{n}*.class')] + [*cls.glob('Live*.class')]  # what runs in the process of the interpolation, and nothing else
 run('java', '-cp', sdk / 'build-tools/35.0.0/lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '31', '--lib', jar, '--output', tmp, *own)

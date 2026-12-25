@@ -30,6 +30,10 @@
 
 이름이 `FG_`로 시작하는 스위치는 켜면 같은 이름의 환경 변수가 `1`이 됩니다. 엔진을 바꾸면 이런 시험 스위치는 지워지고, 나머지 설정은 이어집니다. 앱이 모르는 종류의 줄은 건너뜁니다. 규칙은 `OptionsTest`가 모든 조합으로 확인합니다.
 
+## 베타 앱
+
+베타는 `local.fg.control.beta`라는 다른 앱으로 정식 앱과 나란히 설치됩니다. 소스는 하나이고 `app/build.py`와 `app/build_pc.py`에 `--beta`를 붙이면 베타가 나옵니다. 서로 달라야 하는 이름은 [`Which.java`](../app/src/Which.java)와 [`which.py`](../app/which.py)에, 베타의 버전 코드와 번호는 `app/beta.txt`에 있습니다. 릴리스 태그는 `app-번호-beta`, 파일은 `frame-interpolation-번호-beta.apk`입니다. 베타의 업데이트 확인이 이 이름을 찾습니다.
+
 ## 만들기
 
 `app/build.py`로 앱을 빌드한 다음, 같은 작업 폴더와 같은 열쇠로 만듭니다.

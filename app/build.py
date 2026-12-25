@@ -1,12 +1,14 @@
-"""python build.py <sdk_dir> <ndk_dir> <glslang> <motion_spv_dir> <work_dir> <keystore> <password_file>
+"""python build.py <sdk_dir> <ndk_dir> <glslang> <motion_spv_dir> <work_dir> <keystore> <password_file> [--beta]
 
 Builds <work_dir>/fgcontrol.apk without Gradle: the app, the broker and the runtime (../live) in one file.
+--beta: the beta, an app of its own beside the ordinary one (which.py).
 Keep the key and the password file out of git. The key is created if it is missing; later updates need the same one."""
 import os, sys, subprocess, shutil, zipfile, secrets, time
 from pathlib import Path
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
-import plans
+import plans, which
+beta = '--beta' in sys.argv[8:]
 sdk, ndk, glslang, spv, work, key, secret = (Path(a).resolve() for a in sys.argv[1:8])
 bt, jar = sdk / 'build-tools/35.0.0', sdk / 'platforms/android-35/android.jar'
 exe = '.exe' if os.name == 'nt' else ''
@@ -32,7 +34,9 @@ run(sys.executable, '-I', here.parent / 'live/build.py', sdk, ndk, glslang, spv,
 cls = work / 'classes'
 shutil.rmtree(cls, ignore_errors=True)
 cls.mkdir()
-run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', jar, '-d', cls, here.parent / 'live/Live.java', *sorted((here / 'src').glob('*.java')))
+which_java = work / 'Which.java'
+which_java.write_text(which.java(beta), 'utf-8')
+run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', jar, '-d', cls, here.parent / 'live/Live.java', which_java, *sorted(f for f in (here / 'src').glob('*.java') if f.name != 'Which.java'))
 test = work / 'test'
 shutil.rmtree(test, ignore_errors=True)
 test.mkdir()
@@ -50,9 +54,10 @@ plans.check(f'{cls}{os.pathsep}{test}')
 run('java', '-cp', bt / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '31', '--lib', jar, '--output', work, *sorted(cls.rglob('*.class')))
 
 # aapt2 cannot open non-ASCII paths on Windows: run it inside work_dir with relative names
-shutil.copy(here / 'AndroidManifest.xml', work)
+(work / 'AndroidManifest.xml').write_text(which.manifest(beta), 'utf-8')
 shutil.rmtree(work / 'res', ignore_errors=True)  # a deleted resource must not survive into the next build
 shutil.copytree(here / 'res', work / 'res')
+which.resources(work / 'res', beta)
 run(bt / f'aapt2{exe}', 'compile', '--dir', 'res', '-o', 'res.zip', cwd=work)
 run(bt / f'aapt2{exe}', 'link', '-o', 'u.apk', '-I', jar, '--manifest', 'AndroidManifest.xml', 'res.zip', cwd=work)
 # Fixed zip timestamps (SOURCE_DATE_EPOCH, else the zip epoch) so the same inputs give the same APK bytes.

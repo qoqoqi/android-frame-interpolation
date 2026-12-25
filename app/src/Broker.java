@@ -38,7 +38,7 @@ import java.util.zip.ZipFile;
  * there takes nothing else down. Only the app may call it.
  */
 public class Broker extends Binder {
-    static final String PKG = "local.fg.control", DIR = "/data/local/tmp/fg_control";
+    static final String PKG = Which.PKG, DIR = Which.DIR;
     static final int SET = FIRST_CALL_TRANSACTION, STATUS = SET + 1, PLACE = SET + 2, REVOKE = SET + 3, LOG = SET + 4, ENGINE = SET + 5;
     static final int OFF = 0, ON = 1, GAMES = 2;
 
@@ -161,6 +161,11 @@ public class Broker extends Binder {
 
     /** How many there are. */
     private static int signalOthers(int signal) {
+        return signal(Which.BROKER, signal);
+    }
+
+    /** To every process of this name but ours; 0 only counts them. */
+    private static int signal(String name, int signal) {
         int n = 0;
         File[] all = new File("/proc").listFiles();
         if (all == null) return 0;
@@ -169,7 +174,7 @@ public class Broker extends Binder {
             try (InputStream in = new FileInputStream(new File(f, "cmdline"))) {
                 byte[] b = new byte[64];
                 final int k = in.read(b);
-                if (k > 0 && new String(b, 0, k, StandardCharsets.UTF_8).split("\0")[0].equals("fg_broker")) {
+                if (k > 0 && new String(b, 0, k, StandardCharsets.UTF_8).split("\0")[0].equals(name)) {
                     Os.kill(Integer.parseInt(f.getName()), signal);
                     ++n;
                 }
@@ -206,7 +211,7 @@ public class Broker extends Binder {
         try {
             Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
             Object holder = Class.forName("android.app.IActivityManager").getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class)
-                    .invoke(am, PKG + ".link", 0, this, "fg_broker");
+                    .invoke(am, PKG + ".link", 0, this, Which.BROKER);
             if (holder == null) throw new IllegalStateException("the app does not answer");
             appUid = ((ProviderInfo) holder.getClass().getField("info").get(holder)).applicationInfo.uid;
             Object provider = holder.getClass().getField("provider").get(holder);
@@ -397,7 +402,7 @@ public class Broker extends Binder {
 
     /** Whether the system display library may be loaded here (see ServerJars). The first call tries; later ones wait for that answer. */
     static boolean servers(String apk) {
-        return ServerJars.check(new String[]{"/system/bin/app_process", "/", "--nice-name=fg_probe", PKG + ".ServerJars"}, java.util.Map.of("CLASSPATH", apk), 10000);
+        return ServerJars.check(new String[]{"/system/bin/app_process", "/", "--nice-name=fg_probe", Which.CODE + ".ServerJars"}, java.util.Map.of("CLASSPATH", apk), 10000);
     }
 
     // A hot device is limited to 60 Hz. Either we lift that while the interpolation runs, or it has to know. Some systems also
@@ -539,6 +544,9 @@ public class Broker extends Binder {
         }
     }
 
+    private static final String YIELD = "정식 앱이 보간하고 있어 베타는 쉽니다. 베타를 쓰려면 정식 앱을 끄세요.";
+    private long lookedAt;
+
     void update() {
         int w = 0, h = 0;
         boolean awake = false;
@@ -562,6 +570,17 @@ public class Broker extends Binder {
             gaveUp = false;  // as in set(): the crash window is not reset by switching games
             stat = "";
         }
+        if (Which.BETA && want && (slot.active == null || SystemClock.elapsedRealtime() - lookedAt > 3000)) {
+            // Two of them on one screen would interpolate each other's pictures. The ordinary app knows nothing of the beta, so the beta gives way.
+            lookedAt = SystemClock.elapsedRealtime();
+            final boolean other = signal("fg_live", 0) > 0;
+            if (other) message = YIELD;
+            else if (message.equals(YIELD)) message = "";
+            if (other) {
+                if (slot.active != null) kill();
+                return;
+            }
+        }
         away = want ? 0 : away + 1;  // a game may lose the front for a moment
         if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
@@ -577,7 +596,7 @@ public class Broker extends Binder {
 
     void start(int w, int h) throws Exception {
         final String dir = pack == null ? DIR : DIR + "/trial";
-        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", PKG + ".Engine", dir, "" + w, "" + h).redirectErrorStream(true);
+        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=" + Which.LIVE, Which.CODE + ".Engine", dir, "" + w, "" + h).redirectErrorStream(true);
         p.environment().put("CLASSPATH", pack == null ? apk : dir + "/" + Pack.ENGINE);
         p.environment().put("FG_CHOSEN", chosen);
         p.environment().put("FG_FPS", "1");
@@ -787,7 +806,7 @@ public class Broker extends Binder {
             if (l != null) {
                 final String n = l.substring(8);
                 System.out.println("updated, restarting");
-                new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=fg_broker " + PKG + ".Broker " + Starter.quoted(n)
+                new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=" + Which.BROKER + " " + Which.CODE + ".Broker " + Starter.quoted(n)
                         + " </dev/null >>" + DIR + ".log 2>&1 &").start().waitFor();
             } else {
                 empty(new File(DIR, "trial"));

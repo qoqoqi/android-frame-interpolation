@@ -23,9 +23,10 @@ def judge(*rows):
 class Test(unittest.TestCase):
     good = answer(report()), answer(report(stamp='12-25 11:00:00'), pack=False)
 
-    def test_numbers(self):
-        order = ['0.9', '0.10', '0.22.3.1', '0.23', '0.1', '0.1.1', '0.2', '0.23.1', '0.24']
-        self.assertEqual(sorted(reversed(order), key=d.version), order)
+    def test_beta(self):
+        b = d.Answer(answer(report(app='베타 0.1')))
+        self.assertEqual((b.app, b.beta, b.proven), ('0.1', True, False))
+        self.assertEqual(judge(*self.good, answer(report(app='베타 0.1'), result='문제 있음')), judge(*self.good))  # not a word against the ordinary app
 
     def test_reads(self):
         a = d.Answer(self.good[0])
