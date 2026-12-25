@@ -63,11 +63,14 @@ Automatic connection makes the device ask for permission.
 - A 120 Hz screen to see 60 fps games at 120 fps
 
 ### Devices tested
-| Device | Android | Version tested |
-|---|---|---|
-| Retroid Pocket Duo | 16 | 0.22 |
-| Retroid Pocket Nova | 13 | 0.20.1 beta |
-| Lenovo tablet TB324ZC | 16 | a test build just before 0.9 (nothing later) |
+| Device | Android | Interpolation checked with | 0.23.3 |
+|---|---|---|---|
+| Retroid Pocket Duo | 16 | a test build of 0.22.1 with one fix added | installs and connects |
+| Retroid Pocket Nova | 13 | a test build of 0.22.2 with one fix added | installs and connects |
+| Lenovo tablet TB324ZC | 16 | 0.23.1 | installs and connects, holds 120 Hz |
+| AYN Odin3 | 15 | not checked by me | installs and connects |
+
+Interpolation was mostly checked with test patterns and test apps. Recent versions have not had long runs in real games.
 
 All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been tested. Devices confirmed by users are listed in the [Korean README](README.md#사용자가-확인한-기기). [Tell me about yours](#feedback-and-problems).
 
