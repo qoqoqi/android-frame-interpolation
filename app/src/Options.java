@@ -74,6 +74,16 @@ final class Options {
         return small ? Plan.smaller(w, h) : new int[]{w, h};
     }
 
+    /**
+     * Whether the interpolation may change to the light plan by itself while the chosen one is too much (live/ease.hpp). The light
+     * plan is the original method's, without HUD protection: with the new method or HUD protection a change to it would take
+     * away what was chosen, mid-game and unseen (a Y700 report: the new method on, the session in the light plan). The new
+     * method costs less than the original one anyway.
+     */
+    boolean eases() {
+        return !light && !fine && !hud;
+    }
+
     byte[] plan(int w, int h) {
         return fine ? Plan.fine(w, h) : Plan.build(w, h, light, hud, save);
     }
