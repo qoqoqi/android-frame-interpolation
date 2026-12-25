@@ -32,6 +32,7 @@ final class Pin {
         java.util.Arrays.fill(falls, 0);
         pause = pause == 0 ? PAUSE : Math.min(2 * pause, 8 * PAUSE);
         until = t + pause;
+        left = 0;
         return true;
     }
 
