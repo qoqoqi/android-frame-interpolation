@@ -173,7 +173,18 @@ class Rate extends DisplayOverride {
     }
 
     @Override boolean set(Object specs) throws Throwable {
-        return (boolean) SurfaceControl.class.getMethod("setDesiredDisplayModeSpecs", IBinder.class, specs.getClass()).invoke(null, token, specs);
+        final java.lang.reflect.Method old;
+        try {
+            old = SurfaceControl.class.getMethod("setDesiredDisplayModeSpecs", IBinder.class, specs.getClass());
+        } catch (NoSuchMethodException e) {
+            // Android 17: one call for several displays. The specs name the display, and the first argument is only a mark by which
+            // a transaction can wait for the change; the system, too, sends a new one that nothing waits for.
+            Object list = java.lang.reflect.Array.newInstance(specs.getClass(), 1);
+            java.lang.reflect.Array.set(list, 0, specs);
+            specs.getClass().getField("displayToken").set(specs, token);
+            return (boolean) SurfaceControl.class.getMethod("setDesiredDisplayModeSpecs", IBinder.class, list.getClass()).invoke(null, new android.os.Binder(), list);
+        }
+        return (boolean) old.invoke(null, token, specs);
     }
 
     private static Object[] modes(Object info) throws Throwable {

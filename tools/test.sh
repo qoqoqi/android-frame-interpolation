@@ -172,6 +172,7 @@ public class DisplayManagerGlobal {
 }''',
  'android/os/Build.java': r'''package android.os; public class Build { public static class VERSION { public static final int SDK_INT = 33; } }''',
  'android/os/IBinder.java': r'''package android.os; public interface IBinder {}''',
+ 'android/os/Binder.java': r'''package android.os; public class Binder implements IBinder {}''',
  'android/view/SurfaceControl.java': r'''package android.view;
 import android.os.IBinder;
 public class SurfaceControl {
@@ -200,6 +201,51 @@ for name, body in stubs.items():
 PY
 javac -encoding UTF-8 --release 11 -d out/test/rate-classes $(find out/test/rate-stubs -name '*.java') app/src/DisplayOverride.java app/src/ServerJars.java app/src/Rate.java app/test/stand-ins/RateTest.java
 java -cp out/test/rate-classes local.fg.control.RateTest
+
+# The same against Android 17's shape, where the setter takes a list and the specs name their display.
+rm -rf out/test/rate17-classes out/test/rate17-stubs
+python3 - <<'PY'
+from pathlib import Path
+old = Path('out/test/rate-stubs')
+stubs = {f: (old / f).read_text('utf-8') for f in ('android/hardware/display/DisplayManagerGlobal.java', 'android/os/IBinder.java')}
+stubs['android/os/Build.java'] = 'package android.os; public class Build { public static class VERSION { public static final int SDK_INT = 37; } }'
+stubs['android/os/Binder.java'] = 'package android.os; public class Binder implements IBinder {}'
+stubs['local/fg/control/ServerJars.java'] = r"""package local.fg.control;
+class ServerJars {
+  static String note = "";
+  static Boolean known() { return true; }
+  static Class<?> load() { return Control.class; }
+  public static class Control { public static android.os.IBinder getPhysicalDisplayToken(long id) { return android.view.SurfaceControl.token; } }
+}"""
+stubs['android/view/SurfaceControl.java'] = r"""package android.view;
+import android.os.*;
+public class SurfaceControl {
+  public static class Mode { public int id, width = 1680, height = 2520, group; public float peakRefreshRate; public Mode(int id, float r) { this.id = id; peakRefreshRate = r; } }
+  public static class Info { public int activeDisplayModeId; public float renderFrameRate = 1000; public Mode[] supportedDisplayModes; }
+  public static class Range { public float min, max; void copy(Range o) { min = o.min; max = o.max; } boolean same(Range o) { return min == o.min && max == o.max; } public String toString() { return min + "-" + max; } }
+  public static class Ranges { public final Range physical = new Range(), render = new Range(); void copy(Ranges o) { physical.copy(o.physical); render.copy(o.render); } boolean same(Ranges o) { return physical.same(o.physical) && render.same(o.render); } }
+  public static class Specs { public IBinder displayToken; public int defaultMode; public final Ranges primaryRanges = new Ranges(), appRequestRanges = new Ranges();
+    public Specs() {}
+    public Specs(Specs o) { displayToken = o.displayToken; defaultMode = o.defaultMode; primaryRanges.copy(o.primaryRanges); appRequestRanges.copy(o.appRequestRanges); }
+    @Override public boolean equals(Object x) { if (!(x instanceof Specs)) return false; Specs o = (Specs) x; return displayToken == o.displayToken && defaultMode == o.defaultMode && primaryRanges.same(o.primaryRanges) && appRequestRanges.same(o.appRequestRanges); }
+    @Override public int hashCode() { return 0; }
+    @Override public String toString() { return "mode " + defaultMode + " primary " + primaryRanges.physical + " app " + appRequestRanges.physical; } }
+  public static Info info = new Info();
+  public static Specs specs;
+  public static IBinder token = new Binder(), applied;
+  public static Info getDynamicDisplayInfo(long id) { return info; }
+  public static Specs getDesiredDisplayModeSpecs(IBinder t) { Specs s = new Specs(specs); s.displayToken = t; return s; }
+  public static boolean setDesiredDisplayModeSpecs(IBinder apply, Specs[] all) {
+    if (apply == null || all.length != 1 || all[0].displayToken != token) throw new IllegalArgumentException("display named wrongly");
+    applied = apply; specs = new Specs(all[0]); info.activeDisplayModeId = specs.defaultMode; return true; }
+}"""
+for name, body in stubs.items():
+    p = Path('out/test/rate17-stubs') / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(body + '\n')
+PY
+javac -encoding UTF-8 --release 11 -d out/test/rate17-classes $(find out/test/rate17-stubs -name '*.java') app/src/DisplayOverride.java app/src/Rate.java app/test/stand-ins/Rate17Test.java
+java -cp out/test/rate17-classes local.fg.control.Rate17Test
 echo "== update"
 # Update.java needs android.jar to compile, which this script must not require. Its pure logic
 # (version parsing/comparison) is what UpdateTest checks, so compile it against
