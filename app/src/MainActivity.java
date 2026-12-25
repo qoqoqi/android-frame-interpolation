@@ -376,6 +376,7 @@ public class MainActivity extends Activity {
         labOff.setTextColor(Ui.WARN);
         experiment(in, "fine", t("새 보간 방식", "New method"), t("움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 끄는 편이 나을 수 있습니다.", "Keeps the outlines of moving objects and fixed text cleaner and uses a little less GPU. Very thin objects or repeating patterns may look better with it off."));
         experiment(in, "more", t("30fps 게임을 120fps로", "30 fps games to 120 fps"), t("30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 새 보간 방식과 간격 고르게가 필요해서 함께 켜집니다.", "Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs the New method and Even spacing, which are turned on with it."));
+        experiment(in, "pause30", t("30fps 장면에서 보간 멈춤", "Pause in 30 fps scenes"), t("게임 안 컷신처럼 30fps 이하로 나오는 장면에서는 보간을 잠시 멈추고, 빨라지면 다시 보간합니다. 멈추기까지 약 1초가 걸립니다. 처음부터 30fps인 게임은 계속 멈춰 있으니, 그런 게임에서는 끄세요.", "Pauses interpolation in scenes that run at 30 fps or less, such as in-game cutscenes, and goes on when the game is faster again. It takes about a second to pause. A game that always runs at 30 fps stays paused, so turn this off for it."));
         experiment(in, "small", t("해상도 줄여 처리", "Reduced size"), t("화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.", "Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double."));
         experiment(in, "hud", t("HUD 보호", "HUD protection"), t("고정된 글자와 HUD의 찢어짐을 줄입니다. GPU를 조금 더 씁니다. 새 보간 방식에는 비슷한 기능이 들어 있어 함께 쓸 수 없습니다.", "Reduces tearing of fixed text and HUD. Uses a little more GPU. The New method has something similar built in, so the two cannot be used together."));
         leave = Ui.button(this, in, t("실험 기능 모두 끄기", "Turn all of these off"), false);
@@ -649,6 +650,7 @@ public class MainActivity extends Activity {
             final boolean rest = Link.number(stat, "rest") == 1;
             frames.set(true, !rest);
             if (rest) say(t("쉬는 중", "Resting"), t("화면이 이미 부드러워서 보간하지 않습니다.", "The picture is already smooth, so nothing is added.") + hot, Ui.TEXT);
+            else if (Link.number(stat, "paused") == 1) say(t("잠시 멈춤", "Paused"), t("30fps 장면이라 보간하지 않습니다.", "A 30 fps scene, so nothing is added.") + hot, Ui.TEXT);
             else if (in >= 10) say(String.format(Locale.ROOT, "%.0f → %.0f fps", in, out), String.format(Locale.ROOT, t("보간 중. 화면 지연 %.0f ms, 늦은 프레임 %.1f%%", "Interpolating. Latency %.0f ms, late frames %.1f%%"),
                     Link.number(stat, "stamp_to_real_ms"), Link.number(stat, "late")) + hot, Ui.ACCENT);
             else say(t("켜짐", "On"), t("화면이 움직이면 보간합니다.", "Interpolates when the picture moves.") + hot, Ui.ACCENT);
@@ -661,8 +663,8 @@ public class MainActivity extends Activity {
         // lab
         final Options now = Link.options();
         final boolean low = now.lead.equals("low");
-        for (Map.Entry<String, Switch> e : lab.entrySet()) Ui.counts(e.getValue(), e.getKey().equals("small") || !now.light && !(low && e.getKey().equals("more")));
-        final String off = now.light ? t("화질의 가벼운 처리가 켜져 있어 해상도 줄여 처리만 적용됩니다.", "Light processing is on under Picture, so only Reduced size works.") : low ? t("저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다.", "In Low latency mode, 30 fps games are not brought to 120 fps.")
+        for (Map.Entry<String, Switch> e : lab.entrySet()) Ui.counts(e.getValue(), e.getKey().equals("small") || e.getKey().equals("pause30") || !now.light && !(low && e.getKey().equals("more")));
+        final String off = now.light ? t("화질의 가벼운 처리가 켜져 있어 해상도 줄여 처리와 30fps 장면에서 보간 멈춤만 적용됩니다.", "Light processing is on under Picture, so only Reduced size and Pause in 30 fps scenes work.") : low ? t("저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다.", "In Low latency mode, 30 fps games are not brought to 120 fps.")
                 : now.fine && !now.even && Link.chosen("more") ? t("화질의 간격 고르게가 꺼져 있어 30fps 게임을 120fps로 만들지 않습니다.", "Even spacing is off under Picture, so 30 fps games are not brought to 120 fps.") : "";
         Ui.say(labOff, off);
         Ui.show(labOff, !off.isEmpty());

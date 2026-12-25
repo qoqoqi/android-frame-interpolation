@@ -15,14 +15,14 @@ import java.util.function.Predicate;
  */
 final class Options {
     /** The names of the choices, in the preferences and on the way to the broker. */
-    static final String[] KEYS = {"light", "small", "fine", "hud", "more", "even", "bar", "ease"};
+    static final String[] KEYS = {"light", "small", "fine", "hud", "more", "pause30", "even", "bar", "ease"};
     /** The ones still being tried, all off at first. */
-    static final String[] LAB = {"small", "fine", "hud", "more"};
+    static final String[] LAB = {"small", "fine", "hud", "more", "pause30"};
     private static final Set<String> ON = Set.of("even", "bar", "ease");
 
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
-    final boolean light, small, fine, hud, more, even, bar, ease;
+    final boolean light, small, fine, hud, more, pause30, even, bar, ease;
 
     Options(String lead, Predicate<String> chosen) {
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
@@ -32,6 +32,7 @@ final class Options {
         fine = chosen.test("fine") && !light;
         hud = chosen.test("hud") && !light && !fine;
         more = chosen.test("more") && fine && even && !this.lead.equals("low");
+        pause30 = chosen.test("pause30") && !more;
         bar = chosen.test("bar");
         ease = chosen.test("ease");
     }
@@ -54,6 +55,9 @@ final class Options {
         } else if (!on && key.equals("even")) {
             e.put("more", false);
         }
+        // one adds pictures to 30 fps games, the other takes them away
+        if (on && key.equals("more")) e.put("pause30", false);
+        if (on && key.equals("pause30")) e.put("more", false);
         e.put(key, on);
         e.entrySet().removeIf(x -> chosen.test(x.getKey()) == x.getValue());
         return e;
@@ -90,12 +94,13 @@ final class Options {
         if (!even) e.put("FG_UNEVEN", "1");
         if (!bar) e.put("FG_KEEPBAR", "1");
         if (more) e.put("FG_MORE", "1");
+        if (pause30) e.put("FG_PAUSE30", "1");
         return e;
     }
 
     /** Whether a running interpolation can go on with these. */
     boolean same(Options o) {
-        return lead.equals(o.lead) && light == o.light && small == o.small && fine == o.fine && hud == o.hud && more == o.more
+        return lead.equals(o.lead) && light == o.light && small == o.small && fine == o.fine && hud == o.hud && more == o.more && pause30 == o.pause30
                 && even == o.even && bar == o.bar && eases() == o.eases();
     }
 }
