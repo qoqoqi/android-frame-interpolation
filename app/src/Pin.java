@@ -14,7 +14,10 @@ final class Pin {
     private int slow, fast;
     private boolean on;
 
-    /** One "FPS" line. Lines while the picture goes through as it is (" rest") and menus or still pictures say nothing. */
+    /**
+     * One "FPS" line. Menus and still pictures say nothing. While the picture goes through as it is (" rest") only a fast game
+     * counts: pinned at 120 Hz, a game above about 86 fps is never seen in any other way. A slow rate at rest is the screen's own.
+     */
     void rate(String line) {
         final String[] f = line.split(" ");
         final int in;
@@ -24,7 +27,7 @@ final class Pin {
         } catch (NumberFormatException e) {
             return;
         }
-        if (f.length > 3 || in < 15) return;
+        if (in < 15 || f.length > 3 && in < FAST) return;
         if (in <= SLOW) {
             fast = 0;
             if (++slow >= START) on = true;

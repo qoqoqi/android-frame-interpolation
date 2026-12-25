@@ -19,10 +19,10 @@ public class PinTest {
 
         // a menu, a still picture or a pause changes nothing
         feed(p, "FPS 5 5", 10);
-        feed(p, "FPS 165 165 rest", 10);
+        feed(p, "FPS 60 60 rest", 10);
         feed(p, "FPS x y", 3);
         feed(p, "STAT rest=0", 3);
-        check(p.wanted(), "still pictures and rest lines say nothing");
+        check(p.wanted(), "still pictures and a slow rate at rest say nothing");
 
         // between the limits: whatever was decided stays
         feed(p, "FPS 70 120", 20);
@@ -42,6 +42,17 @@ public class PinTest {
         check(p.wanted(), "a 60 fps game asks for it");
         p.reset();
         check(!p.wanted(), "a new interpolation starts without it");
+
+        // a 60 fps menu, then a game so fast that the interpolation rests: only rest lines come from then on
+        p = new Pin();
+        feed(p, "FPS 60 120", 5);
+        check(p.wanted(), "the menu asks for it");
+        feed(p, "FPS 120 120 rest", 2);
+        check(p.wanted(), "two fast seconds at rest are not enough");
+        p.rate("FPS 120 120 rest");
+        check(!p.wanted(), "a fast game at rest ends it");
+        feed(p, "FPS 60 60 rest", 10);
+        check(!p.wanted(), "the rate of a 60 Hz screen does not ask for it");
 
         // a 90 fps game never asks
         p = new Pin();
