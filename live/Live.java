@@ -203,8 +203,8 @@ public class Live {
         final float r = small ? h * 0.3f : Math.min(12 * dp, h / 2f);
         for (int y = 0; y < h; ++y)  // a box of 0xD90E1514, its corners smoothed with 4 x 4 samples
             for (int x = 0; x < w; ++x) {
-                int inside = 0;
-                for (int k = 0; k < 16; ++k) {
+                int inside = 16;
+                if ((x < r || x + 1 > w - r) && (y < r || y + 1 > h - r)) for (int k = inside = 0; k < 16; ++k) {
                     final float sx = x + (k % 4 + 0.5f) / 4, sy = y + (k / 4 + 0.5f) / 4;
                     final float dx = Math.max(0, Math.max(r - sx, sx - (w - r))), dy = Math.max(0, Math.max(r - sy, sy - (h - r)));
                     if (dx * dx + dy * dy <= r * r) ++inside;
@@ -217,10 +217,12 @@ public class Live {
             final int x = (w - (width("\u2022" + n) - 1) * cell) / 2, base = (h + 7 * cell) / 2;
             text(c, w, h, n, text(c, w, h, "\u2022", x, base, cell, on ? TEAL : DIM), base, cell, on ? TEAL : GREY);
         } else {
-            final int big = Math.max(1, Math.round(2.5f * dp)), less = Math.max(1, Math.round(1.4f * dp)), left = Math.round(12 * dp);
-            final int x = text(c, w, h, out, left, Math.round(27 * dp), big, TEAL);
-            text(c, w, h, "fps", x + Math.round(2 * dp), Math.round(27 * dp), less, TEAL);
-            text(c, w, h, "\uc6d0\ubcf8 " + in, left, Math.round(44 * dp), less, GREY);
+            // whole pixels to a dot, never larger than meant, and the second line clear of the first however they round
+            final int big = Math.max(1, (int) (2.5f * dp)), less = Math.max(1, (int) (1.4f * dp)), left = Math.round(12 * dp);
+            final int first = Math.round(27 * dp), second = Math.max(Math.round(44 * dp), first + 1 + 9 * less);
+            final int x = text(c, w, h, out, left, first, big, TEAL);
+            text(c, w, h, "fps", x + Math.round(2 * dp), first, less, TEAL);
+            text(c, w, h, "\uc6d0\ubcf8 " + in, left, second, less, GREY);
         }
         px.clear();
         for (int v : c) {
