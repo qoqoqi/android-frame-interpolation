@@ -212,6 +212,11 @@ final class Link {
         return prefs.getBoolean("fps", true);
     }
 
+    /** The frame rate window shows only the rate and whether it interpolates. */
+    static boolean fpsSmall() {
+        return prefs.getBoolean("fpsSmall", false);
+    }
+
     static void set(String key, boolean v) {
         SharedPreferences.Editor editor = prefs.edit().putBoolean(key, v);
         if (v && key.equals("stable")) editor.putBoolean("lowLatency", false);
@@ -241,6 +246,7 @@ final class Link {
         b.putString("lead", options().lead);
         for (String key : Options.KEYS) b.putBoolean(key, chosen(key));
         b.putBoolean("fps", fps());
+        b.putBoolean("fpsSmall", fpsSmall());
         b.putBoolean("hold", hold());
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));

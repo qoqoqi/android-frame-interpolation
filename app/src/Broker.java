@@ -50,7 +50,9 @@ public class Broker extends Binder {
     // wanted
     int mode = OFF;
     Options options = new Options("auto", Options::initial);
-    boolean fps, hold;
+    boolean fps, fpsSmall, hold;
+    boolean resting;  // the last rate came while nothing was interpolated
+    boolean handleSmall;
     final Rate screen = new Rate();
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
@@ -273,6 +275,7 @@ public class Broker extends Binder {
         options = now;
         mode = b.getInt("mode");
         fps = b.getBoolean("fps");
+        fpsSmall = b.getBoolean("fpsSmall");
         if (hold && !b.getBoolean("hold")) resetRate();
         hold = b.getBoolean("hold");
         final IBinder h = b.getBinder("handle");
@@ -375,9 +378,10 @@ public class Broker extends Binder {
     // The frame rate window is there while the interpolation runs: the app takes the touches, the interpolation draws.
     void hud() {
         final boolean want = fps && slot.active != null;
-        if (handleW != (want ? childW : 0) || handleH != (want ? childH : 0)) {
+        if (handleW != (want ? childW : 0) || handleH != (want ? childH : 0) || handleSmall != fpsSmall) {
             handleW = want ? childW : 0;
             handleH = want ? childH : 0;
+            handleSmall = fpsSmall;
             place = "";
             tell("HUD off");
             if (handle != null) {
@@ -385,6 +389,7 @@ public class Broker extends Binder {
                 try {
                     p.writeInt(handleW);
                     p.writeInt(handleH);
+                    p.writeInt(fpsSmall ? 1 : 0);
                     handle.transact(want ? Handle.SHOW : Handle.HIDE, p, null, FLAG_ONEWAY);
                 } catch (android.os.RemoteException e) {  // the app is gone, and its window with it
                     handle = null;
@@ -393,7 +398,8 @@ public class Broker extends Binder {
                 }
             }
         }
-        if (want && !place.isEmpty()) tell("HUD " + place + " " + (rate.isEmpty() ? "– –" : rate.substring(4)));
+        if (want && !place.isEmpty())
+            tell("HUD " + place + " " + (rate.isEmpty() ? "– – none" : rate.substring(4) + (resting ? " rest" : " on")) + (fpsSmall ? " small" : " full"));
     }
 
     /**
@@ -516,6 +522,7 @@ public class Broker extends Binder {
                                 stat = line;
                                 session.stat(line);
                             } else {
+                                resting = line.endsWith(" rest");
                                 rate = line.replace(" rest", "");
                                 session.rate(line);
                                 hud();

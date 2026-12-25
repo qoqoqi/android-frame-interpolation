@@ -313,6 +313,7 @@ public class MainActivity extends Activity {
 
         Ui.section(this, in, t("게임하는 동안", "While you play"));
         toggle(in, t("프레임 표시창", "Frame rate window"), t("보간된 초당 프레임 수를 게임 위에 보여 줍니다. 끌어서 옮길 수 있습니다.", "Shows the interpolated frames per second on top of the game. Drag it to move it."), "fps", Link.fps());
+        toggle(in, t("간단 표기", "Compact"), t("프레임 표시창을 작게 줄여 지금 화면의 fps와 보간 여부만 보여 줍니다. 앞의 점이 청록색이면 보간 중, 회색이면 보간하지 않는 중입니다.", "Makes the frame rate window small: only the frames per second on screen and whether it interpolates. A teal dot in front means interpolating, a grey one means not."), "fpsSmall", Link.fpsSmall());
         toggle(in, t("120Hz 유지", "Keep 120 Hz"), t("시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 120Hz를 지키지만 더 뜨거울 수 있습니다.", "When the system holds the screen at 60 Hz, 60 fps games are not interpolated. This keeps 120 Hz, but the device may get hotter."), "hold", Link.hold());
     }
 
