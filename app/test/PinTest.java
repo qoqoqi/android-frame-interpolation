@@ -96,6 +96,20 @@ public class PinTest {
         check(!p.fell(), "a 24 fps video does not fill a 48 Hz screen");
         check(Pin.fills(43, 60) && !Pin.fills(42, 60) && !Pin.fills(30, 60) && Pin.fills(24, 24) && !Pin.fills(5, 5) && !Pin.fills(120, 120), "where the limit is");
 
+        // kept at 120 Hz, but the device goes back and forth every second: never two seconds in a row
+        p = new Pin();
+        feed(p, "FPS 60 120", 3);
+        for (int k = 0; k < 10; ++k) p.screen(k % 2 == 0 ? 60 : 120);
+        check(!p.fell(), "without knowing that it was kept, that is not seen");
+        p.kept(120);
+        check(!p.fell(), "kept as asked");
+        p.kept(60);
+        check(p.fell() && p.wanted(), "left once although it was kept");
+        p = new Pin();
+        feed(p, "FPS 24 48", 3);
+        p.kept(50);
+        check(!p.fell(), "a 24 fps video at 50 Hz still has room");
+
         // a 90 fps game never asks
         p = new Pin();
         feed(p, "FPS 90 90", 100);

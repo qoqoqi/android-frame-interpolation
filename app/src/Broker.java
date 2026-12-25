@@ -438,9 +438,12 @@ public class Broker extends Binder {
             if (!hot && !held && pinning && pin.wanted()) pins = screen.pin(pin.fell());
             if (!hot && !held && !pins) screen.cool();
             if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
+            final boolean before = pinned && pins, fell = pin.fell();
             pinned = pins;
             final float now = screen.now();
-            pin.screen(hot && !held ? 0 : now);  // held and still at 60 Hz: an app in front asks for it
+            if (before) pin.kept(now);
+            else pin.screen(hot && !held ? 0 : now);  // held and still at 60 Hz: an app in front asks for it
+            if (!fell && pin.fell()) System.out.println("screen: at " + now + " Hz with a game at " + rate + ", apps may not ask for less from now on");
             heat = !hot ? 0 : held ? 2 : now < 61 ? 1 : 0;
             final String[] in = rate.split(" ");
             if (hold && !held && !pins && in.length > 1 && Pin.fills(Integer.parseInt(in[1]), now)) full = true;  // from the next second on
