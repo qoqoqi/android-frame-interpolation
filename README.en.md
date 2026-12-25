@@ -4,7 +4,7 @@
 
 An app that makes new frames between the frames on the screen of an Android device, without root. A 30 fps game is shown at 60 fps, a 60 fps game at 120 fps. It also works for video, such as YouTube.
 
-This is one person's project. The current version is **0.22.2**. It is not guaranteed to work on every device.
+This is one person's project. The current version is **0.23**. It is not guaranteed to work on every device.
 
 > [!IMPORTANT]
 > **If you try it, please send feedback.** I only have a few devices to test on, so your reports are the only way to know whether it works on others.
@@ -80,7 +80,7 @@ All of these are Snapdragon (Adreno) devices. GPUs of other makers have not been
 |---|---|---|
 | Outlines of moving objects break up | **새 보간 방식** (New method, since 0.21) | Also took 25 to 30 % less GPU time for interpolation with test patterns. Better left off where the same pattern repeats, such as wire mesh or tiles. [Details](docs/QUALITY_SEARCH.md) (Korean) |
 | You want a 30 fps game at 120 fps | **30fps 게임을 120fps로** (30 fps games to 120 fps, since 0.22) | Turns the new method and even spacing on as well. Controls respond about 8 ms later. |
-| You want interpolation to use less GPU | **VRS로 그리기** (Draw with VRS) and **움직임 탐색 줄이기** (Shorter motion search). In 0.20 and 0.21 both are one switch, GPU 절약 | With both on, GPU time fell by 15 to 19 % with test patterns. Neither is used together with the new method. Outlines of fast objects may get a little rougher. [Details](docs/GPU_SAVER.md) (Korean) |
+| You want interpolation to use less GPU | **새 보간 방식** (New method); if it is still too heavy, **가벼운 처리** (Light processing) on the picture page | **VRS로 그리기** (Draw with VRS) and **움직임 탐색 줄이기** (Shorter motion search) were removed in 0.23: the new method is lighter and looks better. |
 | The frame rate does not double on a device with a large screen | **해상도 줄여 처리** (Reduced size, since 0.22) | The picture gets a little softer and the GPU load drops. Not yet checked on a tablet. |
 | Fixed HUD or text looks torn | **HUD 보호** (HUD protection, since 0.18.5) | May flicker in some games. Took about 0.23 ms more GPU time per frame on the Duo. The new method has something similar built in, so the two are not used together. |
 
@@ -98,7 +98,7 @@ Both compare two frames in a row, find where things moved and make the picture i
 | Finding motion | By brightness | By colour as well; searches small pictures, then picks the values that fit best |
 | Better at | Repeating patterns such as wire mesh or tiles | Outlines of moving objects, fixed text and HUD |
 | Weaker at | Outlines break up and look doubled more often | Repeating patterns. Misses a scene change a little more often |
-| Works together with | HUD protection, Draw with VRS, Shorter motion search | 30 fps games to 120 fps |
+| Works together with | HUD protection | 30 fps games to 120 fps |
 | Picture quality (PSNR, higher is better) | 28.2 dB | 29.2 dB |
 | GPU time for one interpolation | Duo 4.34 ms, Nova 2.80 ms | Duo 3.03 ms, Nova 2.11 ms |
 

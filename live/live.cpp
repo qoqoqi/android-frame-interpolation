@@ -57,7 +57,6 @@ struct Live : Engine {
     std::function<ANativeWindow*(bool)> latencySurface;
     Pace pace;            // its lead: refreshes between the capture timestamp and the first frame made from it
     const bool noRest = std::getenv("FG_NOREST");
-    const bool quiet = std::getenv("FG_NOMARKS");  // no white squares
     const bool fps = std::getenv("FG_FPS");  // one line per second: frames in and out
     int fpsIn = 0, fpsOut = 0;
     int64_t fpsStart = 0;
@@ -112,20 +111,18 @@ struct Live : Engine {
 
     // What the window would show, as RGBA in a buffer.
     Img offImg{0, 0, 0};
-    VkFramebuffer offFb = VK_NULL_HANDLE, offCoarse = VK_NULL_HANDLE;
+    VkFramebuffer offFb = VK_NULL_HANDLE;
     void picture(bool interp, VkBuffer to, VkDeviceSize at) {
         if (!offFb) {
             offImg.w = W, offImg.h = H;
             image(offImg, true);
             offFb = framebuffer(offImg.im, uint32_t(W), uint32_t(H));
-            if (coarse) offCoarse = framebuffer(offImg.im, uint32_t(W), uint32_t(H), true);
         }
         Frame& f = ring[head];
         reap(f);
-        marks = 0;
         motion(f, nullptr, false);
         f.timed = interp;
-        draw(f, 0, offFb, offCoarse);
+        draw(f, 0, offFb);
         const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         VK(vkBeginCommandBuffer(ccb, &bi));
         const VkBufferImageCopy c{at, 0, 0, LAY, {0, 0, 0}, {uint32_t(W), uint32_t(H), 1}};
@@ -255,7 +252,7 @@ struct Live : Engine {
     uint8_t* hudMap = nullptr;
     VkDescriptorSet hudSet;
     VkPipelineLayout hudPl = VK_NULL_HANDLE;
-    VkPipeline hudPipe[2]{};
+    VkPipeline hudPipe = VK_NULL_HANDLE;
 
     void initHud() {
         const VkDescriptorSetLayoutBinding b{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -284,8 +281,7 @@ struct Live : Engine {
         w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         w.pBufferInfo = &bi;
         vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
-        hudPipe[0] = drawing("hud.spv", false, hudPl);
-        if (coarse) hudPipe[1] = drawing("hud.spv", true, hudPl);
+        hudPipe = drawing("hud.spv", hudPl);
         hudMap = static_cast<uint8_t*>(map);
     }
 
@@ -298,7 +294,7 @@ struct Live : Engine {
         hud = {x, y, w, h, slot};
     }
 
-    void above(VkCommandBuffer cb, bool tiles) override {
+    void above(VkCommandBuffer cb) override {
         Hud u;
         {
             const std::lock_guard<std::mutex> g(hudLock);
@@ -314,7 +310,7 @@ struct Live : Engine {
         const int right = turn == 1 ? -u.w : turn == 2 ? -1 : turn == 3 ? u.w : 1, down = turn == 1 ? 1 : turn == 2 ? -u.w : turn == 3 ? -1 : u.w;
         const int32_t pc[4] = {u.slot * HUD_MAX + (py - u.y) * u.w + px - u.x, right, down, 0};
         vkCmdSetScissor(cb, 0, 1, &cut);
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe[tiles]);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPl, 0, 1, &hudSet, 0, nullptr);
         vkCmdPushConstants(cb, hudPl, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, pc);
         vkCmdDraw(cb, 3, 1, 0, 0);
@@ -671,10 +667,10 @@ struct Live : Engine {
         const double el = double(now() - windowStart) / 1e9;
         if (el < 5) return;
         std::printf("STAT rest=%d light=%d eased=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
-                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d coarse=%d\n",
+                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d\n",
                     int(rest.state != Rest::WORK), id, eased, pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
                     pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp), worse,
-                    int(immediate), fifoFrames, fifoGaps, fifoMisses, int(!fbCoarse.empty() && fits(*synth)));
+                    int(immediate), fifoFrames, fifoGaps, fifoMisses);
         std::fflush(stdout);
         clear();
     }
@@ -796,7 +792,6 @@ struct Live : Engine {
                     // the screen stands still, but not the frame rate window: the same picture again
                     target = now() + 2 * r;
                     pairSpan = 0, dense = false, real = true;
-                    marks = quiet ? 0 : 1;
                     show(false);
                     shots.erase(pid - 1);  // says nothing about the pace
                 }
@@ -872,7 +867,6 @@ struct Live : Engine {
                 real = false;
                 const bool ready = held && heldCur == cur;
                 cur ^= 1;
-                marks = quiet ? 0 : 2;
                 if (ready) {
                     held = false;
                     draw(ring[RING], heldIdx);
@@ -911,7 +905,6 @@ struct Live : Engine {
                 continue;
             }
             if (!record.empty()) keepFrame(diff > cells() / 100 * 45 && gap <= 6);
-            marks = quiet ? 0 : interp ? 2 : 1;
             const bool skipping = !early && (leave || (!immediate && interp && gap < 4 && snap(target) < lastDue + r * 3 / 4));
             if (early) {
                 ++made;
@@ -987,7 +980,6 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     if (const char* e = std::getenv("FG_RECORD")) live.record = e;
     live.direct = true;
     live.even.on = !std::getenv("FG_UNEVEN");
-    live.coarse = std::getenv("FG_COARSE");
     live.images = 6;  // a frame can be sent five refreshes ahead
     live.turns = !std::getenv("FG_NOTURN");
     live.init();

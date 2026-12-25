@@ -365,7 +365,6 @@ public class MainActivity extends Activity {
         toggle(in, t("밀릴 때만 가벼운 처리", "Light processing when needed"), t("프레임이 밀릴 때만 잠시 가벼운 처리로 바꿉니다. 그동안에는 새 보간 방식과 HUD 보호가 적용되지 않습니다. 그 화질을 계속 유지하려면 꺼 두세요.", "Changes to light processing for a while, only when frames fall behind. The new method and HUD protection do not apply during that time. Turn this off to always keep their picture."), "ease", Link.chosen("ease"));
         Ui.section(this, in, t("화면", "Screen"));
         toggle(in, t("제스처 바 숨기기", "Hide the gesture bar"), t("보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "Hides the gesture bar at the bottom while interpolating, so that frames are not shown late. If the wallpaper is black when you return home from a game, try turning this off."), "bar", Link.chosen("bar"));
-        toggle(in, t("동작 표시", "Activity marks"), t("왼쪽 위에 흰 네모를 보여 줍니다. 2개는 보간 중, 1개는 원본 그대로입니다.", "Shows white squares at the top left. Two mean interpolating, one means the original picture."), "marks", Link.chosen("marks"));
     }
 
     // ---- lab: what is still being tried ----
@@ -377,9 +376,7 @@ public class MainActivity extends Activity {
         labOff.setTextColor(Ui.WARN);
         experiment(in, "fine", t("새 보간 방식", "New method"), t("움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 끄는 편이 나을 수 있습니다.", "Keeps the outlines of moving objects and fixed text cleaner and uses a little less GPU. Very thin objects or repeating patterns may look better with it off."));
         experiment(in, "more", t("30fps 게임을 120fps로", "30 fps games to 120 fps"), t("30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 새 보간 방식과 간격 고르게가 필요해서 함께 켜집니다.", "Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs the New method and Even spacing, which are turned on with it."));
-        experiment(in, "vrs", t("VRS로 그리기", "Draw with VRS"), t("고운 무늬가 없는 곳은 픽셀 몇 개를 한 번에 그려 GPU를 덜 씁니다. VRS를 지원하지 않는 기기에서는 달라지지 않습니다. 새 보간 방식에서는 이득이 없어 함께 켜지지 않습니다.", "Draws several pixels at once where there is no fine detail, to use less GPU. Changes nothing on devices without VRS support. Saves nothing with the New method, so the two are not used together."));
         experiment(in, "small", t("해상도 줄여 처리", "Reduced size"), t("화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.", "Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double."));
-        experiment(in, "save", t("움직임 탐색 줄이기", "Shorter motion search"), t("움직임을 덜 꼼꼼히 찾아 GPU를 덜 씁니다. 빠르게 움직이는 물체의 윤곽이 조금 거칠어질 수 있습니다. 새 보간 방식과는 함께 쓸 수 없습니다.", "Looks for motion less thoroughly to use less GPU. The outlines of fast objects may get a little rougher. Cannot be used together with the New method."));
         experiment(in, "hud", t("HUD 보호", "HUD protection"), t("고정된 글자와 HUD의 찢어짐을 줄입니다. GPU를 조금 더 씁니다. 새 보간 방식에는 비슷한 기능이 들어 있어 함께 쓸 수 없습니다.", "Reduces tearing of fixed text and HUD. Uses a little more GPU. The New method has something similar built in, so the two cannot be used together."));
         leave = Ui.button(this, in, t("실험 기능 모두 끄기", "Turn all of these off"), false);
         leave.setOnClickListener(v -> {

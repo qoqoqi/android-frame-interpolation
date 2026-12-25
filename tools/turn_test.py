@@ -1,7 +1,7 @@
 """python tools/turn_test.py GLSLANG SPV_DIR: the picture drawn turned for the panel, turned back, is the picture drawn upright.
 
-The last step of the engine with its own shaders on a desktop GPU: a real frame, an interpolated one, the frame rate window over it and
-the shading rates. The three lines of live/live.cpp that place the frame rate window are repeated here (hud_steps)."""
+The last step of the engine with its own shaders on a desktop GPU: a real frame, an interpolated one and the frame rate window over it.
+The three lines of live/live.cpp that place the frame rate window are repeated here (hud_steps)."""
 import struct
 import subprocess
 import sys
@@ -22,7 +22,7 @@ binding, kept = sys.modules['vulkan._vulkan'], []
 make_struct = binding._new
 binding._new = lambda ctype, **kw: kept.append(made := make_struct(ctype, **kw)) or made
 
-RGBA, FIELD, RATE = vk.VK_FORMAT_R8G8B8A8_UNORM, vk.VK_FORMAT_R16G16B16A16_SFLOAT, vk.VK_FORMAT_R8_UINT
+RGBA, FIELD = vk.VK_FORMAT_R8G8B8A8_UNORM, vk.VK_FORMAT_R16G16B16A16_SFLOAT
 GENERAL, ALL = vk.VK_IMAGE_LAYOUT_GENERAL, vk.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
 RW = vk.VK_ACCESS_MEMORY_READ_BIT | vk.VK_ACCESS_MEMORY_WRITE_BIT
 STAGES = vk.VK_SHADER_STAGE_COMPUTE_BIT | vk.VK_SHADER_STAGE_FRAGMENT_BIT
@@ -43,7 +43,7 @@ class Draw(oracle_vk.Host):
     def __init__(self, directory, W, H):
         super().__init__(directory)
         self.load(mplan.Plan(W, H, [(0, W, H)] * 3, [mplan.Dispatch('luma', 8, 8, [0], 1, [W, H])]))  # only for the device
-        self.W, self.H, self.side = W, H, (max(W, H) + 7) // 8
+        self.W, self.H = W, H
         dev = self.device
         host = vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
         self.size = max(W * H * 8, 1 << 20)
@@ -65,7 +65,6 @@ class Draw(oracle_vk.Host):
         vk.vkUpdateDescriptorSets(dev, 1, [vk.VkWriteDescriptorSet(dstSet=self.sets[1], dstBinding=0, descriptorCount=1, descriptorType=words,
                                                                   pBufferInfo=[vk.VkDescriptorBufferInfo(self.hud, 0, 1 << 20)])], 0, None)
         use = vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT
-        self.rate = self.image(RATE, self.side, self.side, use | vk.VK_IMAGE_USAGE_STORAGE_BIT)
         self.target = [self.image(RGBA, w, h, use | vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) for w, h in ((W, H), (H, W))]
         att = vk.VkAttachmentDescription(format=RGBA, samples=1, loadOp=vk.VK_ATTACHMENT_LOAD_OP_DONT_CARE, storeOp=vk.VK_ATTACHMENT_STORE_OP_STORE,
                                          stencilLoadOp=vk.VK_ATTACHMENT_LOAD_OP_DONT_CARE, stencilStoreOp=vk.VK_ATTACHMENT_STORE_OP_DONT_CARE, initialLayout=GENERAL, finalLayout=GENERAL)
@@ -101,7 +100,6 @@ class Draw(oracle_vk.Host):
             self.map[:a.nbytes] = np.frombuffer(a.tobytes(), np.uint8)
             self.once(lambda cb: vk.vkCmdCopyBufferToImage(cb, self.buf, im, GENERAL, 1, self.region(w, h)))
             self.bind(i, view, vk.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-        self.bind(4, self.rate[1], vk.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
 
     def bind(self, i, view, kind):
         info = vk.VkDescriptorImageInfo(sampler=self.sampler, imageView=view, imageLayout=GENERAL)
@@ -155,25 +153,6 @@ class Draw(oracle_vk.Host):
         self.once(lambda cb: vk.vkCmdCopyImageToBuffer(cb, self.target[odd][0], GENERAL, self.buf, 1, self.region(w, h)))
         return back(self.map[:w * h * 4].reshape(h, w, 4).copy(), turn)
 
-    def rates(self, pc, turn):
-        w, h = ((self.H, self.W) if turn & 1 else (self.W, self.H))
-        w, h = (w + 7) // 8, (h + 7) // 8
-        if 'rate' not in self.pipes:
-            ci = vk.VkComputePipelineCreateInfo(stage=self.stage(vk.VK_SHADER_STAGE_COMPUTE_BIT, 'rate.spv'), layout=self.layouts[0])
-            self.pipes['rate'] = vk.vkCreateComputePipelines(self.device, vk.VK_NULL_HANDLE, 1, [ci], None)[0]
-            self.resources.callback(vk.vkDestroyPipeline, self.device, self.pipes['rate'], None)
-
-        def record(cb):
-            vk.vkCmdBindPipeline(cb, vk.VK_PIPELINE_BIND_POINT_COMPUTE, self.pipes['rate'])
-            vk.vkCmdBindDescriptorSets(cb, vk.VK_PIPELINE_BIND_POINT_COMPUTE, self.layouts[0], 0, 1, [self.sets[0]], 0, None)
-            vk.vkCmdPushConstants(cb, self.layouts[0], STAGES, 0, 128, vk.ffi.new('char[]', pc))
-            vk.vkCmdDispatch(cb, (w + 7) // 8, (h + 7) // 8, 1)
-
-        self.once(record)
-        self.once(lambda cb: vk.vkCmdCopyImageToBuffer(cb, self.rate[0], GENERAL, self.buf, 1, self.region(w, h)))
-        r = back(self.map[:w * h].reshape(h, w).copy(), turn)
-        return np.choose(np.searchsorted([0, 1, 4, 5], r), [0, 4, 1, 5]) if turn & 1 else r  # wide in the window is tall in the picture
-
 
 def scene(W, H, seed=5):
     """Two frames: flat, ribbed one way, ribbed the other, noise; the lot moves by (6, 2)."""
@@ -195,7 +174,7 @@ def main():
     failed = 0
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        for f, t in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('engine/rate.comp', 'rate'), ('live/hud.frag', 'hud'):
+        for f, t in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('live/hud.frag', 'hud'):
             subprocess.run([glslang, '-V', '--target-env', 'vulkan1.1', '-Os', '-o', str(td / f'{t}.spv'), str(ROOT / f)], check=True, stdout=subprocess.DEVNULL)
         for k in 'synth_frag', 'mid_frag', 'luma': (td / f'{k}.spv').write_bytes((spv / f'{k}.spv').read_bytes())
         for W, H in (1920, 1080), (1280, 960), (2880, 1800), (1284, 1082):
@@ -224,15 +203,6 @@ def main():
                         ok = diff.max() <= 2 and (diff > 1).mean() < 1e-4
                         failed += not ok
                         print(f'{W}x{H} {shader[:-4]:10} {t * 90:3}  largest difference {diff.max()}, pixels not equal {100 * (diff.max(2) > 0).mean():.3f} %  {"ok" if ok else "FAILED"}')
-                want = d.rates(pc(0), 0)
-                for t in 1, 2, 3:
-                    got = d.rates(pc(t), t)
-                    n = min(want.shape[0], got.shape[0]), min(want.shape[1], got.shape[1])
-                    same = (want[:n[0], :n[1]] == got[:n[0], :n[1]]).mean()
-                    share = [round(float((r == v).mean()) * 100) for r in (want, got) for v in (0, 1, 4, 5)]
-                    ok = same > .9 and min(share[1:4]) > 5
-                    failed += not ok
-                    print(f'{W}x{H} rates {name[:-9]:5}{t * 90:3}  same tiles {100 * same:.1f} %, 1x1 1x2 2x1 2x2 {share[:4]} -> {share[4:]} %  {"ok" if ok else "FAILED"}')
             d.close()
     sys.exit(f'{failed} failed' if failed else 0)
 

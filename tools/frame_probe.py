@@ -62,7 +62,7 @@ def capture(args):
         flags = '' if args.scene == 'game' else 'FG_NOREST=1'
         if args.low_latency:
             flags += ' FG_LOW_LATENCY=1'
-        cmd = (f'CLASSPATH={remote}/probe.dex:{apk[0][8:]} FG_FPS=1 FG_NOMARKS=1 {flags} '
+        cmd = (f'CLASSPATH={remote}/probe.dex:{apk[0][8:]} FG_FPS=1 {flags} '
                f'timeout {args.seconds + 10} app_process / --nice-name=fg_probe FrameProbe '
                f'{remote} {args.scene} {args.seconds} {args.mode}')
         model = shell('getprop ro.product.model')

@@ -9,20 +9,20 @@ import java.util.function.Predicate;
  * What of the user's choices for the picture applies, given all the others. The one place with these rules: the broker starts the
  * interpolation from it and the app greys out what it says does not apply. No Android here, so OptionsTest goes through every combination.
  *
- * The light mode goes before the method, the method before its own extras: HUD protection, the shorter search and VRS belong to the usual
- * method (the finer one draws so little that VRS costs more than it saves: docs/GPU_SAVER.md), a picture for every refresh to the finer one, and only at an even pace. The app keeps such choices from clashing (with()), so that each can have a
+ * The light mode goes before the method, the method before its own extras: HUD protection belongs to the usual
+ * method, a picture for every refresh to the finer one, and only at an even pace. The app keeps such choices from clashing (with()), so that each can have a
  * switch of its own. What does not apply because of the light or the low latency mode stays chosen, for when it does again.
  */
 final class Options {
     /** The names of the choices, in the preferences and on the way to the broker. */
-    static final String[] KEYS = {"light", "small", "fine", "hud", "save", "vrs", "more", "even", "bar", "marks", "ease"};
+    static final String[] KEYS = {"light", "small", "fine", "hud", "more", "even", "bar", "ease"};
     /** The ones still being tried, all off at first. */
-    static final String[] LAB = {"small", "fine", "hud", "save", "vrs", "more"};
+    static final String[] LAB = {"small", "fine", "hud", "more"};
     private static final Set<String> ON = Set.of("even", "bar", "ease");
 
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
-    final boolean light, small, fine, hud, save, vrs, more, even, bar, marks, ease;
+    final boolean light, small, fine, hud, more, even, bar, ease;
 
     Options(String lead, Predicate<String> chosen) {
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
@@ -31,11 +31,8 @@ final class Options {
         small = chosen.test("small");
         fine = chosen.test("fine") && !light;
         hud = chosen.test("hud") && !light && !fine;
-        save = chosen.test("save") && !light && !fine;
-        vrs = chosen.test("vrs") && !light && !fine;
         more = chosen.test("more") && fine && even && !this.lead.equals("low");
         bar = chosen.test("bar");
-        marks = chosen.test("marks");
         ease = chosen.test("ease");
     }
 
@@ -50,10 +47,8 @@ final class Options {
         if (on && (key.equals("fine") || key.equals("more"))) {
             e.put("fine", true);
             e.put("hud", false);
-            e.put("save", false);
-            e.put("vrs", false);
             if (key.equals("more")) e.put("even", true);
-        } else if (on && (key.equals("hud") || key.equals("save") || key.equals("vrs")) || !on && key.equals("fine")) {
+        } else if (on && key.equals("hud") || !on && key.equals("fine")) {
             e.put("fine", false);
             e.put("more", false);
         } else if (!on && key.equals("even")) {
@@ -64,10 +59,10 @@ final class Options {
         return e;
     }
 
-    /** Choices made up to 0.21, where some hid others and VRS came with the saver, as the ones that had an effect. */
+    /** Choices made up to 0.21, where some hid others, as the ones that had an effect. */
     static Map<String, Boolean> since021(Predicate<String> chosen) {
-        final boolean fine = chosen.test("fine"), save = chosen.test("save") && !fine, hud = chosen.test("hud") && !fine;
-        return Map.of("hud", hud, "save", save, "vrs", save && !hud, "more", chosen.test("more") && fine && chosen.test("even"));
+        final boolean fine = chosen.test("fine"), hud = chosen.test("hud") && !fine;
+        return Map.of("hud", hud, "more", chosen.test("more") && fine && chosen.test("even"));
     }
 
     /** The size the interpolation works at, for a screen of w x h. */
@@ -85,24 +80,22 @@ final class Options {
     }
 
     byte[] plan(int w, int h) {
-        return fine ? Plan.fine(w, h) : Plan.build(w, h, light, hud, save);
+        return fine ? Plan.fine(w, h) : Plan.build(w, h, light, hud);
     }
 
     /** The settings of Live (docs/FLAGS.md). */
     Map<String, String> environment() {
         final Map<String, String> e = new TreeMap<>();
         if (lead.equals("low")) e.put("FG_LOW_LATENCY", "1");
-        if (!marks) e.put("FG_NOMARKS", "1");
         if (!even) e.put("FG_UNEVEN", "1");
         if (!bar) e.put("FG_KEEPBAR", "1");
-        if (vrs) e.put("FG_COARSE", "1");
         if (more) e.put("FG_MORE", "1");
         return e;
     }
 
     /** Whether a running interpolation can go on with these. */
     boolean same(Options o) {
-        return lead.equals(o.lead) && light == o.light && small == o.small && fine == o.fine && hud == o.hud && save == o.save && vrs == o.vrs && more == o.more
-                && even == o.even && bar == o.bar && marks == o.marks && eases() == o.eases();
+        return lead.equals(o.lead) && light == o.light && small == o.small && fine == o.fine && hud == o.hud && more == o.more
+                && even == o.even && bar == o.bar && eases() == o.eases();
     }
 }

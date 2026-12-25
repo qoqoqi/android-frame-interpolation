@@ -31,7 +31,7 @@
 #define VK(x) do { const VkResult r_ = (x); if (r_ != VK_SUCCESS) DIE("%s -> %d", #x, int(r_)); } while (0)
 
 namespace {
-constexpr uint32_t NT = 4, RING = 8, TILE = 8;
+constexpr uint32_t NT = 4, RING = 8;
 constexpr VkShaderStageFlags STAGES = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 constexpr VkImageSubresourceRange RNG{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 constexpr VkImageSubresourceLayers LAY{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -96,12 +96,6 @@ struct Engine : Work {
     VkRenderPass pass, passOff;  // into the window, into an image to be copied
     VkPipeline drawMid, drawReal, drawOwn = VK_NULL_HANDLE;  // drawOwn: for a plan whose last kernel is not synth
     std::vector<VkFramebuffer> fb;
-    // Draw interpolated frames with one colour for up to 2x2 pixels where the picture has no fine detail (rate.comp).
-    bool coarse = false;  // wanted; set before init(), which clears it where that does not work
-    Img rate{};           // the shading rate of every tile
-    VkRenderPass passCoarse = VK_NULL_HANDLE, passCoarseOff = VK_NULL_HANDLE;
-    VkPipeline drawCoarse = VK_NULL_HANDLE, ratePipe = VK_NULL_HANDLE;
-    std::vector<VkFramebuffer> fbCoarse;  // empty if the window has another size than the picture
     int32_t W = 0, H = 0;
     VkQueryPool qp;
     std::vector<VkFence> idle;
@@ -134,14 +128,13 @@ struct Engine : Work {
     std::vector<double> gpu;  // GPU ms of the motion search
     std::vector<double> out[2];  // GPU ms of drawing into the window: real frames, interpolated ones
     float when = .5f;  // which moment between the two frames to draw (0 to 1); only a plan with `mid` can do others than the middle
-    int marks = 0;  // white squares at the top left
     bool bar = false;
     std::function<std::vector<uint8_t>(const std::string&)> load;
 
     virtual ~Engine() = default;
     virtual int64_t plan() = 0;  // wanted display time (ns) of the frame being presented
     virtual void blind() {}  // instead of it, without display timing
-    virtual void above(VkCommandBuffer, bool /*coarse pass*/) {}  // draw over the finished picture of the window; its images are turned
+    virtual void above(VkCommandBuffer) {}  // draw over the finished picture of the window; its images are turned
 
     VkExtent2D upright() const { return turn & 1 ? VkExtent2D{ex.height, ex.width} : ex; }  // the window as one sees it
 
@@ -207,42 +200,7 @@ struct Engine : Work {
         return p;
     }
 
-    // The same with a shading rate per tile, written by rate.comp just before.
-    VkRenderPass coarsePass(VkImageLayout last) {
-        VkAttachmentDescription2 a[2] = {{VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2}, {VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2}};
-        for (auto& x : a) x.samples = VK_SAMPLE_COUNT_1_BIT, x.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, x.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        a[0].format = VK_FORMAT_R8G8B8A8_UNORM, a[1].format = VK_FORMAT_R8_UINT;
-        a[0].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, a[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        a[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE, a[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        a[0].finalLayout = last;
-        a[1].initialLayout = a[1].finalLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
-        const VkAttachmentReference2 c{VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT};
-        const VkAttachmentReference2 r{VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, 1, VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR, VK_IMAGE_ASPECT_COLOR_BIT};
-        const VkFragmentShadingRateAttachmentInfoKHR fr{VK_STRUCTURE_TYPE_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR, nullptr, &r, {TILE, TILE}};
-        VkSubpassDescription2 s{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2, &fr};
-        s.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        s.colorAttachmentCount = 1;
-        s.pColorAttachments = &c;
-        VkSubpassDependency2 d[2] = {{VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2}, {VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2}};
-        d[0].srcSubpass = d[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-        d[0].srcStageMask = d[0].dstStageMask = d[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        d[0].dstAccessMask = d[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        d[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        d[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        VkRenderPassCreateInfo2 ci{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
-        ci.attachmentCount = ci.dependencyCount = 2;
-        ci.pAttachments = a;
-        ci.subpassCount = 1;
-        ci.pSubpasses = &s;
-        ci.pDependencies = d;
-        const auto make = PFN_vkCreateRenderPass2KHR(vkGetDeviceProcAddr(dev, "vkCreateRenderPass2KHR"));
-        if (!make) DIE("missing vkCreateRenderPass2KHR");
-        VkRenderPass p;
-        VK(make(dev, &ci, nullptr, &p));
-        return p;
-    }
-
-    VkPipeline drawing(const std::string& frag, bool tiles = false, VkPipelineLayout over = VK_NULL_HANDLE) {  // over: blended, with a layout of its own
+    VkPipeline drawing(const std::string& frag, VkPipelineLayout over = VK_NULL_HANDLE) {  // over: blended, with a layout of its own
         const VkShaderModule v = module(load("window.spv")), f = module(load(frag));
         VkPipelineShaderStageCreateInfo st[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
         st[0].stage = VK_SHADER_STAGE_VERTEX_BIT, st[0].module = v;
@@ -284,12 +242,7 @@ struct Engine : Work {
         ci.pColorBlendState = &cb;
         ci.pDynamicState = &ds;
         ci.layout = over ? over : pl;
-        ci.renderPass = tiles ? passCoarse : pass;
-        VkPipelineFragmentShadingRateStateCreateInfoKHR fr{VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR};
-        fr.fragmentSize = {1, 1};
-        fr.combinerOps[0] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
-        fr.combinerOps[1] = over ? VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
-        if (tiles) ci.pNext = &fr;
+        ci.renderPass = pass;
         VkPipeline p;
         VK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &p));
         vkDestroyShaderModule(dev, v, nullptr);
@@ -297,23 +250,19 @@ struct Engine : Work {
         return p;
     }
 
-    // tiles: another one for the view the last call made, with the shading rate
-    VkFramebuffer framebuffer(VkImage im, uint32_t w, uint32_t h, bool tiles = false) {
+    VkFramebuffer framebuffer(VkImage im, uint32_t w, uint32_t h) {
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = im;
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
         vi.format = VK_FORMAT_R8G8B8A8_UNORM;
         vi.subresourceRange = RNG;
-        if (!tiles) {
-            fbViews.emplace_back();
-            VK(vkCreateImageView(dev, &vi, nullptr, &fbViews.back()));
-        }
-        const VkImageView at[2] = {fbViews.back(), rate.view};
+        fbViews.emplace_back();
+        VK(vkCreateImageView(dev, &vi, nullptr, &fbViews.back()));
         VkFramebufferCreateInfo ci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-        ci.renderPass = tiles ? passCoarse : pass;
-        ci.attachmentCount = tiles ? 2 : 1;
+        ci.renderPass = pass;
+        ci.attachmentCount = 1;
         ci.layers = 1;
-        ci.pAttachments = at;
+        ci.pAttachments = &fbViews.back();
         ci.width = w;
         ci.height = h;
         VkFramebuffer f;
@@ -412,24 +361,6 @@ struct Engine : Work {
         }
     }
 
-    // Tiles of 8x8 with a rate each, from a compute shader?
-    bool coarseWorks(const std::vector<VkExtensionProperties>& have) const {
-        for (const char* n : {"VK_KHR_create_renderpass2", "VK_KHR_fragment_shading_rate"})
-            if (!hasExt(have, n)) return false;
-        VkPhysicalDeviceFragmentShadingRateFeaturesKHR f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
-        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f, {}};
-        vkGetPhysicalDeviceFeatures2(pd, &f2);
-        VkPhysicalDeviceFragmentShadingRatePropertiesKHR p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR};
-        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &p, {}};
-        vkGetPhysicalDeviceProperties2(pd, &p2);
-        VkFormatProperties r8;
-        vkGetPhysicalDeviceFormatProperties(pd, VK_FORMAT_R8_UINT, &r8);
-        constexpr VkFormatFeatureFlags need = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
-        const VkExtent2D lo = p.minFragmentShadingRateAttachmentTexelSize, hi = p.maxFragmentShadingRateAttachmentTexelSize;
-        return f.pipelineFragmentShadingRate && f.attachmentFragmentShadingRate && (r8.optimalTilingFeatures & need) == need &&
-            std::max(lo.width, lo.height) <= TILE && std::min(hi.width, hi.height) >= TILE;
-    }
-
     void init() {
         VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         ai.apiVersion = VK_API_VERSION_1_1;
@@ -501,17 +432,12 @@ struct Engine : Work {
         if (!high) std::printf("global priority: off, VK_EXT_global_priority missing\n");
         if (displayTiming) de.push_back("VK_GOOGLE_display_timing");
         if (fences) de.push_back("VK_KHR_external_semaphore_fd");
-        VkPhysicalDeviceFragmentShadingRateFeaturesKHR rf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
-        if (coarse && !coarseWorks(have)) coarse = false, std::printf("VRS: not supported\n");
-        if (coarse) de.push_back("VK_KHR_create_renderpass2"), de.push_back("VK_KHR_fragment_shading_rate");
         // A frame made late is worthless, so our short jobs go before the game's. Some drivers refuse; then normal priority.
         VkDeviceQueueGlobalPriorityCreateInfoEXT gp{VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT};
         gp.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT;
         if (high) de.push_back("VK_EXT_global_priority");  // the last one, see below
         VkPhysicalDeviceSamplerYcbcrConversionFeatures yf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES};
         yf.samplerYcbcrConversion = VK_TRUE;
-        rf.pipelineFragmentShadingRate = rf.attachmentFragmentShadingRate = VK_TRUE;
-        if (coarse) yf.pNext = &rf;
         VkPhysicalDeviceFeatures ft{};
         ft.shaderStorageImageExtendedFormats = VK_TRUE;
         VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
@@ -586,19 +512,6 @@ struct Engine : Work {
         drawMid = drawing("synth_frag.spv");
         if (const std::string& k = kernels.at(size_t(synth->kernel)); k != "synth") drawOwn = drawing(k + "_frag.spv");  // hud_synth, mid
         drawReal = drawing("show.spv");
-        // Not with the light plan, which has less to gain.
-        coarseKernel = synth->kernel;
-        if (coarse) std::printf("VRS: %s\n", fits(*synth) ? "on" : "off with this plan");
-        coarse = coarse && fits(*synth);
-        if (coarse) {
-            const int32_t side = int32_t((uint32_t(std::max(W, H)) + TILE - 1) / TILE);  // square: for the window either way up
-            rate = {3, side, side};
-            image(rate);
-            passCoarse = coarsePass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-            passCoarseOff = coarsePass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            drawCoarse = drawing(kernels.at(size_t(coarseKernel)) + "_frag.spv", true);
-            ratePipe = pipeline(load("rate.spv"), pl);
-        }
         VkDescriptorSetAllocateInfo fa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         fa.descriptorPool = dp;
         fa.descriptorSetCount = 1;
@@ -606,9 +519,6 @@ struct Engine : Work {
         for (auto& f : ring) VK(vkAllocateDescriptorSets(dev, &fa, &f.ds));
         LOG("ready: %s, plan %dx%d, %zu ops", pr.deviceName, W, H, ops.size());
     }
-
-    int32_t coarseKernel = -1;  // what drawCoarse draws
-    bool fits(const Op& s) const { return s.kernel == coarseKernel && !s.pc[5]; }  // pc[5]: light
 
     bool anyTime() const { return kernels[size_t(synth->kernel)] == "mid"; }
 
@@ -677,13 +587,13 @@ struct Engine : Work {
     void image(Img& m, bool drawn = false) {
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ci.imageType = VK_IMAGE_TYPE_2D;
-        ci.format = m.fmt == 0 ? VK_FORMAT_R8G8B8A8_UNORM : m.fmt == 1 ? VK_FORMAT_R16_SFLOAT : m.fmt == 2 ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8_UINT;
+        ci.format = m.fmt == 0 ? VK_FORMAT_R8G8B8A8_UNORM : m.fmt == 1 ? VK_FORMAT_R16_SFLOAT : VK_FORMAT_R16G16B16A16_SFLOAT;
         ci.extent = {uint32_t(m.w), uint32_t(m.h), 1};
         ci.mipLevels = ci.arrayLayers = 1;
         ci.samples = VK_SAMPLE_COUNT_1_BIT;
         ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         if (drawn) ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        if (m.fmt == 3) ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
+
         VK(vkCreateImage(dev, &ci, nullptr, &m.im));
         VkMemoryRequirements rq;
         vkGetImageMemoryRequirements(dev, m.im, &rq);
@@ -901,8 +811,6 @@ struct Engine : Work {
         for (auto im : si) {
             fb.push_back(framebuffer(im, ex.width, ex.height));
             scViews.push_back(fbViews.back());
-            // the tiles of the rate are those of the picture: only without scaling
-            if (coarse && upright().width == uint32_t(W) && upright().height == uint32_t(H)) fbCoarse.push_back(framebuffer(im, ex.width, ex.height, true));
         }
         const VkSemaphoreCreateInfo sm{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         for (auto& s : done) VK(vkCreateSemaphore(dev, &sm, nullptr, &s));
@@ -916,12 +824,11 @@ struct Engine : Work {
     void destroySwapchainViews() {
         for (auto s : done) vkDestroySemaphore(dev, s, nullptr);
         for (auto f : fb) vkDestroyFramebuffer(dev, f, nullptr);
-        for (auto f : fbCoarse) vkDestroyFramebuffer(dev, f, nullptr);
         for (auto v : scViews) vkDestroyImageView(dev, v, nullptr);
         fbViews.erase(std::remove_if(fbViews.begin(), fbViews.end(),
                                      [this](VkImageView v) { return std::find(scViews.begin(), scViews.end(), v) != scViews.end(); }),
                       fbViews.end());
-        done.clear(), fb.clear(), fbCoarse.clear(), scViews.clear(), si.clear();
+        done.clear(), fb.clear(), scViews.clear(), si.clear();
     }
 
     // The surface changed under us (OUT_OF_DATE). Only called with no image held, so no frame
@@ -1149,18 +1056,24 @@ struct Engine : Work {
         VK(vkEndCommandBuffer(f.cb));
     }
 
-    // Second half: the picture, drawn into window image idx (or into `off`, to be copied; offCoarse: the same with the rate).
-    void draw(Frame& f, uint32_t idx, VkFramebuffer off = VK_NULL_HANDLE, VkFramebuffer offCoarse = VK_NULL_HANDLE) {
+    // Second half: the picture, drawn into window image idx (or into `off`, to be copied).
+    void draw(Frame& f, uint32_t idx, VkFramebuffer off = VK_NULL_HANDLE) {
         // T0, T1 = older, newer frame; T2, T3 = motion. A real frame is T0 alone.
         VkDescriptorImageInfo ii[NT];
         for (size_t k = 0; k < NT; ++k)
             ii[k] = {smp, k < 2 ? view[f.timed && !k ? cur ^ 1 : cur] : img[size_t(synth->tex[k])].view, direct && k < 2 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        w.dstSet = f.ds;
-        w.descriptorCount = NT;  // runs on into the bindings after the first
-        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        w.pImageInfo = ii;
-        vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
+        // One write per binding: one that runs on into the next bindings is allowed, but Adreno 650 driver 512.502 then
+        // reads the second as black, which halves the brightness of every made picture (issue 64).
+        VkWriteDescriptorSet w[NT];
+        for (uint32_t k = 0; k < NT; ++k) {
+            w[k] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w[k].dstSet = f.ds;
+            w[k].dstBinding = k;
+            w[k].descriptorCount = 1;
+            w[k].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w[k].pImageInfo = &ii[k];
+        }
+        vkUpdateDescriptorSets(dev, NT, w, 0, nullptr);
         if (direct) f.use[0] = pic[0], f.use[1] = pic[1];
 
         const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
@@ -1168,31 +1081,11 @@ struct Engine : Work {
         sync(f.render, true);
         const int t = off ? 0 : turn;
         const VkExtent2D ext = off ? VkExtent2D{uint32_t(W), uint32_t(H)} : ex, full = off ? ext : upright();  // off is plan-sized, not window-sized
-        const VkFramebuffer tiles = !f.timed || !fits(*synth) ? VK_NULL_HANDLE : off ? offCoarse : idx < fbCoarse.size() ? fbCoarse[idx] : VK_NULL_HANDLE;
-        if (tiles) {
-            const VkDescriptorImageInfo ri{VK_NULL_HANDLE, rate.view, VK_IMAGE_LAYOUT_GENERAL};
-            w.dstBinding = NT;
-            w.descriptorCount = 1;
-            w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-            w.pImageInfo = &ri;
-            vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
-            barrier(f.render, rate.im, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-            vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_COMPUTE, ratePipe);
-            vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &f.ds, 0, nullptr);
-            int32_t pc[32];
-            std::copy(synth->pc, synth->pc + 32, pc);
-            pc[12] = t;
-            pc[13] = anyTime();
-            if (anyTime()) std::memcpy(pc + 20, &when, 4);
-            vkCmdPushConstants(f.render, pl, STAGES, 0, 128, pc);
-            vkCmdDispatch(f.render, (ext.width + 8 * TILE - 1) / (8 * TILE), (ext.height + 8 * TILE - 1) / (8 * TILE), 1);
-            barrier(f.render, rate.im, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR);
-        }
         const double s = std::min(double(full.width) / W, double(full.height) / H);
         const int32_t vw = int32_t(W * s + .5), vh = int32_t(H * s + .5), x = (int32_t(full.width) - vw) / 2, y = (int32_t(full.height) - vh) / 2;
         VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        ri.renderPass = tiles ? off ? passCoarseOff : passCoarse : off ? passOff : pass;
-        ri.framebuffer = tiles ? tiles : off ? off : fb[idx];
+        ri.renderPass = off ? passOff : pass;
+        ri.framebuffer = off ? off : fb[idx];
         ri.renderArea.extent = ext;
         vkCmdBeginRenderPass(f.render, &ri, VK_SUBPASS_CONTENTS_INLINE);
         std::vector<VkClearRect> rect;
@@ -1207,17 +1100,16 @@ struct Engine : Work {
         const VkViewport vp{float(sc2.offset.x), float(sc2.offset.y), float(sc2.extent.width), float(sc2.extent.height), 0, 1};
         vkCmdSetViewport(f.render, 0, 1, &vp);
         vkCmdSetScissor(f.render, 0, 1, &sc2);
-        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, tiles ? drawCoarse : f.timed ? (drawOwn && kernels[size_t(synth->kernel)] != "synth" ? drawOwn : drawMid) : drawReal);
+        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, f.timed ? (drawOwn && kernels[size_t(synth->kernel)] != "synth" ? drawOwn : drawMid) : drawReal);
         vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
         int32_t pc[32];
         std::copy(synth->pc, synth->pc + 32, pc);
         if (anyTime()) std::memcpy(pc + 20, &when, 4);
         vkCmdPushConstants(f.render, pl, STAGES, 0, 128, pc);
         vkCmdDraw(f.render, 3, 1, 0, uint32_t(t));
-        for (int k = 0; k < marks; ++k) rect.push_back({turned({{32 + 36 * k, 32}, {24, 24}}, full, t), 0, 1});
         if (bar) rect.push_back({turned({{32, 68}, {24, 8}}, full, t), 0, 1});
         clear(1);
-        if (!off) above(f.render, tiles);
+        if (!off) above(f.render);
         vkCmdEndRenderPass(f.render);
         vkCmdWriteTimestamp(f.render, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, uint32_t(&f - ring) * 3 + 2);
         VK(vkEndCommandBuffer(f.render));

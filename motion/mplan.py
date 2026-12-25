@@ -42,11 +42,6 @@ FAST = dict(S=8, lam_parent=0.01, steps=1, history=False, static=0.0, cap=1e4, d
 # motion searched at 2/3 of the usual size, the picture itself still made at full size
 LIGHT = dict(light=True)
 
-# Less work for about the same picture (docs/GPU_SAVER.md): no medians between the pyramid levels, which makes room for no local
-# steps on the finest one, and two reads instead of four for the brightness. Its costs are lower, so cuts need lower limits.
-SAVE = dict(save=True)
-
-
 def analysis(W, H, light=False):
     """Size of the motion search: 1/3 of the picture, so 640x360 for 1080p. Larger screens get about the same, not more."""
     n = 4 if W * H > 3000000 else 3
