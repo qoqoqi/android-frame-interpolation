@@ -1155,12 +1155,14 @@ struct Engine : Work {
         VkDescriptorImageInfo ii[NT];
         for (size_t k = 0; k < NT; ++k)
             ii[k] = {smp, k < 2 ? view[f.timed && !k ? cur ^ 1 : cur] : img[size_t(synth->tex[k])].view, direct && k < 2 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        // One write per binding: one that runs on into the next bindings is allowed, but Adreno 650 driver 512.502 then
+        // reads the second as black, which halves the brightness of every made picture (issue 64).
+        VkWriteDescriptorSet each[NT], w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w.dstSet = f.ds;
-        w.descriptorCount = NT;  // runs on into the bindings after the first
+        w.descriptorCount = 1;
         w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        w.pImageInfo = ii;
-        vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
+        for (uint32_t k = 0; k < NT; ++k) each[k] = w, each[k].dstBinding = k, each[k].pImageInfo = &ii[k];
+        vkUpdateDescriptorSets(dev, NT, each, 0, nullptr);
         if (direct) f.use[0] = pic[0], f.use[1] = pic[1];
 
         const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
@@ -1172,7 +1174,6 @@ struct Engine : Work {
         if (tiles) {
             const VkDescriptorImageInfo ri{VK_NULL_HANDLE, rate.view, VK_IMAGE_LAYOUT_GENERAL};
             w.dstBinding = NT;
-            w.descriptorCount = 1;
             w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             w.pImageInfo = &ri;
             vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
