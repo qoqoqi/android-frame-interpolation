@@ -1,0 +1,24 @@
+# What the engine can be told, for the app to show (docs/ENGINE_PACK.md). The app only draws this list and keeps the choices;
+# app/src/Options.java says what they mean. In order of appearance; the pages are "picture" and "lab".
+section picture|우선할 것|What comes first
+choice lead|picture|auto
+option lead|auto|자동|Auto|지연을 가능한 만큼 줄이되, 화면이 걸리면 여유를 늘립니다.|Cuts latency as far as possible and leaves more room when the picture stutters.
+option lead|low|저지연 모드|Low latency|120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 대기열이 길어지면 보간 프레임을 일부 생략합니다.|Cuts display latency in 60 fps games on a 120 Hz screen. Leaves out some interpolated frames when the queue gets long.
+option lead|3|안정 우선|Stability|지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 써 보세요.|Does not try to cut latency and stays at a safe value. Try it if the picture stutters now and then.
+switch even|picture|1|간격 고르게|Even spacing|게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.|Shows frames at a steady pace even when the game delivers them unevenly. Only then does latency grow, by up to 8 ms (at 120 Hz).
+section picture|부담|Load
+switch light|picture|0|가벼운 처리|Light processing|GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 켜면 실험실에서는 해상도 줄여 처리만 적용됩니다.|Always lowers the GPU load. The picture gets a little worse. While it is on, only Reduced size works in the Lab.
+switch ease|picture|1|밀릴 때만 가벼운 처리|Light processing when needed|프레임이 밀릴 때만 잠시 가벼운 처리로 바꿉니다. 그동안에는 새 보간 방식과 HUD 보호가 적용되지 않습니다. 그 화질을 계속 유지하려면 꺼 두세요.|Changes to light processing for a while, only when frames fall behind. The new method and HUD protection do not apply during that time. Turn this off to always keep their picture.
+section picture|화면|Screen
+switch bar|picture|1|제스처 바 숨기기|Hide the gesture bar|보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.|Hides the gesture bar at the bottom while interpolating, so that frames are not shown late. If the wallpaper is black when you return home from a game, try turning this off.
+switch fine|lab|0|새 보간 방식|New method|움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 끄는 편이 나을 수 있습니다.|Keeps the outlines of moving objects and fixed text cleaner and uses a little less GPU. Very thin objects or repeating patterns may look better with it off.
+switch more|lab|0|30fps 게임을 120fps로|30 fps games to 120 fps|30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 새 보간 방식과 간격 고르게가 필요해서 함께 켜집니다.|Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs the New method and Even spacing, which are turned on with it.
+switch small|lab|0|해상도 줄여 처리|Reduced size|화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.|Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double.
+switch hud|lab|0|HUD 보호|HUD protection|고정된 글자와 HUD의 찢어짐을 줄입니다. GPU를 조금 더 씁니다. 새 보간 방식에는 비슷한 기능이 들어 있어 함께 쓸 수 없습니다.|Reduces tearing of fixed text and HUD. Uses a little more GPU. The New method has something similar built in, so the two cannot be used together.
+# turning the first on turns the others on; turning one of them off turns the first off
+needs more fine even
+# never both on: the one turned on last stays
+never fine hud
+# while the first is so, the others stay chosen but do nothing
+mutes light fine more hud ease
+mutes lead=low more

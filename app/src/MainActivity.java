@@ -45,7 +45,7 @@ import java.util.TreeSet;
 public class MainActivity extends Activity {
     private static final int HOME = 0, PICTURE = 1, LAB = 2, CONNECTION = 3, APP = 4;
     private static final String[][] PAGES = {{"홈", "Home"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
-    private static final int MODE = 100, PACE = 200, PICK = 1;
+    private static final int MODE = 100, PICK = 1, CHOICES = 1000;
     private static final int[] MODES = {Broker.OFF, Broker.GAMES, Broker.ON};  // the order on the screen
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -64,23 +64,24 @@ public class MainActivity extends Activity {
     private TextView freshTitle, freshHow, helpTitle, helpHow, adviceTitle, adviceHow, modeAbout;
     private Button update, connect, adviceFix;
     private Ui.Row helpUsb, helpWifi;
-    private RadioGroup mode, pace;
+    private RadioGroup mode;
     private Button games;
     private LinearLayout icons;
     private Set<String> shown;
     // lab
-    private final Map<String, Switch> lab = new HashMap<>();  // by the names in Options.LAB
-    private TextView labOff;
-    private Switch even;  // on the picture page, but one of the experiments needs it
+    private final Map<String, View> made = new HashMap<>();  // what the engine can be told, by name: a Switch or a RadioGroup
+    private final Map<String, TextView> abouts = new HashMap<>();  // under a RadioGroup: the words of the option chosen
+    private final LinearLayout[] lists = new LinearLayout[2];
+    private final TextView[] mutes = new TextView[2];
+    private static final String[] LISTS = {"picture", "lab"};
+    private Choices listed;  // whose they are
     private Button leave, fetch, pick, back;
     private TextView engineNow;
-    private LinearLayout tries;  // the switches the trial engine brings
-    private String triesOf;      // whose they are
     // connection
     private Ui.Row[] rows;
     private static final Health.Need[] NEEDS = {Health.Need.REGISTERED, Health.Need.USB, Health.Need.WIFI, Health.Need.KEY, Health.Need.NOTICE, Health.Need.BATTERY};
     private Switch auto;
-    private TextView dropped, pcFallback, rights, paceAbout, updNow;
+    private TextView dropped, pcFallback, rights, updNow;
     private Button reconnect, withdraw, trust, check;
 
     @Override
@@ -116,6 +117,7 @@ public class MainActivity extends Activity {
     private void build() {
         wide = Ui.wide(this);
         shown = null;
+        listed = null;
         frames = new Ui.Frames(this);
         state = Ui.bold(this, "", wide ? 22 : 20, Ui.TEXT);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -354,20 +356,98 @@ public class MainActivity extends Activity {
     private void picture(LinearLayout in) {
         Ui.heading(this, in, t("화질과 지연", "Picture and latency"));
         Ui.note(this, in, t("처음 값 그대로 써도 됩니다. 화면이 걸리거나 조작이 늦게 느껴질 때 바꿔 보세요.", "The defaults are fine. Change these when the picture stutters or the controls feel slow."), 4);
-        Ui.section(this, in, t("우선할 것", "What comes first"));
-        pace = Ui.choice(this, in, PACE, t("자동", "Auto"), t("저지연 모드", "Low latency"), t("안정 우선", "Stability"));
-        paceAbout = Ui.note(this, in, "", 8);
-        pace.setOnCheckedChangeListener((g, id) -> {
-            if (filling || id < PACE) return;
-            Link.pace(id == PACE + 2, id == PACE + 1);
+        list(0, in);
+    }
+
+    /** A place for what the engine says belongs on this page. */
+    private void list(int page, LinearLayout in) {
+        mutes[page] = Ui.note(this, in, "", 4);
+        mutes[page].setTextColor(Ui.WARN);
+        in.addView(lists[page] = Ui.column(this));
+    }
+
+    /** Draws the choices of the engine in use. Another engine may have others. */
+    private void lists(Choices c) {
+        if (c == listed) return;
+        listed = c;
+        made.clear();
+        abouts.clear();
+        for (int p = 0; p < lists.length; ++p) {
+            final LinearLayout in = lists[p];
+            in.removeAllViews();
+            for (Choices.Item i : c.items) {
+                if (!i.page.equals(LISTS[p])) continue;
+                if (i.heading()) Ui.section(this, in, t(i.korean, i.english));
+                else if (i.several()) {
+                    final String[] names = new String[i.options.size()];
+                    for (int k = 0; k < names.length; ++k) names[k] = t(i.options.get(k).korean, i.options.get(k).english);
+                    final int first = CHOICES + 20 * made.size();
+                    final RadioGroup g = Ui.choice(this, in, first, names);
+                    abouts.put(i.key, Ui.note(this, in, "", 8));
+                    made.put(i.key, g);
+                    g.setOnCheckedChangeListener((v, id) -> {
+                        if (!filling && id >= first) choose(i.key, i.options.get(id - first).key);
+                    });
+                } else {
+                    final Switch w = Ui.toggle(this, in, t(i.korean, i.english), t(i.aboutKorean, i.aboutEnglish), false);
+                    made.put(i.key, w);
+                    w.setOnCheckedChangeListener((v, on) -> {
+                        if (!filling) choose(i.key, on ? "1" : "0");
+                    });
+                }
+            }
+        }
+    }
+
+    /** Changes a choice that others may depend on, and says which of them changed with it. */
+    private void choose(String key, String value) {
+        final Choices c = Trial.choices();
+        if (c != listed) {  // pressed in the moment another engine came
             refresh();
-        });
-        even = toggle(in, t("간격 고르게", "Even spacing"), t("게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.", "Shows frames at a steady pace even when the game delivers them unevenly. Only then does latency grow, by up to 8 ms (at 120 Hz)."), "even", Link.chosen("even"));
-        Ui.section(this, in, t("부담", "Load"));
-        toggle(in, t("가벼운 처리", "Light processing"), t("GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 켜면 실험실에서는 해상도 줄여 처리만 적용됩니다.", "Always lowers the GPU load. The picture gets a little worse. While it is on, only Reduced size works in the Lab."), "light", Link.chosen("light"));
-        toggle(in, t("밀릴 때만 가벼운 처리", "Light processing when needed"), t("프레임이 밀릴 때만 잠시 가벼운 처리로 바꿉니다. 그동안에는 새 보간 방식과 HUD 보호가 적용되지 않습니다. 그 화질을 계속 유지하려면 꺼 두세요.", "Changes to light processing for a while, only when frames fall behind. The new method and HUD protection do not apply during that time. Turn this off to always keep their picture."), "ease", Link.chosen("ease"));
-        Ui.section(this, in, t("화면", "Screen"));
-        toggle(in, t("제스처 바 숨기기", "Hide the gesture bar"), t("보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "Hides the gesture bar at the bottom while interpolating, so that frames are not shown late. If the wallpaper is black when you return home from a game, try turning this off."), "bar", Link.chosen("bar"));
+            return;
+        }
+        final StringBuilder on = new StringBuilder(), off = new StringBuilder();
+        for (Map.Entry<String, String> e : Link.choose(key, value).entrySet()) {
+            final StringBuilder b = e.getValue().equals("0") ? off : on;
+            final Choices.Item i = c.item(e.getKey());
+            b.append(b.length() == 0 ? "" : ", ").append(t(i.korean, i.english));
+        }
+        if (on.length() + off.length() > 0) Toast.makeText(this, (on.length() > 0 ? t("함께 켬: ", "Also turned on: ") + on : "") + (on.length() > 0 && off.length() > 0 ? "\n" : "")
+                + (off.length() > 0 ? t("함께 끔: ", "Also turned off: ") + off : ""), Toast.LENGTH_LONG).show();
+        refresh();
+    }
+
+    /** What is chosen, and what of it does nothing at the moment. */
+    private void fill(Choices c) {
+        final Map<String, Choices.Item> off = c.muted(Link::kept);
+        for (Map.Entry<String, View> e : made.entrySet()) {
+            final Choices.Item i = c.item(e.getKey());
+            final String v = c.value(i.key, Link::kept);
+            if (e.getValue() instanceof Switch) ((Switch) e.getValue()).setChecked(v.equals("1"));
+            else for (int k = 0; k < i.options.size(); ++k) if (i.options.get(k).key.equals(v)) {
+                final RadioGroup g = (RadioGroup) e.getValue();
+                g.check(g.getChildAt(k).getId());
+                Ui.say(abouts.get(i.key), t(i.options.get(k).aboutKorean, i.options.get(k).aboutEnglish));
+            }
+            Ui.counts(e.getValue(), !off.containsKey(i.key));
+        }
+        for (int p = 0; p < lists.length; ++p) {
+            final Map<String, StringBuilder> why = new java.util.LinkedHashMap<>();
+            for (Map.Entry<String, Choices.Item> e : off.entrySet()) {
+                final Choices.Item i = c.item(e.getKey());
+                if (!i.page.equals(LISTS[p])) continue;
+                final StringBuilder b = why.computeIfAbsent(t(e.getValue().korean, e.getValue().english), k -> new StringBuilder());
+                b.append(b.length() == 0 ? "" : ", ").append(t(i.korean, i.english));
+            }
+            final StringBuilder said = new StringBuilder();
+            for (Map.Entry<String, StringBuilder> e : why.entrySet())
+                said.append(said.length() == 0 ? "" : "\n").append(e.getKey()).append(t("을(를) 쓰는 동안 적용되지 않습니다: ", " is on, so these do not apply: ")).append(e.getValue());
+            Ui.say(mutes[p], said.toString());
+            Ui.show(mutes[p], said.length() > 0);
+        }
+        boolean any = false;
+        for (Choices.Item i : c.items) any |= i.page.equals("lab") && !i.heading() && !c.value(i.key, Link::kept).equals(i.first);
+        leave.setEnabled(any);
     }
 
     // ---- lab: what is still being tried ----
@@ -375,12 +455,7 @@ public class MainActivity extends Activity {
     private void lab(LinearLayout in) {
         Ui.heading(this, in, t("실험실", "Lab"));
         Ui.note(this, in, t("아직 시험하고 있는 기능입니다. 처음에는 모두 꺼져 있습니다. 게임에 따라 더 나빠질 수도 있으니, 이상하면 끄세요.", "Features still being tested. All are off at first. Some games may look worse with them, so turn them off if something looks wrong."), 4);
-        labOff = Ui.note(this, in, "", 4);
-        labOff.setTextColor(Ui.WARN);
-        experiment(in, "fine", t("새 보간 방식", "New method"), t("움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 끄는 편이 나을 수 있습니다.", "Keeps the outlines of moving objects and fixed text cleaner and uses a little less GPU. Very thin objects or repeating patterns may look better with it off."));
-        experiment(in, "more", t("30fps 게임을 120fps로", "30 fps games to 120 fps"), t("30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 새 보간 방식과 간격 고르게가 필요해서 함께 켜집니다.", "Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs the New method and Even spacing, which are turned on with it."));
-        experiment(in, "small", t("해상도 줄여 처리", "Reduced size"), t("화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.", "Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double."));
-        experiment(in, "hud", t("HUD 보호", "HUD protection"), t("고정된 글자와 HUD의 찢어짐을 줄입니다. GPU를 조금 더 씁니다. 새 보간 방식에는 비슷한 기능이 들어 있어 함께 쓸 수 없습니다.", "Reduces tearing of fixed text and HUD. Uses a little more GPU. The New method has something similar built in, so the two cannot be used together."));
+        list(1, in);
         leave = Ui.button(this, in, t("실험 기능 모두 끄기", "Turn all of these off"), false);
         leave.setOnClickListener(v -> {
             Link.leaveLab();
@@ -390,9 +465,6 @@ public class MainActivity extends Activity {
         Ui.section(this, in, t("시험 엔진", "Trial engine"));
         Ui.note(this, in, t("보간하는 부분만 새것으로 바꿔 봅니다. 앱을 다시 설치하지 않고, 언제든 되돌릴 수 있습니다. 이 앱을 만든 사람이 서명한 엔진만 받습니다.", "Tries a newer version of just the interpolation. No new app is installed, and you can go back at any time. Only engines signed by the maker of this app are accepted."), 4);
         engineNow = Ui.note(this, in, "", 10);
-        tries = Ui.column(this);
-        triesOf = null;
-        in.addView(tries);
         fetch = Ui.button(this, in, t("시험 엔진 받기", "Get the trial engine"), false);
         fetch.setOnClickListener(v -> {
             new Thread(() -> Trial.fetch(getApplicationContext())).start();
@@ -427,18 +499,9 @@ public class MainActivity extends Activity {
         })).start();
     }
 
-    /** Which engine it is, and the switches it brings. */
+    /** Which engine it is. */
     private void engine(String used) {
         final Pack p = Trial.pack;
-        final String is = p == null ? "" : p.id;
-        if (!is.equals(triesOf)) {
-            triesOf = is;
-            tries.removeAllViews();
-            if (p != null) for (Pack.Try x : p.tries) {
-                final Switch w = Ui.toggle(this, tries, t(x.korean, x.english), t("이 시험 엔진에만 있는 스위치입니다.", "A switch only this trial engine has."), Link.prefs.getBoolean(Trial.PREFIX + x.key, false));
-                w.setOnCheckedChangeListener((v, c) -> Link.set(Trial.PREFIX + x.key, c));
-            }
-        }
         final String about = p == null ? "" : t(p.korean, p.english);
         Ui.say(engineNow, (p == null ? t("지금은 앱에 든 엔진을 씁니다.", "The engine in the app is in use.") : t("지금 엔진: ", "Engine: ") + p.name
                 + (used == null ? t(" (연결되면 적용됩니다)", " (applies once connected)") : used.equals(p.name) ? "" : t(" (적용하는 중)", " (being applied)")) + (about.isEmpty() ? "" : "\n" + about))
@@ -448,27 +511,6 @@ public class MainActivity extends Activity {
         fetch.setEnabled(!Trial.busy);
         pick.setEnabled(!Trial.busy);
         Ui.show(back, p != null);
-    }
-
-    private void experiment(LinearLayout in, String key, String name, String about) {
-        final Switch w = Ui.toggle(this, in, name, about, Link.chosen(key));
-        lab.put(key, w);
-        w.setOnCheckedChangeListener((v, c) -> {
-            if (filling) return;
-            choose(key, c);
-            refresh();
-        });
-    }
-
-    /** Turns a choice on or off that others depend on, and says which of them changed with it. */
-    private void choose(String key, boolean v) {
-        final StringBuilder on = new StringBuilder(), off = new StringBuilder();
-        for (Map.Entry<String, Boolean> e : Link.experiment(key, v).entrySet()) {
-            final StringBuilder b = e.getValue() ? on : off;
-            b.append(b.length() == 0 ? "" : ", ").append((e.getKey().equals("even") ? even : lab.get(e.getKey())).getText().toString().split("\n")[0]);
-        }
-        if (on.length() + off.length() > 0) Toast.makeText(this, (on.length() > 0 ? t("함께 켬: ", "Also turned on: ") + on : "") + (on.length() > 0 && off.length() > 0 ? "\n" : "")
-                + (off.length() > 0 ? t("함께 끔: ", "Also turned off: ") + off : ""), Toast.LENGTH_LONG).show();
     }
 
     // ---- connection ----
@@ -629,8 +671,7 @@ public class MainActivity extends Activity {
         final Switch w = Ui.toggle(this, into, s, about, on);
         w.setOnCheckedChangeListener((v, c) -> {
             if (filling) return;
-            if (key.equals("even")) choose(key, c);
-            else Link.set(key, c);
+            Link.set(key, c);
             refresh();
         });
         return w;
@@ -669,10 +710,10 @@ public class MainActivity extends Activity {
         final Bundle s = Link.statusCached(this::refresh);  // fetched off the main thread; refresh again when it lands
         filling = true;  // the tile may have changed it
         for (int i = 0; i < MODES.length; ++i) if (MODES[i] == Link.mode()) mode.check(MODE + i);
-        pace.check(PACE + (Link.stable() ? 2 : Link.lowLatency() ? 1 : 0));
         auto.setChecked(known && !again && Link.auto());
-        for (Map.Entry<String, Switch> e : lab.entrySet()) e.getValue().setChecked(Link.chosen(e.getKey()));
-        even.setChecked(Link.chosen("even"));
+        final Choices can = Trial.choices();
+        lists(can);
+        fill(can);
         filling = false;
 
         // home
@@ -719,21 +760,7 @@ public class MainActivity extends Activity {
             else say(t("켜짐", "On"), t("화면이 움직이면 보간합니다.", "Interpolates when the picture moves.") + hot, Ui.ACCENT);
         }
 
-        // picture
-        Ui.say(paceAbout, Link.lowLatency() ? t("120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 대기열이 길어지면 보간 프레임을 일부 생략합니다.", "Cuts display latency in 60 fps games on a 120 Hz screen. Leaves out some interpolated frames when the queue gets long.")
-                : Link.stable() ? t("지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 써 보세요.", "Does not try to cut latency and stays at a safe value. Try it if the picture stutters now and then.") : t("지연을 가능한 만큼 줄이되, 화면이 걸리면 여유를 늘립니다.", "Cuts latency as far as possible and leaves more room when the picture stutters."));
-
         // lab
-        final Options now = Link.options();
-        final boolean low = now.lead.equals("low");
-        for (Map.Entry<String, Switch> e : lab.entrySet()) Ui.counts(e.getValue(), e.getKey().equals("small") || !now.light && !(low && e.getKey().equals("more")));
-        final String off = now.light ? t("화질의 가벼운 처리가 켜져 있어 해상도 줄여 처리만 적용됩니다.", "Light processing is on under Picture, so only Reduced size works.") : low ? t("저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다.", "In Low latency mode, 30 fps games are not brought to 120 fps.")
-                : now.fine && !now.even && Link.chosen("more") ? t("화질의 간격 고르게가 꺼져 있어 30fps 게임을 120fps로 만들지 않습니다.", "Even spacing is off under Picture, so 30 fps games are not brought to 120 fps.") : "";
-        Ui.say(labOff, off);
-        Ui.show(labOff, !off.isEmpty());
-        boolean any = false;
-        for (String key : Options.LAB) any |= Link.chosen(key);
-        leave.setEnabled(any);
         engine(live && s != null ? s.getString("engine", "") : null);
 
         // connection

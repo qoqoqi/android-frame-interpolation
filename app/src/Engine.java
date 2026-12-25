@@ -12,7 +12,7 @@ import java.util.Set;
 /**
  * Where the interpolation process starts, in the app's own engine and in a trial one (Pack) alike:
  *   CLASSPATH=<apk or engine.zip> app_process / local.fg.control.Engine <dir> <width> <height>
- * The broker only says what the user chose (FG_CHOSEN, FG_LEAD) and how large the screen is. What that means, which plans it
+ * The broker only passes on what the user chose from the list of this engine (FG_CHOSEN) and how large the screen is. What that means, which plans it
  * takes and which settings Live gets, is decided here, so that an engine brings its own rules. docs/ENGINE_PACK.md has the contract.
  */
 public final class Engine {
@@ -20,7 +20,12 @@ public final class Engine {
         final File dir = new File(a[0]);
         final String chosen = System.getenv("FG_CHOSEN");
         final Set<String> on = new HashSet<>(Arrays.asList((chosen == null ? "" : chosen).split(" ")));
-        final Options o = new Options(System.getenv("FG_LEAD"), on::contains);
+        String lead = "auto";
+        for (String w : on) {
+            if (w.startsWith("lead=")) lead = w.substring(5);
+            else if (w.matches("FG_[A-Z0-9_]+")) Os.setenv(w, "1", true);  // a switch of a trial engine that Live reads itself (docs/FLAGS.md)
+        }
+        final Options o = new Options(lead, on::contains);
         final int[] at = o.size(Integer.parseInt(a[1]), Integer.parseInt(a[2]));
         Files.write(new File(dir, "plan.bin").toPath(), o.plan(at[0], at[1]));
         // with both, the interpolation changes to the light one by itself while the normal one is too much

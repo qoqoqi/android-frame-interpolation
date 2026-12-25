@@ -17,7 +17,7 @@ public class SignPack {
         final byte[] all = sign(Files.readAllBytes(Paths.get(a[2])), (PrivateKey) k.getKey("fg", word));
         final Pack p = Pack.open(all, Pack.key(new ByteArrayInputStream(k.getCertificate("fg").getEncoded())));
         Files.write(Paths.get(a[3]), all);
-        System.out.println("engine " + p.name + " (" + p.id + "), api " + Pack.API + ", app " + p.app + ", " + p.tries.size() + " switches, " + all.length / 1024 + " KiB");
+        System.out.println("engine " + p.name + " (" + p.id + "), api " + Pack.API + ", app " + p.app + ", " + p.choices.keys().size() + " choices, " + all.length / 1024 + " KiB");
     }
 
     static byte[] sign(byte[] zip, PrivateKey key) throws Exception {

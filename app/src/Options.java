@@ -1,25 +1,15 @@
 package local.fg.control;
 
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Predicate;
 
 /**
- * What of the user's choices for the picture applies, given all the others. The one place with these rules: the broker starts the
- * interpolation from it and the app greys out what it says does not apply. No Android here, so OptionsTest goes through every combination.
- *
- * The light mode goes before the method, the method before its own extras: HUD protection belongs to the usual
- * method, a picture for every refresh to the finer one, and only at an even pace. The app keeps such choices from clashing (with()), so that each can have a
- * switch of its own. What does not apply because of the light or the low latency mode stays chosen, for when it does again.
+ * What the user's choices (../../live/engine.txt) mean for the picture: the plans, the size and the settings of Live. Part of the
+ * engine; the app does not look at it. The rules between the choices are in engine.txt, too; the few repeated here only keep a
+ * wrong combination from making a wrong plan. No Android here, so OptionsTest goes through every combination.
  */
 final class Options {
-    /** The names of the choices, in the preferences and on the way to the broker. */
-    static final String[] KEYS = {"light", "small", "fine", "hud", "more", "even", "bar", "ease"};
-    /** The ones still being tried, all off at first. */
-    static final String[] LAB = {"small", "fine", "hud", "more"};
-    private static final Set<String> ON = Set.of("even", "bar", "ease");
-
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
     final boolean light, small, fine, hud, more, even, bar, ease;
@@ -34,35 +24,6 @@ final class Options {
         more = chosen.test("more") && fine && even && !this.lead.equals("low");
         bar = chosen.test("bar");
         ease = chosen.test("ease");
-    }
-
-    /** What a choice is before the user makes one. */
-    static boolean initial(String key) {
-        return ON.contains(key);
-    }
-
-    /** What changes when the user turns a choice on or off: the choice itself, and those that cannot be with it or not without it. */
-    static Map<String, Boolean> with(String key, boolean on, Predicate<String> chosen) {
-        final Map<String, Boolean> e = new TreeMap<>();
-        if (on && (key.equals("fine") || key.equals("more"))) {
-            e.put("fine", true);
-            e.put("hud", false);
-            if (key.equals("more")) e.put("even", true);
-        } else if (on && key.equals("hud") || !on && key.equals("fine")) {
-            e.put("fine", false);
-            e.put("more", false);
-        } else if (!on && key.equals("even")) {
-            e.put("more", false);
-        }
-        e.put(key, on);
-        e.entrySet().removeIf(x -> chosen.test(x.getKey()) == x.getValue());
-        return e;
-    }
-
-    /** Choices made up to 0.21, where some hid others, as the ones that had an effect. */
-    static Map<String, Boolean> since021(Predicate<String> chosen) {
-        final boolean fine = chosen.test("fine"), hud = chosen.test("hud") && !fine;
-        return Map.of("hud", hud, "more", chosen.test("more") && fine && chosen.test("even"));
     }
 
     /** The size the interpolation works at, for a screen of w x h. */
@@ -91,11 +52,5 @@ final class Options {
         if (!bar) e.put("FG_KEEPBAR", "1");
         if (more) e.put("FG_MORE", "1");
         return e;
-    }
-
-    /** Whether a running interpolation can go on with these. */
-    boolean same(Options o) {
-        return lead.equals(o.lead) && light == o.light && small == o.small && fine == o.fine && hud == o.hud && more == o.more
-                && even == o.even && bar == o.bar && eases() == o.eases();
     }
 }

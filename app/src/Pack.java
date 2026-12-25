@@ -12,9 +12,7 @@ import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.cert.CertificateFactory;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.zip.ZipEntry;
@@ -35,23 +33,12 @@ final class Pack {
     /** Signed in front of the content, so that nothing else ever signed with the key passes for an engine. */
     static final byte[] PURPOSE = "frame interpolation engine 1\n".getBytes(StandardCharsets.US_ASCII);
 
-    /** A switch only this engine has: an environment variable that is "1" when on. */
-    static final class Try {
-        final String key, korean, english;
-
-        Try(String key, String korean, String english) {
-            this.key = key;
-            this.korean = korean;
-            this.english = english;
-        }
-    }
-
     final byte[] file;
     final String id;    // of the content: tells one from another
     final String name;
     final int app;      // the version code of the app it was built beside
     final String korean, english;  // what it is for
-    final List<Try> tries = new ArrayList<>();
+    final Choices choices;  // what it can be told
     /** The files by name; ENGINE holds the classes and can be a CLASSPATH as it is. */
     final Map<String, byte[]> files = new TreeMap<>();
     static final String ENGINE = "engine.zip";
@@ -76,16 +63,17 @@ final class Pack {
         if (about == null || files.remove("classes.dex") == null || !files.containsKey("liblive.so")) throw bad("parts");
         files.put(ENGINE, zip);
         final Map<String, String> m = new TreeMap<>();
-        for (String l : new String(about, StandardCharsets.UTF_8).split("\n")) {
+        final String said = new String(about, StandardCharsets.UTF_8);
+        try {
+            choices = Choices.parse(said);
+        } catch (IllegalArgumentException e) {
+            throw bad(e.getMessage());
+        }
+        for (String l : said.split("\n")) {
             final int s = l.indexOf(' ');
             if (s < 0) continue;
             final String k = l.substring(0, s), v = l.substring(s + 1).trim();
-            if (!k.equals("try")) m.put(k, v);
-            else {
-                final String[] x = v.split("\\|");
-                if (x.length != 3 || !x[0].matches("FG_[A-Z0-9_]{1,40}")) throw bad("try");
-                tries.add(new Try(x[0], x[1], x[2]));
-            }
+            if (k.matches("api|app|name|ko|en")) m.put(k, v);
         }
         name = m.getOrDefault("name", "");
         korean = m.getOrDefault("ko", "");

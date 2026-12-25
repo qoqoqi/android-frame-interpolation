@@ -49,9 +49,7 @@ public class Broker extends Binder {
 
     // wanted
     int mode = OFF;
-    Options options = new Options("auto", Options::initial);
-    String choices = "", lead = "auto";  // as the user made them, for the engine; `options` is what this app makes of them
-    List<String> tries = new ArrayList<>();  // switches only the trial engine has
+    String chosen = "";  // for the engine, which alone knows what it means (Choices.words)
     boolean fps, fpsSmall, hold, pinning;
 
     /** The trial engine in use, or null for the one in the app. Main thread, but for status(). */
@@ -351,17 +349,9 @@ public class Broker extends Binder {
     }
 
     void set(Bundle b) {
-        final Options now = new Options(b.getString("lead"), k -> b.getBoolean(k, Options.initial(k)));
-        final StringBuilder on = new StringBuilder();
-        for (String k : Options.KEYS) if (b.getBoolean(k, Options.initial(k))) on.append(on.length() == 0 ? "" : " ").append(k);
-        final List<String> t = b.getStringArrayList("tries");
-        final List<String> trying = t == null ? new ArrayList<>() : t;
-        // a trial engine may have rules of its own for the choices, so with one every change counts
-        final boolean restart = pack == null ? !now.same(options) : !choices.equals(on.toString()) || !lead.equals(now.lead) || !tries.equals(trying);
-        options = now;
-        choices = on.toString();
-        lead = now.lead;
-        tries = trying;
+        final String words = b.getString("chosen", "");
+        final boolean restart = !words.equals(chosen) && words.matches("[A-Za-z0-9_= ]{0,4000}");
+        if (restart) chosen = words;
         mode = b.getInt("mode");
         fps = b.getBoolean("fps");
         fpsSmall = b.getBoolean("fpsSmall");
@@ -589,9 +579,7 @@ public class Broker extends Binder {
         final String dir = pack == null ? DIR : DIR + "/trial";
         ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", PKG + ".Engine", dir, "" + w, "" + h).redirectErrorStream(true);
         p.environment().put("CLASSPATH", pack == null ? apk : dir + "/" + Pack.ENGINE);
-        p.environment().put("FG_CHOSEN", choices);
-        p.environment().put("FG_LEAD", lead);
-        if (pack != null) for (Pack.Try x : pack.tries) if (tries.contains(x.key)) p.environment().put(x.key, "1");
+        p.environment().put("FG_CHOSEN", chosen);
         p.environment().put("FG_FPS", "1");
         // Waits for the trial if it still runs (it ended long before any game, as a rule).
         if (android.os.Build.VERSION.SDK_INT >= 34 && !servers(apk))

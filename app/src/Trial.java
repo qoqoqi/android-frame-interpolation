@@ -11,14 +11,13 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 
 /** The trial engine the user put in, on the app's side: one file, kept until the user takes it out, it keeps stopping, or a newer app arrives. */
 final class Trial {
     /** One pre-release that always holds the engine to try now; "latest" never points to it. */
     static final String FROM = Update.RELEASES + "download/engine/engine.fge";
-    static final String PREFIX = "try.";  // its own switches in the preferences
     static volatile Pack pack;
+    private static volatile Choices own;  // of the engine in the app
     static volatile String problem = "";
     static volatile boolean busy;
 
@@ -106,19 +105,25 @@ final class Trial {
         Link.send();
     }
 
-    /** The switches of one engine say nothing about the next, even under the same name. */
-    private static void forget() {
-        final android.content.SharedPreferences.Editor e = Link.prefs.edit();
-        for (String k : Link.prefs.getAll().keySet()) if (k.startsWith(PREFIX)) e.remove(k);
-        e.apply();
+    /** What the engine in use can be told. */
+    static Choices choices() {
+        final Pack p = pack;
+        return p == null ? own : p.choices;
     }
 
-    /** Its own switches that are on. */
-    static ArrayList<String> tries() {
-        final ArrayList<String> on = new ArrayList<>();
-        final Pack p = pack;
-        if (p != null) for (Pack.Try x : p.tries) if (Link.prefs.getBoolean(PREFIX + x.key, false)) on.add(x.key);
-        return on;
+    static void init(Context c) {
+        try (InputStream in = c.getAssets().open("engine.txt")) {
+            own = Choices.parse(new String(Pack.read(in, 1 << 20), java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {  // it is in the app
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Switches for one trial say nothing about the next engine, even under the same name. The ordinary ones stay as they are. */
+    private static void forget() {
+        final android.content.SharedPreferences.Editor e = Link.prefs.edit();
+        for (String k : Link.prefs.getAll().keySet()) if (k.startsWith(Link.CHOICE + "FG_")) e.remove(k);
+        e.apply();
     }
 
     private Trial() {

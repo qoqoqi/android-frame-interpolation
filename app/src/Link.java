@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 
 /** The app's settings and its connection to the broker. */
 final class Link {
+    static final String CHOICE = "e.";  // before the name of each choice of the engine: they come from outside and must not meet a setting of ours
     static SharedPreferences prefs;
     private static Context app;
     private static volatile IBinder broker;
@@ -45,13 +46,12 @@ final class Link {
         born = SystemClock.elapsedRealtime();
         handle = new Handle(app);
         prefs = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        if (!prefs.getBoolean("apart", false)) {  // the experiments have a switch each since 0.22
-            put(Options.since021(Link::chosen));
-            prefs.edit().putBoolean("apart", true).apply();
+        Trial.init(app);
+        if (!prefs.getBoolean("own", false)) {  // since 0.24 the engine says what there is to choose; before, the app did
+            final SharedPreferences.Editor e = prefs.edit().putBoolean("own", true);
+            for (Map.Entry<String, String> x : Choices.since023(k -> prefs.contains(k) ? (Boolean) prefs.getBoolean(k, false) : null).entrySet()) e.putString(CHOICE + x.getKey(), x.getValue());
+            e.apply();
         }
-        // A switch since 0.22.2, on as it always was, but off for who had already chosen what it takes away. Decided once, here:
-        // from now on no other choice changes it.
-        if (!prefs.contains("ease")) put(Map.of("ease", !chosen("fine") && !chosen("hud")));
     }
 
     static void connected(IBinder b) {
@@ -166,45 +166,28 @@ final class Link {
         return prefs.getBoolean("auto", true);
     }
 
-    static boolean stable() {
-        return prefs.getBoolean("stable", false);
+    /** What the user chose, as it was kept, or null. */
+    static String kept(String key) {
+        return prefs.getString(CHOICE + key, null);
     }
 
-    static boolean lowLatency() {
-        return prefs.getBoolean("lowLatency", false);
-    }
-
-    /** What the user chose, whether or not it applies now. */
-    static boolean chosen(String key) {
-        return prefs.getBoolean(key, Options.initial(key));
-    }
-
-    /** What of it applies. */
-    static Options options() {
-        return new Options(stable() ? "3" : lowLatency() ? "low" : "auto", Link::chosen);
-    }
-
-    /** Everything that is still being tried, off. */
-    static void leaveLab() {
+    /** Changes a choice, and what cannot be with it or not without it. Says what else changed. */
+    static Map<String, String> choose(String key, String value) {
+        final Map<String, String> change = Trial.choices().with(key, value, Link::kept);
         final SharedPreferences.Editor e = prefs.edit();
-        for (String key : Options.LAB) e.remove(key);
+        for (Map.Entry<String, String> x : change.entrySet()) e.putString(CHOICE + x.getKey(), x.getValue());
         e.apply();
-        send();
-    }
-
-    /** Turns an experiment on or off, and what cannot be with it. Says what else changed. */
-    static Map<String, Boolean> experiment(String key, boolean on) {
-        final Map<String, Boolean> change = Options.with(key, on, Link::chosen);
-        put(change);
         send();
         change.remove(key);
         return change;
     }
 
-    private static void put(Map<String, Boolean> change) {
+    /** Everything that is still being tried, off. */
+    static void leaveLab() {
         final SharedPreferences.Editor e = prefs.edit();
-        for (Map.Entry<String, Boolean> x : change.entrySet()) e.putBoolean(x.getKey(), x.getValue());
+        for (Choices.Item i : Trial.choices().items) if (i.page.equals("lab") && !i.heading()) e.remove(CHOICE + i.key);
         e.apply();
+        send();
     }
 
     /** Keep 120 Hz when the device is hot. */
@@ -227,16 +210,7 @@ final class Link {
     }
 
     static void set(String key, boolean v) {
-        SharedPreferences.Editor editor = prefs.edit().putBoolean(key, v);
-        if (v && key.equals("stable")) editor.putBoolean("lowLatency", false);
-        if (v && key.equals("lowLatency")) editor.putBoolean("stable", false);
-        editor.apply();
-        send();
-    }
-
-    /** Steady, low latency, or neither: never both. */
-    static void pace(boolean stable, boolean low) {
-        prefs.edit().putBoolean("stable", stable).putBoolean("lowLatency", low && !stable).apply();
+        prefs.edit().putBoolean(key, v).apply();
         send();
     }
 
@@ -252,8 +226,6 @@ final class Link {
     static void send() {
         Bundle b = new Bundle();
         b.putInt("mode", mode());
-        b.putString("lead", options().lead);
-        for (String key : Options.KEYS) b.putBoolean(key, chosen(key));
         b.putBoolean("fps", fps());
         b.putBoolean("fpsSmall", fpsSmall());
         b.putBoolean("hold", hold());
@@ -262,7 +234,7 @@ final class Link {
         b.putStringArrayList("games", new ArrayList<>(games()));
         SEND.execute(() -> {
             Trial.load(app);
-            b.putStringArrayList("tries", Trial.tries());
+            b.putString("chosen", Trial.choices().words(Link::kept));
             call(Broker.SET, b);
         });
     }

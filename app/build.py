@@ -41,11 +41,11 @@ run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.contro
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.LifecycleTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PairingTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PolicyTest')
-run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.OptionsTest')
+run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.OptionsTest', here.parent / 'live/engine.txt')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.FeedbackTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.SessionTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PinTest')
-run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PackTest')
+run('java', '-cp', os.pathsep.join(map(str, (cls, test, jar))), 'local.fg.control.PackTest', here.parent / 'live/engine.txt')
 plans.check(f'{cls}{os.pathsep}{test}')
 run('java', '-cp', bt / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '31', '--lib', jar, '--output', work, *sorted(cls.rglob('*.class')))
 
@@ -63,7 +63,7 @@ with zipfile.ZipFile(work / 'u.apk') as src, zipfile.ZipFile(work / 'p.apk', 'w'
     for info in src.infolist():
         info.date_time = stamp
         z.writestr(info, src.read(info.filename))
-    for f, name in [(work / 'classes.dex', 'classes.dex'), (work / 'engine.cer', 'assets/engine.cer')] + [(f, f'assets/live/{f.name}') for f in sorted((work / 'live').iterdir()) if f.suffix in ('.spv', '.so')]:
+    for f, name in [(work / 'classes.dex', 'classes.dex'), (work / 'engine.cer', 'assets/engine.cer'), (here.parent / 'live/engine.txt', 'assets/engine.txt')] + [(f, f'assets/live/{f.name}') for f in sorted((work / 'live').iterdir()) if f.suffix in ('.spv', '.so')]:
         info = zipfile.ZipInfo(name, stamp)
         info.compress_type = zipfile.ZIP_DEFLATED
         info.external_attr = 0o644 << 16

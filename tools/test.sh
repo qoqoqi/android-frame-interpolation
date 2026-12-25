@@ -144,11 +144,11 @@ echo "== policy"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Policy.java app/src/Lang.java app/src/RecoveryStep.java app/test/PolicyTest.java
 java -cp out/test/classes local.fg.control.PolicyTest
 echo "== options"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Options.java app/test/OptionsTest.java
-java -cp out/test/classes local.fg.control.OptionsTest
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Plan.java app/src/Options.java app/src/Choices.java app/test/OptionsTest.java
+java -cp out/test/classes local.fg.control.OptionsTest live/engine.txt
 echo "== trial engine"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Lang.java app/src/Pack.java app/test/PackTest.java
-java -cp out/test/classes local.fg.control.PackTest
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Lang.java app/src/Choices.java app/src/Pack.java app/test/PackTest.java
+java -cp out/test/classes local.fg.control.PackTest live/engine.txt
 echo "== system display library"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/ServerJars.java app/test/ServerJarsTest.java
 java -cp out/test/classes local.fg.control.ServerJarsTest
