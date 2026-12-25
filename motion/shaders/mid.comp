@@ -24,8 +24,15 @@ mediump vec3 synthesize(vec2 pos) {
     if (how.x > 0.0 || how.y > 0.0) {
         mediump vec3 a = textureLod(T0, pos, 0.0).rgb, b = textureLod(T1, pos, 0.0).rgb, mean = mix(a, b, T);
         mediump float change = most(abs(a - b));
-        // Not trusted: the middle one of both warps and the plain mean, unless that mean would be a double image.
-        if (outA == outB) c = mix(c, max(min(wa, wb), min(max(wa, wb), mean)), how.x * (1.0 - smoothstep(0.05, 0.12, change)));
+        // Not trusted: the middle one of both warps and the plain mean, unless that mean would be a double image. Where it would
+        // (the picture changed a lot here: something moved that the field did not follow), the two warps are a double image
+        // too, a see-through one. Show the nearer frame as it is then, nudged towards the mean by at most 6 of 255 levels, as
+        // synth.comp's untrusted() does: no double image, only a jump.
+        if (outA == outB) {
+            mediump vec3 calm = max(min(wa, wb), min(max(wa, wb), mean)), one = T < 0.5 ? a : b;
+            one += clamp(mean - one, -6.0 / 255.0, 6.0 / 255.0);
+            c = mix(c, mix(calm, one, smoothstep(0.12, 0.25, change)), how.x);
+        }
         if (how.w > 0.2 && !outA && !outB) {  // a changing caption belongs to the next real frame: ink and outline from A
             mediump vec3 l = abs(vec3(dot(a, LUMA), dot(b, LUMA), dot(c, LUMA)) - 0.5);
             c = mix(c, a, smoothstep(0.28, 0.41, max(max(l.x, l.y), l.z)));

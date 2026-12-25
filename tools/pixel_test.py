@@ -27,12 +27,12 @@ MEASURED = {
     (1280, 720, 'light'): [0.63, 0.83, 1.146, 0.777, 0.117],
     (1280, 720, 'saver'): [0.279, 0.462, 0.866, 0.529, 0.021],
     (1280, 720, 'hud'): [0.377, 0.495, 0.847, 0.62, 0.005],
-    (1280, 720, 'fine'): [0.349, 0.357, 0.614, 0.386, 0.041],
+    (1280, 720, 'fine'): [0.351, 0.379, 0.666, 0.387, 0.041],  # mid.comp shows one frame where an untrusted warp would be see-through
     (1207, 543, 'normal'): [0.345, 0.654, 0.044],
     (1207, 543, 'light'): [0.853, 1.073, 0.168],
     (1207, 543, 'saver'): [0.33, 0.681, 0.038],
     (1207, 543, 'hud'): [0.427, 0.663, 0.013],
-    (1207, 543, 'fine'): [0.387, 0.388, 0.012],
+    (1207, 543, 'fine'): [0.389, 0.393, 0.012],
 }
 
 # The same for the moments a quarter and three quarters of the way: pan, objects, panel; the worse of the two. From an RTX 5070 plus the
