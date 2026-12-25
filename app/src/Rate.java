@@ -88,6 +88,13 @@ class Rate extends DisplayOverride {
 
     // ---- hidden interfaces, different up to Android 13 and since 14 ----
 
+    // The system's native code registers its methods on load and ends the process for a class it cannot find. Nothing OS has
+    // some of them in a second jar (com.android.server.am.NtResourceDetector, seen on a Nothing A024 with Android 17).
+    private static String serverJars() {
+        final String extra = "/system/framework/nt-services.jar";
+        return "/system/framework/services.jar" + (new java.io.File(extra).isFile() ? java.io.File.pathSeparator + extra : "");
+    }
+
     private void find() throws Throwable {
         if (token != null) return;
         Class<?> g = Class.forName("android.hardware.display.DisplayManagerGlobal");
@@ -99,7 +106,7 @@ class Rate extends DisplayOverride {
         } else {
             ClassLoader cl = (ClassLoader) Class.forName("com.android.internal.os.ClassLoaderFactory")
                     .getMethod("createClassLoader", String.class, String.class, String.class, ClassLoader.class, int.class, boolean.class, String.class)
-                    .invoke(null, "/system/framework/services.jar", null, null, ClassLoader.getSystemClassLoader(), 0, true, null);
+                    .invoke(null, serverJars(), null, null, ClassLoader.getSystemClassLoader(), 0, true, null);
             control = cl.loadClass("com.android.server.display.DisplayControl");
             Method lib = Runtime.class.getDeclaredMethod("loadLibrary0", Class.class, String.class);
             lib.setAccessible(true);
