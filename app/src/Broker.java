@@ -52,6 +52,8 @@ public class Broker extends Binder {
     Options options = new Options("auto", Options::initial);
     boolean fps, hold;
     final Rate screen = new Rate();
+    final Pin pin = new Pin();  // whether the game is slow enough to want 120 Hz
+    boolean pinned;
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
     boolean full;           // the game has as many pictures as the limited screen can show
@@ -329,22 +331,27 @@ public class Broker extends Binder {
             if (slot.active == null) {
                 screen.release();
                 if (!hot) screen.cool();
+                pin.reset();
+                pinned = false;
                 heat = 0;
                 hz = 0;
                 full = false;
                 return;
             }
-            boolean held = false;
+            boolean held = false, pins = false;
             if (hold && full) held = full = screen.hold(false);
             else if (hold && hot) held = screen.hold(true);
-            else if (hot) screen.release();
-            if (!hot && !held) screen.cool();
+            else if (hot) screen.release();  // the heat limit stands, also over the pin
+            else if (pin.wanted()) pins = screen.pin();
+            if (!hot && !held && !pins) screen.cool();
+            if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
+            pinned = pins;
             final float now = screen.now();
             heat = !hot ? 0 : held ? 2 : now < 61 ? 1 : 0;
             final String[] in = rate.split(" ");
             if (hold && !held && now > 0 && now < 61 && in.length > 1 && Integer.parseInt(in[1]) >= 43) full = true;  // from the next second on
             if (now > 0 && Math.abs(now - hz) > 1) {
-                if (hz > 0) System.out.println("screen: " + hz + " -> " + now + " Hz, hot " + hot + ", held " + held);
+                if (hz > 0) System.out.println("screen: " + hz + " -> " + now + " Hz, hot " + hot + ", held " + held + ", pinned " + pins);
                 tell("HZ " + now);
                 hz = now;
             }
@@ -356,6 +363,8 @@ public class Broker extends Binder {
     }
 
     void resetRate() {
+        pin.reset();
+        pinned = false;
         full = false;
         heat = 0;
         hz = 0;
@@ -518,6 +527,7 @@ public class Broker extends Binder {
                             } else {
                                 rate = line.replace(" rest", "");
                                 session.rate(line);
+                                pin.rate(line);
                                 hud();
                             }
                         });
