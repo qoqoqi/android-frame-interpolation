@@ -200,7 +200,10 @@ def fine(W, H):
     for o in search[2:]:
         o.kernel, o.tex = 'search4p', [packed.get(t, t) for t in o.tex]
     cut, = kind('cut')
-    cut.tex, cut.i[4], cut.f = [cut.tex[0], *look], 8, [0.045, 0.2]
+    # Its costs come from the colour picture. Two dark scenes, or two alike bright ones, cost little in absolute terms, so the
+    # absolute limit is low and the ratio to standing still decides; 0.3 still held on whole-screen pans of 128 px a game frame
+    # (docs/QUALITY_SEARCH.md). The original method keeps its limits: there the same pair cut fast pans.
+    cut.tex, cut.i[4], cut.f = [cut.tex[0], *look], 8, [0.005, 0.3]
     synth, = kind('synth')
     V = synth.tex[2]
     gw, gh = p.images[V][1:]

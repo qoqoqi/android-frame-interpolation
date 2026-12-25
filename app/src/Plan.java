@@ -185,7 +185,7 @@ final class Plan {
             v = o;
         }
         mark("motion");
-        run(CUT, 8, 8 * gh[0], new int[]{v, look[0], look[1]}, cut, true, new int[]{20, 12, gw[0], gh[0], 8}, .045, .2);
+        run(CUT, 8, 8 * gh[0], new int[]{v, look[0], look[1]}, cut, true, new int[]{20, 12, gw[0], gh[0], 8}, .005, .3);  // see mplan.py fine()
         mark("occlusion");
         final int cw = (aw + 3) / 4, ch = (ah + 3) / 4;
         final int[] cells = new int[5], jump = {8, 4, 2, 1};
