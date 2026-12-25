@@ -12,6 +12,7 @@ out.mkdir(parents=True, exist_ok=True)
 for f in out.iterdir():  # nothing from an older build may ride along into the APK
     if f.is_file() and f.suffix in ('.spv', '.so', '.dex', '.bin'):
         f.unlink()
+shutil.copy(here / 'hudfont.bin', out)  # the letters of the frame rate window (tools/hud_font.py)
 size = [*map(int, sys.argv[6:8])] if len(sys.argv) > 6 else [1920, 1080]
 plan = mplan.build(*size)
 (out / 'plan.bin').write_bytes(device.encode(plan))
