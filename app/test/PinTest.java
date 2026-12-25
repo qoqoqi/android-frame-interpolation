@@ -127,7 +127,10 @@ public class PinTest {
         p = new Pin();
         long t = 5000;
         for (int k = 0; k < 5; ++k, t += 2000) check(!p.fallen(t) && !p.fallen(t + 300) && !p.tired(t), "five falls, each seen twice");
-        check(p.fallen(t) && p.tired(t) && p.tired(t + 59000) && !p.tired(t + 60000), "the sixth in half a minute");
+        feed(p, "FPS 60 60", 3);
+        p.kept(60);
+        check(p.left() == 1, "seen below");
+        check(p.fallen(t) && p.left() == 0 && p.tired(t) && p.tired(t + 59000) && !p.tired(t + 60000), "the sixth in half a minute");
         t += 60000;
         for (int k = 0; k < 5; ++k, t += 1000) check(!p.fallen(t), "counted anew");
         check(p.fallen(t) && p.tired(t + 119000) && !p.tired(t + 120000), "twice as long");
