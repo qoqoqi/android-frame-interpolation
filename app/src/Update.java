@@ -212,6 +212,11 @@ public class Update extends JobService {
         return false;
     }
 
+    /** The numbers began anew at 0.1 after 0.23, with the engine that can be swapped: 0.1 stands right after 0.23, and before 0.23.1 and 0.24. Nothing below 0.9 was published before. */
+    static String place(String v) {
+        return newer("0.9", v) ? "0.23." + v : v;
+    }
+
     static String installed(Context c) {
         try {
             return c.getPackageManager().getPackageInfo(Broker.PKG, 0).versionName;
@@ -223,6 +228,6 @@ public class Update extends JobService {
     /** The version to tell the user about, or null. */
     static String newest(Context c) {
         final String v = Link.prefs.getString("latest", "");
-        return !v.isEmpty() && newer(v, installed(c)) ? v : null;
+        return !v.isEmpty() && newer(place(v), place(installed(c))) ? v : null;
     }
 }

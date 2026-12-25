@@ -41,7 +41,8 @@ def find(pattern, s):
 
 
 def version(s):
-    return tuple(int(n) for n in re.findall(r'\d+', s))
+    n = tuple(int(n) for n in re.findall(r'\d+', s))
+    return n if n >= (0, 9) else (0, 23) + n  # the app's numbers began anew at 0.1 after 0.23 (Update.java)
 
 
 class Answer:

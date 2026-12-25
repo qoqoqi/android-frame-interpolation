@@ -18,5 +18,9 @@ public class UpdateTest {
         is(Update.newer("1.0", "0.99"), true);
         is(Update.newer("0.18.5.1", "0.18.5"), true);
         is(Update.newer("0.18.6", "0.18.5.1"), true);
+        // 0.1 came after 0.23
+        final String[] order = {"0.9", "0.10", "0.22.3.1", "0.23", "0.1", "0.1.1", "0.2", "0.23.1", "0.24", "1.0"};
+        for (int i = 0; i < order.length; ++i)
+            for (int k = 0; k < order.length; ++k) is(Update.newer(Update.place(order[i]), Update.place(order[k])), i > k);
     }
 }

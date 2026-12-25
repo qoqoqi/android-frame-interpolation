@@ -37,6 +37,8 @@ with tempfile.TemporaryDirectory() as t:
     (t / 'version').write_text(re.search(r'versionCode="(\d+)"', manifest)[1])
     # the tool compares its own version with the latest release, so it has to be the app's
     name = (re.search(r'versionName="([\d.]+)"', manifest)[1].split('.') + ['0'] * 3)[:4]
+    if name[0] == '0' and int(name[1]) < 9:  # the numbers began anew at 0.1 after 0.23 (Update.java)
+        name = ['0', '23'] + name[:2]
     (t / 'Version.cs').write_text(f'[assembly: System.Reflection.AssemblyVersion("{".".join(name)}")]\n')
     (t / 'icon.ico').write_bytes(icon())
     (t / 'app.manifest').write_text('''<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

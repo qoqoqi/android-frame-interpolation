@@ -260,11 +260,11 @@ class SetupWindow : Form
         }
     }
 
-    // "0.18" as 0.18.0.0: a part that is not there counts as less than 0 otherwise.
+    // "0.18" as 0.18.0.0: a part that is not there counts as less than 0 otherwise. The numbers began anew at 0.1 after 0.23 (Update.java, build_pc.py).
     static Version Full(string v)
     {
         var p = v.Split('.').Select(int.Parse).Concat(new[] { 0, 0, 0 }).ToArray();
-        return new Version(p[0], p[1], p[2], p[3]);
+        return p[0] == 0 && p[1] < 9 ? new Version(0, 23, p[0], p[1]) : new Version(p[0], p[1], p[2], p[3]);
     }
 
     LinkLabel Link(string s, EventHandler go)
