@@ -46,12 +46,17 @@ final class Pin {
      * between, and a faster one is held back. So 120 Hz is asked for then, too, and not given up again: it would only fall anew.
      */
     void screen(float hz) {
-        low = !on && hz > 0 && hz < 61 && seen >= 43 ? low + 1 : 0;
+        low = !stay && hz > 0 && hz < 61 && seen >= 43 ? low + 1 : 0;  // also after rate() asked: where only 120 Hz is allowed, that alone changes nothing
         if (low >= START) on = stay = true;
     }
 
     boolean wanted() {
         return on;
+    }
+
+    /** Whether it was seen at 60 Hz with a game that filled it. */
+    boolean fell() {
+        return stay;
     }
 
     /** A new interpolation, or the old one gone: nothing is known about the game. */
