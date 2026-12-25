@@ -9,6 +9,8 @@
 #include "rest.hpp"
 #include "sift.hpp"
 
+#include <android/choreographer.h>
+#include <android/looper.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <poll.h>
@@ -1020,6 +1022,23 @@ extern "C" JNIEXPORT jboolean JNICALL Java_Live_drawHud(JNIEnv* env, jclass, job
     return JNI_TRUE;
 }
 
+// Tells the broker of each change of the refresh rate as it happens ("SCREEN <rate>"), so that it need not wait for its next look.
+static void watchScreen() {
+    std::thread([] {
+        ALooper_prepare(0);
+        AChoreographer* c = AChoreographer_getInstance();
+        if (!c) return;
+        AChoreographer_registerRefreshRateCallback(c, [](int64_t period, void*) {
+            static int64_t before = 0;
+            if (period <= 0 || std::abs(period - before) < period / 50) return;
+            before = period;
+            std::printf("SCREEN %.2f\n", 1e9 / double(period));
+            std::fflush(stdout);
+        }, nullptr);
+        for (;;) if (ALooper_pollOnce(-1, nullptr, nullptr, nullptr) == ALOOPER_POLL_ERROR) return;
+    }).detach();
+}
+
 extern "C" JNIEXPORT void JNICALL Java_Live_refresh(JNIEnv*, jclass, jdouble hz) {
     if (hz >= 20 && hz <= 500) live.cycleNow = int64_t(1e9 / hz);
 }
@@ -1041,6 +1060,7 @@ extern "C" JNIEXPORT void JNICALL Java_Live_run(JNIEnv* env, jclass c, jdouble s
             return window;
         };
     }
+    watchScreen();
     live.run(seconds);
     if (dump) {
         const char* d = env->GetStringUTFChars(dump, nullptr);

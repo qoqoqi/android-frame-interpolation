@@ -64,6 +64,8 @@ public class Broker extends Binder {
     float hz;               // what the interpolation knows
     volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
     boolean full;           // the game has as many pictures as the limited screen can show
+    long broughtAt;         // when changed() last asked for 120 Hz
+    int brought;            // how often it did in this interpolation
     long retryRateAt;      // back off after a display service error
     IBinder handle;         // the touch side of the frame rate window, in the app
     int handleW, handleH;   // the screen it was last shown for
@@ -429,13 +431,14 @@ public class Broker extends Binder {
                 heat = 0;
                 hz = 0;
                 full = false;
+                brought = 0;
                 return;
             }
             boolean held = false, pins = false;
             if (hold && full) held = full = screen.hold(false, pin.fell());
             else if (hold && hot) held = screen.hold(true, pin.fell());
             else if (hot) screen.release();  // the heat limit stands, also over the pin
-            if (!hot && !held && pinning && pin.wanted()) pins = screen.pin(pin.fell());
+            if (!hot && !held && pinning && pin.wanted()) pins = screen.pin(pin.fell(), pin.again());
             if (!hot && !held && !pins) screen.cool();
             if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
             final boolean before = pinned && pins, fell = pin.fell();
@@ -444,6 +447,7 @@ public class Broker extends Binder {
             if (before) pin.kept(now);
             else pin.screen(hot && !held ? 0 : now);  // held and still at 60 Hz: an app in front asks for it
             if (!fell && pin.fell()) System.out.println("screen: at " + now + " Hz with a game at " + rate + ", apps may not ask for less from now on");
+            else if (pin.left() == 1 || pin.left() == 10 || pin.left() == 30) System.out.println("screen: left 120 Hz all the same, for " + pin.left() + " s, asking again (" + screen.both() + ")");
             heat = !hot ? 0 : held ? 2 : now < 61 ? 1 : 0;
             final String[] in = rate.split(" ");
             if (hold && !held && !pins && in.length > 1 && Pin.fills(Integer.parseInt(in[1]), now)) full = true;  // from the next second on
@@ -455,6 +459,29 @@ public class Broker extends Binder {
         } catch (Throwable e) {
             System.out.println("refresh rate: " + cause(e));
             retryRateAt = SystemClock.elapsedRealtime() + 30000;
+            resetRate();
+        }
+    }
+
+    /** The screen has just changed its rate. While it is kept at 120 Hz it is brought back at once, not at the next look. */
+    void changed(float to) {
+        final long t = SystemClock.elapsedRealtime();
+        if (!pinned || retryRateAt != 0 || !pin.dropped(to) || t - broughtAt < 200) return;
+        broughtAt = t;
+        try {
+            if (!screen.pin(true, true)) return;
+            final int n = ++brought;
+            if (n > 3 && n % 50 != 0) return;
+            main.postDelayed(() -> {
+                try {
+                    System.out.println("screen: fell to " + to + " Hz, asked for 120 Hz at once (" + n + "), now " + screen.both());
+                } catch (Throwable e) {
+                    System.out.println("refresh rate: " + cause(e));
+                }
+            }, 300);
+        } catch (Throwable e) {
+            System.out.println("refresh rate: " + cause(e));
+            retryRateAt = t + 30000;
             resetRate();
         }
     }
@@ -622,6 +649,13 @@ public class Broker extends Binder {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
                 for (String l; (l = r.readLine()) != null; ) {
                     if (log) System.out.println(l);
+                    if (l.startsWith("SCREEN ")) {
+                        final float to = Float.parseFloat(l.substring(7));
+                        main.post(() -> {
+                            if (slot.active == c) changed(to);
+                        });
+                        continue;
+                    }
                     if (l.startsWith("window: ")) {
                         final String line = l;
                         main.post(() -> {

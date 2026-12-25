@@ -32,6 +32,7 @@ class Rate extends DisplayOverride {
     private Class<?> control;
     private boolean pinning;  // what is replaced is pin()'s, not a heat limit
     private boolean tight;    // and apps may not ask for less
+    private boolean other;    // which of two marks that differ by next to nothing was set last: the same range again changes nothing
 
     static int thermal() throws Throwable {
         Object s = Class.forName("android.os.IThermalService$Stub").getMethod("asInterface", IBinder.class)
@@ -50,6 +51,14 @@ class Rate extends DisplayOverride {
             return android.os.Build.VERSION.SDK_INT < 34 ? rate(m) : Math.min(rate(m), number(info, "renderFrameRate"));
         }
         return 0;
+    }
+
+    /** The same with the rate of the panel, which since Android 14 may be higher than what is drawn. */
+    String both() throws Throwable {
+        Object info = info();
+        final int active = info.getClass().getField("activeDisplayModeId").getInt(info);
+        for (Object m : modes(info)) if (number(m, "id") == active) return now() + " Hz, panel " + rate(m);
+        return now() + " Hz";
     }
 
     /** Call every second while it is not hot. */
@@ -95,14 +104,14 @@ class Rate extends DisplayOverride {
      * system already allows 120 Hz or less (a heat limit, a user who chose 60 Hz), or there is no such mode.
      * `fallen`: the screen was seen at 60 Hz while the game filled it (Pin.fell()). Then a system that allows just 120 Hz counts,
      * too: allowed is not used. And apps may no longer ask for less: one in front that does (a video app, for the rate of its
-     * video) would be followed all the same, but for a moment after a touch.
+     * video) would be followed all the same, but for a moment after a touch. `again`: set it anew though it is still in place.
      */
-    boolean pin(boolean fallen) throws Throwable {
+    boolean pin(boolean fallen, boolean again) throws Throwable {
         find();
         if (ours != null && !pinning) release();  // a replaced heat limit is the system's to bring back now that it is gone
         Object is = get();
         if (ours != null && is.equals(ours)) {
-            if (tight == fallen) return true;
+            if (tight == fallen && !(fallen && again)) return true;
             is = system;
         }
         ours = null;
@@ -115,7 +124,7 @@ class Rate extends DisplayOverride {
             if (even(m)) best = m;
         }
         if (best == null) return false;
-        apply(is, make(is, (int) number(best, "id"), rate(best), fallen ? rate(best) - TIGHT_PIN : PIN));
+        apply(is, make(is, (int) number(best, "id"), rate(best), fallen ? rate(best) - TIGHT_PIN - ((other = again && !other) ? 0.005f : 0) : PIN));
         tight = fallen;
         pinning = true;
         return true;
