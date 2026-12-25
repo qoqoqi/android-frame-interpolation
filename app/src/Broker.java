@@ -347,6 +347,7 @@ public class Broker extends Binder {
             if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
             pinned = pins;
             final float now = screen.now();
+            pin.screen(hot || held ? 0 : now);
             heat = !hot ? 0 : held ? 2 : now < 61 ? 1 : 0;
             final String[] in = rate.split(" ");
             if (hold && !held && !pins && now > 0 && now < 61 && in.length > 1 && Integer.parseInt(in[1]) >= 43) full = true;  // from the next second on

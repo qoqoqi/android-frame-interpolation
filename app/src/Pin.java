@@ -11,8 +11,8 @@ final class Pin {
     static final int SLOW = 62, FAST = 75;  // in fps: at most this asks for the pin, at least this for a while ends it
     static final int START = 2, END = 3;     // seconds in a row
 
-    private int slow, fast;
-    private boolean on;
+    private int slow, fast, low, seen;
+    private boolean on, stay;
 
     /**
      * One "FPS" line. Menus and still pictures say nothing. While the picture goes through as it is (" rest") only a fast game
@@ -27,16 +27,27 @@ final class Pin {
         } catch (NumberFormatException e) {
             return;
         }
+        seen = in;
         if (in < 15 || f.length > 3 && in < FAST) return;
         if (in <= SLOW) {
             fast = 0;
             if (++slow >= START) on = true;
         } else if (in >= FAST) {
             slow = 0;
-            if (++fast >= END) on = false;
+            if (++fast >= END && !stay) on = false;
         } else {
             slow = fast = 0;  // in between: whatever was decided stays
         }
+    }
+
+    /**
+     * The rate the screen runs at, once a second while it is not hot. Some systems let it fall to 60 Hz after a few seconds although
+     * they allow more (a Lenovo TB324ZC with every app it does not know). A game of 60 fps then fills it and gets no frames in
+     * between, and a faster one is held back. So 120 Hz is asked for then, too, and not given up again: it would only fall anew.
+     */
+    void screen(float hz) {
+        low = !on && hz > 0 && hz < 61 && seen >= 43 ? low + 1 : 0;
+        if (low >= START) on = stay = true;
     }
 
     boolean wanted() {
@@ -45,7 +56,7 @@ final class Pin {
 
     /** A new interpolation, or the old one gone: nothing is known about the game. */
     void reset() {
-        slow = fast = 0;
-        on = false;
+        slow = fast = low = seen = 0;
+        on = stay = false;
     }
 }

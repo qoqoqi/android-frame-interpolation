@@ -54,6 +54,25 @@ public class PinTest {
         feed(p, "FPS 60 60 rest", 10);
         check(!p.wanted(), "the rate of a 60 Hz screen does not ask for it");
 
+        // the system lets the screen fall to 60 Hz by itself, which a 60 fps game fills
+        p = new Pin();
+        feed(p, "FPS 60 60 rest", 5);
+        p.screen(60);
+        check(!p.wanted(), "one second at 60 Hz is not enough");
+        p.screen(144);
+        p.screen(60);
+        check(!p.wanted(), "in a row");
+        p.screen(60);
+        check(p.wanted(), "a game that fills a 60 Hz screen asks for it");
+        feed(p, "FPS 120 120 rest", 10);
+        check(p.wanted(), "not given up again, the screen would only fall anew");
+        p.reset();
+        feed(p, "FPS 30 60", 1);
+        p.screen(60);
+        p.screen(60);
+        p.screen(0);
+        check(!p.wanted(), "a 30 fps game has room at 60 Hz, and nothing is left from before");
+
         // a 90 fps game never asks
         p = new Pin();
         feed(p, "FPS 90 90", 100);
