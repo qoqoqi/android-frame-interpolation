@@ -25,6 +25,8 @@ Since 0.24 the **app** and the **engine** are separate. The app connects to the 
 An engine is already inside the app. **You do not need to download the DLL separately.** The settings that are gone and all details are in the [changes](CHANGELOG.md) (Korean).
 
 ## Install
+> **AYN and Retroid devices:** there is a [separate edition, 0.1](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.1-ayn), that connects with one button, without a PC or registration. It is still a trial. The ordinary app below works on them too.
+
 ### What you need
 - A 64-bit ARM device with Android 12 or newer
 - A 120 Hz screen to see 60 fps games at 120 fps
