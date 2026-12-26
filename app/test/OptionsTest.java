@@ -1,65 +1,123 @@
 package local.fg.control;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
+/** The list of choices the engine gives the app (live/engine.txt), and what the engine makes of what comes back. */
 public class OptionsTest {
+    private static final String[] KEYS = {"small", "more", "even", "bar"};
+
     private static void check(boolean ok, String what) {
         if (!ok) throw new AssertionError(what);
     }
 
-    private static void apply(Set<String> on, Map<String, Boolean> change) {
-        for (Map.Entry<String, Boolean> e : change.entrySet()) if (e.getValue()) on.add(e.getKey()); else on.remove(e.getKey());
-    }
-
-    /** No choice that another one hides, but for the light and the low latency mode. */
+    /** No choice that lacks what it needs. */
     private static boolean calm(Set<String> on) {
-        if (on.contains("more") && !on.contains("even")) return false;
-        return on.contains("fine") ? !on.contains("hud") : !on.contains("more");
+        return !on.contains("more") || on.contains("even");
     }
 
-    public static void main(String[] args) {
-        final int n = Options.KEYS.length;
+    /** The rules of engine.txt, written out. */
+    private static Map<String, String> before(String key, boolean on, Set<String> now) {
+        final Map<String, Boolean> e = new TreeMap<>();
+        if (on && key.equals("more")) e.put("even", true);
+        if (!on && key.equals("even")) e.put("more", false);
+        e.put(key, on);
+        final Map<String, String> r = new TreeMap<>();
+        for (Map.Entry<String, Boolean> x : e.entrySet()) if (now.contains(x.getKey()) != x.getValue()) r.put(x.getKey(), x.getValue() ? "1" : "0");
+        return r;
+    }
+
+    private static boolean same(Options a, Options b) {
+        return a.lead.equals(b.lead) && a.environment().equals(b.environment()) && Arrays.equals(a.size(1920, 1080), b.size(1920, 1080)) && Arrays.equals(a.plan(1280, 720), b.plan(1280, 720));
+    }
+
+    /** As Engine reads it. */
+    private static Options read(String words) {
+        final Set<String> on = new HashSet<>(Arrays.asList(words.split(" ")));
+        String lead = "auto";
+        for (String w : on) if (w.startsWith("lead=")) lead = w.substring(5);
+        return new Options(lead, on::contains);
+    }
+
+    public static void main(String[] args) throws Exception {
+        final String text = new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8);
+        final Choices c = Choices.parse(text);
+        for (String l : text.split("\n")) check(l.matches("(#|section |switch |choice |option |needs |never |mutes |only |ask |number |for ).*"), "an unknown line: " + l);
+        for (Choices.Item i : c.items) {
+            check(i.page.equals("picture") || i.page.equals("lab") || i.page.equals("play"), "page: " + i.page);
+            for (Choices.Item w : i.several() ? i.options : java.util.List.of(i)) for (String[] x : new String[][]{{w.korean, w.english}, {w.aboutKorean, w.aboutEnglish}})
+                check(w.heading() && x == null || x[0].isEmpty() && x[1].isEmpty() && w.heading() || x[0].matches("(?s).*[가-힣].*") && !x[1].isEmpty() && !x[1].matches("(?s).*[가-힣].*"), "words: " + w.key + " " + x[0]);
+        }
+        final Set<String> all = new HashSet<>(Arrays.asList(KEYS));
+        all.add("lead");
+        final Set<String> screen = Set.of("hold");  // for Features, not for the picture
+        all.addAll(screen);
+        check(c.keys().equals(all), "Options and engine.txt know different choices: " + c.keys());
+        for (String k : c.keys()) check(c.item(k).first.equals(k.equals("lead") ? "auto" : k.equals("even") || k.equals("bar") || k.equals("hold") ? "1" : "0"), "first: " + k);
+        final Choices maker = Choices.parse("switch a|lab|0|가|A||\nonly a maker oppo oneplus realme\nswitch b|lab|0|나|B||\nswitch c|lab|0|다|C||\nnever b c\n");
+        maker.here("Retroid", s -> false);
+        check(!maker.offered(maker.item("a")) && !maker.words(k -> "1").contains("a"), "offered on another device");
+        maker.here("OnePlus", s -> false);
+        check(maker.offered(maker.item("a")) && maker.words(k -> "1").contains("a"), "not offered");
+        check(maker.with("b", "1", Map.of("c", "1")::get).equals(Map.of("b", "1", "c", "0")), "never both");
+        final Choices some = Choices.parse("switch a|lab|0|가|A||\nswitch b|lab|0|나|B||\nswitch c|lab|0|다|C||\nonly a maker ayn\nonly a service S\nonly b weather rain\nask c|제목|Title|글\\n줄|Text|켜기|On\n");
+        some.here("AYN", "S"::equals);
+        check(some.offered(some.item("a")) && !some.offered(some.item("b")) && some.offered(some.item("c")) && some.item("c").ask[2].equals("글\n줄"), "only and ask");
+        some.here("AYN", s -> false);
+        check(!some.offered(some.item("a")), "without the service");
+        check(c.words(k -> null).equals("hold lead=auto even bar") && c.words(k -> "nonsense").equals(c.words(k -> null)), "at first: " + c.words(k -> null));
+
+        final int n = KEYS.length;
         final byte[] fine = Plan.fine(1280, 720);
-        final byte[][] usual = new byte[4][];
-        for (int k = 0; k < 4; ++k) usual[k] = Plan.build(1280, 720, (k & 1) != 0, (k & 2) != 0);
         for (String lead : new String[]{"auto", "low", "3"}) for (int mask = 0; mask < 1 << n; ++mask) {
             final Set<String> on = new HashSet<>();
-            for (int k = 0; k < n; ++k) if ((mask >> k & 1) != 0) on.add(Options.KEYS[k]);
+            final Map<String, String> kept = new HashMap<>(Map.of("lead", lead));
+            for (int k = 0; k < n; ++k) {
+                if ((mask >> k & 1) != 0) on.add(KEYS[k]);
+                kept.put(KEYS[k], on.contains(KEYS[k]) ? "1" : "0");
+            }
             final Options o = new Options(lead, on::contains);
             final String at = lead + " " + on;
-            // as the broker decided it in 0.21, written out
-            final boolean light = on.contains("light"), f = on.contains("fine"), hud = on.contains("hud"), low = lead.equals("low");
-            check(Arrays.equals(o.plan(1280, 720), f && !light ? fine : usual[(light ? 1 : 0) + (hud ? 2 : 0)]), "plan: " + at);
+            final boolean low = lead.equals("low");
+            check(Arrays.equals(o.plan(1280, 720), fine), "plan: " + at);
             final Map<String, String> e = o.environment();
-            check(e.containsKey("FG_MORE") == (on.contains("more") && f && on.contains("even") && !light && !low), "more: " + at);  // Live ignored it with low latency
+            check(e.containsKey("FG_MORE") == (on.contains("more") && on.contains("even") && !low), "more: " + at);  // Live ignored it with low latency
             check(e.containsKey("FG_LOW_LATENCY") == low, at);
             check(e.containsKey("FG_UNEVEN") != on.contains("even") && e.containsKey("FG_KEEPBAR") != on.contains("bar"), at);
             check((o.size(1920, 1080)[0] == 1440) == on.contains("small"), "size: " + at);
-            // never two methods at once, and nothing that was not chosen
-            check(!(o.fine && (o.hud || o.light)) && !(o.light && (o.hud || o.more)), at);
-            check(o.same(new Options(lead, on::contains)), at);
-            check(o.eases() == (on.contains("ease") && !light), "eases: " + at);  // its own switch, whatever else is chosen
-            // choices of 0.21 give the same as before, and nothing hides another any more
-            final Set<String> now = new HashSet<>(on);
-            apply(now, Options.since021(on::contains));
-            final Options q = new Options(lead, now::contains);
-            check(Arrays.equals(q.plan(1280, 720), o.plan(1280, 720)) && q.more == o.more && calm(now), "since 0.21: " + at);
-            // whatever is pressed, it applies, and still nothing hides another
-            if (calm(on)) for (String key : new String[]{"small", "fine", "hud", "more", "even"}) for (boolean to : new boolean[]{false, true}) {
+            // the app leaves out what does not apply, and that changes nothing
+            final String words = c.words(kept::get);
+            check(same(o, read(words)), "words: " + at + " gives " + words);
+            for (String k : c.muted(kept::get).keySet()) check(!words.matches("(.* )?" + k + "( .*)?"), "muted: " + at);
+            // choices of the versions before give the same, and nothing hides another any more
+            final Map<String, Boolean> old = new HashMap<>();
+            for (String k : KEYS) old.put(k, on.contains(k));
+            old.put("stable", lead.equals("3"));
+            old.put("lowLatency", low);
+            old.put("fine", true);
+            final Map<String, String> now = Choices.since023(old::get);
+            final Set<String> after = new HashSet<>();
+            for (String k : KEYS) if (c.on(k, now::get)) after.add(k);
+            check(same(o, read(c.words(now::get))) && calm(after), "since 0.23: " + at + " gives " + now);
+            // whatever is pressed changes the same as before, applies, and still nothing hides another
+            if (calm(on)) for (String key : KEYS) for (boolean to : new boolean[]{false, true}) {
+                final Map<String, String> change = c.with(key, to ? "1" : "0", kept::get);
+                check(change.equals(before(key, to, on)), key + " " + to + ": " + at + " gives " + change);
                 final Set<String> next = new HashSet<>(on);
-                apply(next, Options.with(key, to, on::contains));
-                check(calm(next) && next.contains(key) == to && next.contains("small") == (key.equals("small") ? to : on.contains("small")), key + " " + to + ": " + at);
+                for (Map.Entry<String, String> x : change.entrySet()) if (x.getValue().equals("1")) next.add(x.getKey()); else next.remove(x.getKey());
+                check(calm(next) && next.contains(key) == to, key + " " + to + ": " + at);
             }
+            for (String to : new String[]{"auto", "low", "3"}) check(c.with("lead", to, kept::get).equals(to.equals(lead) ? Map.of() : Map.of("lead", to)), "lead " + to + ": " + at);
         }
-        final Options none = new Options("nonsense", Options::initial);
-        check(none.lead.equals("auto") && none.even && none.bar && !none.light && none.eases(), "initial");
-        for (String k : Options.LAB) check(!Options.initial(k) && Arrays.asList(Options.KEYS).contains(k), k);
-        // a choice that does not apply must not restart the interpolation; one that does must
-        final Options a = new Options("auto", Set.of("fine")::contains);
-        check(a.same(new Options("auto", Set.of("fine", "hud")::contains)) && !a.same(new Options("auto", Set.of("fine", "more", "even")::contains)), "restart");
+        check(Choices.since023(k -> null).isEmpty(), "a new installation");
+        check(Choices.since023(Map.of("more", true, "even", true, "light", true, "hud", true)::get).equals(Map.of("more", "0", "even", "1")), "more pictures without the new method did nothing");
         System.out.println((3 << n) + " combinations of the options ok");
     }
 }

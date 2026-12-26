@@ -28,8 +28,8 @@ public class SessionTest {
         s.rate("FPS 120 120 rest");
         s.rate("FPS 0 0 rest");
         s.rate("FPS x");
-        s.stat("STAT rest=0 light=1 gpu_ms=9");
-        s.stat("STAT rest=1 light=0 gpu_ms=1");
+        s.stat("STAT rest=0 gpu_ms=9");
+        s.stat("STAT rest=1 gpu_ms=1");
         s.window("window: x");
         check(s.window.isEmpty());
         s.window("window: 1920x1080, turned 0 of 1");
@@ -37,11 +37,11 @@ public class SessionTest {
         s.window("window: 1920x1080, turned 0 of 2");
         check(s.window.equals("보간 그림: 1920x1080, 돌리지 않음(2)"));
         s.window("window: 1800x2880, turned 90 of 2");
-        check(s.text(62000).equals("지금 보간: 1분 1초, 평균 55 → 70fps (가장 낮을 때 60), 쉰 시간 2초\n보간 그림: 1800x2880, 미리 90° 돌림\nSTAT rest=0 light=1 gpu_ms=9"));
+        check(s.text(62000).equals("지금 보간: 1분 1초, 평균 55 → 70fps (가장 낮을 때 60), 쉰 시간 2초\n보간 그림: 1800x2880, 미리 90° 돌림\nSTAT rest=0 gpu_ms=9"));
         s.end = 62000;
         s.why = "acquire timeout";
         s.layers = "층 2개 중 GPU 합성 1개";
-        check(s.text(182000).equals("지난 보간: 1분 1초, 2분 전에 끝남, 평균 55 → 70fps (가장 낮을 때 60), 쉰 시간 2초\n멈춘 까닭: acquire timeout\n보간 그림: 1800x2880, 미리 90° 돌림\n층 2개 중 GPU 합성 1개\nSTAT rest=0 light=1 gpu_ms=9"));
+        check(s.text(182000).equals("지난 보간: 1분 1초, 2분 전에 끝남, 평균 55 → 70fps (가장 낮을 때 60), 쉰 시간 2초\n멈춘 까닭: acquire timeout\n보간 그림: 1800x2880, 미리 90° 돌림\n층 2개 중 GPU 합성 1개\nSTAT rest=0 gpu_ms=9"));
         System.out.println("diagnostics of the last session ok");
     }
 }

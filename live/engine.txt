@@ -1,0 +1,24 @@
+# What the engine can be told, for the app to show (docs/ENGINE_PACK.md). The app only draws this list and keeps the choices;
+# live/java says what they mean: Options.java for the picture, Features.java for the rest. In order of appearance; the pages are
+# "play" (on the home page), "picture" and "lab".
+# Raise the number with every engine that is given out: an app does not take one with a lower number than its own.
+number 1
+# Whose it is: the app for AYN and Retroid has engines of its own.
+for general
+section play|화면 주사율|Refresh rate
+switch hold|play|1|120Hz 유지|Keep 120 Hz|60fps 이하 게임을 보간하는 동안 화면을 120Hz로 유지합니다. 144Hz나 165Hz 화면에서는 60fps가 고르게 나뉘지 않아 끊겨 보이고, 화면이 60Hz로 떨어지면 새 그림이 들어갈 자리가 없기 때문입니다. 기기가 뜨거워 시스템이 60Hz로 묶을 때도 120Hz를 지키므로 더 뜨거워질 수 있습니다.|Keeps the screen at 120 Hz while a game of up to 60 fps is interpolated. 60 fps does not fit evenly into a 144 or 165 Hz screen and looks jerky, and a screen that falls to 60 Hz has no room for new frames. It also keeps 120 Hz when the system limits a hot device to 60 Hz, so the device may get hotter.
+section picture|우선할 것|What comes first
+choice lead|picture|auto
+option lead|auto|자동|Auto|지연을 가능한 만큼 줄이되, 화면이 걸리면 여유를 늘립니다.|Cuts latency as far as possible and leaves more room when the picture stutters.
+option lead|low|저지연 모드|Low latency|120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 대기열이 길어지면 보간 프레임을 일부 생략합니다.|Cuts display latency in 60 fps games on a 120 Hz screen. Leaves out some interpolated frames when the queue gets long.
+option lead|3|안정 우선|Stability|지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 써 보세요.|Does not try to cut latency and stays at a safe value. Try it if the picture stutters now and then.
+switch even|picture|1|간격 고르게|Even spacing|게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.|Shows frames at a steady pace even when the game delivers them unevenly. Only then does latency grow, by up to 8 ms (at 120 Hz).
+section picture|부담|Load
+switch small|picture|0|해상도 줄여 처리|Reduced size|화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.|Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double.
+section picture|화면|Screen
+switch bar|picture|1|제스처 바 숨기기|Hide the gesture bar|보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.|Hides the gesture bar at the bottom while interpolating, so that frames are not shown late. If the wallpaper is black when you return home from a game, try turning this off.
+switch more|lab|0|30fps 게임을 120fps로|30 fps games to 120 fps|30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 간격 고르게가 필요해서 함께 켜집니다.|Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs Even spacing, which is turned on with it.
+# turning the first on turns the others on; turning one of them off turns the first off
+needs more even
+# while the first is so, the others stay chosen but do nothing
+mutes lead=low more

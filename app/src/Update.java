@@ -19,10 +19,11 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-/** Only when the user presses the button: asks GitHub which release is the latest and, on the other button, hands it to the system to install. */
+/** Only when the user presses the button: asks GitHub what there is and, on the other button, hands a new app to the system to install. A new engine is for Packs. */
 public class Update extends JobService {
-    private static final String RELEASES = "https://github.com/qoqoqi/android-frame-interpolation/releases/";
-    static final String PAGE = RELEASES + "latest";
+    static final String RELEASES = "https://github.com/qoqoqi/android-frame-interpolation/releases/";
+    /** What there is to get (News), in a pre-release that never changes its name. */
+    private static final String LIST = RELEASES + "download/updates/updates.txt";
     private static final int ID = 2;
     private static final long MAX_APK = 200L * 1024 * 1024;  // far above any real release; a lying or endless body must not fill the storage
     static volatile boolean busy;
@@ -55,13 +56,14 @@ public class Update extends JobService {
         String fetch() {
             if (cancelled) return null;
             try {
-                final HttpURLConnection h = open(PAGE);
+                final HttpURLConnection h = open(LIST);
                 connection = h;
                 try {
-                    if (cancelled) return null;
-                    h.setRequestMethod("HEAD");
-                    h.setInstanceFollowRedirects(false);
-                    return version(h.getHeaderField("Location"));
+                    if (cancelled || h.getResponseCode() != 200) return null;
+                    try (InputStream in = h.getInputStream()) {
+                        final String s = new String(Pack.read(in, 1 << 20), java.nio.charset.StandardCharsets.UTF_8);
+                        return read(s) == null ? null : s;
+                    }
                 } finally {
                     connection = null;
                     h.disconnect();
@@ -87,7 +89,24 @@ public class Update extends JobService {
     static volatile String checked = "";
     static volatile boolean checking;
 
-    /** Only on the user's tap: asks GitHub for the number of the latest release. `done` runs on the main thread. */
+    private static volatile String known;  // the text behind `news`
+    private static volatile News news;
+
+    private static News read(String s) {
+        return News.read(s, Which.LIST, Which.EDITION, Pack.API);
+    }
+
+    /** What the last look at GitHub found, or null. */
+    static News news() {
+        final String s = Link.prefs.getString("updates", "");
+        if (!s.equals(known)) {
+            news = read(s);
+            known = s;
+        }
+        return news;
+    }
+
+    /** Only on the user's tap: asks GitHub for the list. `done` runs on the main thread. */
     static void check(Context c, Runnable done) {
         synchronized (Update.class) {
             if (checking) return;
@@ -100,15 +119,16 @@ public class Update extends JobService {
                 checking = false;
                 if (v == null) checked = "offline";
                 else {
-                    Link.prefs.edit().putString("latest", v).apply();
-                    checked = newest(app) != null ? "newer" : "same";
+                    Link.prefs.edit().putString("updates", v).remove("latest").apply();
+                    Packs.again();
+                    checked = newest(app) != null || Packs.offer() != null ? "newer" : "same";
                 }
                 done.run();
             });
         }).start();
     }
 
-    private static HttpURLConnection open(String at) throws IOException {
+    static HttpURLConnection open(String at) throws IOException {
         final HttpURLConnection h = (HttpURLConnection) new URL(at).openConnection();
         h.setRequestProperty("User-Agent", "frame-interpolation");  // the usual one names the device
         h.setConnectTimeout(10000);
@@ -138,7 +158,7 @@ public class Update extends JobService {
                 Link.prefs.edit().remove(SESSION).apply();  // so that Result does not take the end of this one for news of the next
                 all.abandonSession(x.getSessionId());
             }
-            final HttpURLConnection h = open(RELEASES + "download/v" + v + "/frame-interpolation-" + v + ".apk");
+            final HttpURLConnection h = open(RELEASES + "download/" + tag(v) + "/frame-interpolation-" + v + Which.TAIL + ".apk");
             try {
                 if (h.getResponseCode() != 200) throw new IOException(t("응답 ", "response ") + h.getResponseCode());
                 final long size = h.getContentLengthLong();
@@ -196,20 +216,15 @@ public class Update extends JobService {
         }
     }
 
-    /** ".../tag/v0.11" gives "0.11"; null for anything else. */
-    static String version(String location) {
-        final String v = location == null ? "" : location.substring(location.lastIndexOf('/') + 1);
-        return v.matches("v\\d{1,4}(\\.\\d{1,4}){1,3}") ? v.substring(1) : null;
+    private static String tag(String version) {
+        return Which.TAIL.isEmpty() ? "v" + version : "app-" + version + Which.TAIL;
     }
 
-    /** 0.10 comes after 0.9. */
-    static boolean newer(String a, String b) {
-        final String[] x = a.split("\\."), y = b.split("\\.");
-        for (int i = 0; i < Math.max(x.length, y.length); ++i) {
-            final int d = (i < x.length ? Integer.parseInt(x[i]) : 0) - (i < y.length ? Integer.parseInt(y[i]) : 0);
-            if (d != 0) return d > 0;
-        }
-        return false;
+    /** Where it says what is new in what is offered. */
+    static String page(Context c) {
+        final String v = newest(c);
+        final News.Engine e = Packs.offer();
+        return RELEASES + (v != null ? "tag/" + tag(v) : e != null ? "tag/" + Packs.tag(e.number) : "");
     }
 
     static String installed(Context c) {
@@ -220,9 +235,9 @@ public class Update extends JobService {
         }
     }
 
-    /** The version to tell the user about, or null. */
+    /** The app to tell the user about, or null. */
     static String newest(Context c) {
-        final String v = Link.prefs.getString("latest", "");
-        return !v.isEmpty() && newer(v, installed(c)) ? v : null;
+        final News n = news();
+        return n != null && !n.app.isEmpty() && News.newer(n.app, installed(c)) ? n.app : null;
     }
 }

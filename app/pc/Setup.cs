@@ -118,7 +118,8 @@ class Device
 
 class SetupWindow : Form
 {
-    const string Package = "local.fg.control", Log = "/data/local/tmp/fg_control.log", Done = "/data/local/tmp/fg_enrolled", Refused = "/data/local/tmp/fg_refused", Files = "/sdcard/Android/data/" + Package + "/files", Token = Files + "/enroll-token", Result = Files + "/enroll-result";
+    const string Code = "local.fg.control", Package = Code, Log = "/data/local/tmp/fg_control.log", Helper = "fg_broker",
+        Mark = "/data/local/tmp/fg_", Done = Mark + "enrolled", Refused = Mark + "refused", Files = "/sdcard/Android/data/" + Package + "/files", Token = Files + "/enroll-token", Result = Files + "/enroll-result";
     static readonly string Here = AppDomain.CurrentDomain.BaseDirectory;
     readonly string adb = FindAdb();
     readonly int version = int.Parse(Encoding.ASCII.GetString(Resource("version")));
@@ -346,7 +347,7 @@ class SetupWindow : Form
             if (m.Groups[2].Value == "offline") why = T("기기가 응답하지 않습니다. 화면 잠금을 풀고 케이블을 뽑았다 다시 꽂으세요.", "The device does not answer. Unlock it, unplug the cable and plug it in again.");
             if (m.Groups[2].Value != "device") continue;
             var d = new Device { Serial = m.Groups[1].Value };
-            var t = Shell(d.Serial, "echo N=$(getprop ro.serialno); echo M=$(getprop ro.product.model); echo R=$(getprop ro.build.version.release); echo S=$(getprop ro.build.version.sdk); echo B=$(pidof fg_broker); "
+            var t = Shell(d.Serial, "echo N=$(getprop ro.serialno); echo M=$(getprop ro.product.model); echo R=$(getprop ro.build.version.release); echo S=$(getprop ro.build.version.sdk); echo B=$(pidof " + Helper + "); "
                 + "pm path " + Package + " >/dev/null && dumpsys package " + Package + " | grep -E 'versionCode=|WRITE_SECURE_SETTINGS: granted'", 10);
             d.Model = Get(t, @"^M=(.+)$") ?? d.Serial;
             d.Release = Get(t, @"^R=(.+)$") ?? "?";
@@ -407,14 +408,14 @@ class SetupWindow : Form
         var now = before;
         for (var end = DateTime.Now.AddSeconds(20); before != null && (now == null || now == before) && DateTime.Now < end; now = Broker(serial)) System.Threading.Thread.Sleep(1000);
         if (now == null || now == before) bad = Start(serial);
-        Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/.MainActivity", 10);
+        Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/" + Code + ".MainActivity", 10);
         return bad;
     }
 
     // The process id of the running part, or null.
     string Broker(string serial)
     {
-        return Get(Shell(serial, "echo B=$(pidof fg_broker)", 10), @"^B=(\d+)");
+        return Get(Shell(serial, "echo B=$(pidof " + Helper + ")", 10), @"^B=(\d+)");
     }
 
     void Tell(string s)
@@ -470,10 +471,10 @@ class SetupWindow : Form
             var token = new byte[32];
             using (var rng = new RNGCryptoServiceProvider()) rng.GetBytes(token);
             // The app makes its own folder when it opens; a folder the shell made first might not be the app's to delete in.
-            Shell(serial, "rm -f " + Result + "; am start --display 0 -n " + Package + "/.MainActivity; for i in 1 2 3 4 5 6 7 8 9 10; do [ -d " + Files + " ] && break; sleep 0.5; done; mkdir -p " + Files, 15);
+            Shell(serial, "rm -f " + Result + "; am start --display 0 -n " + Package + "/" + Code + ".MainActivity; for i in 1 2 3 4 5 6 7 8 9 10; do [ -d " + Files + " ] && break; sleep 0.5; done; mkdir -p " + Files, 15);
             Shell(serial, "printf '5555 " + BitConverter.ToString(token).Replace("-", "").ToLowerInvariant() + "' > " + Token, 10);
             if (!Shell(serial, "ls " + Token + " 2>/dev/null", 10).Contains(Token)) return T("기기에 등록 토큰을 쓰지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.", "Could not write the registration token to the device. Check its storage and try again.");
-            Shell(serial, "am start --display 0 -n " + Package + "/.MainActivity --ei enroll 5555", 15);
+            Shell(serial, "am start --display 0 -n " + Package + "/" + Code + ".MainActivity --ei enroll 5555", 15);
             var began = false;
             var late = DateTime.Now.AddSeconds(20);
             for (var end = DateTime.Now.AddSeconds(125); !ok && !refused && DateTime.Now < end; System.Threading.Thread.Sleep(1000))
@@ -499,7 +500,7 @@ class SetupWindow : Form
         if (refused) return T("기기가 앱에 권한을 주지 않았습니다. 개발자 옵션에서 'USB 디버깅(보안 설정)'이나 '권한 모니터링 사용 안 함'이 있으면 켜고 다시 등록하세요. 등록하지 않아도 '지금 USB로 연결'로 쓸 수 있습니다.", "The device did not give the app the permission. If the developer options have 'USB debugging (Security settings)' or 'Disable permission monitoring', turn it on and register again. Without registering you can still use 'Connect over USB now'.");
         if (!ok) return T("등록하지 못했습니다. 기기 화면을 켜 두고, 뜨는 창에서 '항상 허용'을 체크한 뒤 허용을 눌러 주세요.", "Could not register. Keep the device's screen on, tick 'Always allow' in the window that comes up and allow it.");
         // Let the app connect by itself once, so that the device asks about wireless debugging now and not after a reboot.
-        Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/.MainActivity", 10);
+        Shell(serial, "input keyevent KEYCODE_WAKEUP; am start --display 0 -n " + Package + "/" + Code + ".MainActivity", 10);
         for (var end = DateTime.Now.AddSeconds(70); DateTime.Now < end; System.Threading.Thread.Sleep(1000))
         {
             if (Broker(serial) == null) continue;
@@ -520,7 +521,7 @@ class SetupWindow : Form
 
     string Start(string serial)
     {
-        var t = Shell(serial, "p=$(pm path " + Package + " | head -1 | cut -d: -f2); CLASSPATH=$p setsid app_process / --nice-name=fg_broker " + Package + ".Broker $p </dev/null >" + Log + " 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do sleep 0.5; grep -qE 'broker running|시작 실패' " + Log + " && break; done; cat " + Log, 20);
+        var t = Shell(serial, "p=$(pm path " + Package + " | head -1 | cut -d: -f2); CLASSPATH=$p setsid app_process / --nice-name=" + Helper + " " + Code + ".Broker $p </dev/null >" + Log + " 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do sleep 0.5; grep -qE 'broker running|시작 실패' " + Log + " && break; done; cat " + Log, 20);
         return t.Contains("broker running") ? null : T("연결하지 못했습니다. 잠시 뒤 다시 시도하세요.", "Could not connect. Try again in a moment.");
     }
 

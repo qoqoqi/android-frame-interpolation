@@ -105,10 +105,38 @@ public class PinTest {
         check(!p.fell(), "kept as asked");
         p.kept(60);
         check(p.fell() && p.wanted(), "left once although it was kept");
+        check(p.again(), "ask anew");
+        p.kept(120);
+        check(!p.again(), "back: nothing to ask");
+        for (int k = 0; k < 31; ++k) p.kept(60);
+        check(!p.again(), "after half a minute less often");
+        for (int k = 0; k < 9; ++k) p.kept(60);
+        check(p.again(), "but still");
+        p = new Pin();
+        feed(p, "FPS 60 120", 3);
+        check(!p.dropped(120) && !p.fell() && p.dropped(60) && p.fell() && !p.again(), "told of the drop as it happens");
+        p = new Pin();
+        feed(p, "FPS 24 48", 3);
+        check(!p.dropped(50) && !p.fell(), "a drop that leaves room is none");
         p = new Pin();
         feed(p, "FPS 24 48", 3);
         p.kept(50);
         check(!p.fell(), "a 24 fps video at 50 Hz still has room");
+
+        // brought back too often: left alone for a minute, then for two
+        p = new Pin();
+        long t = 5000;
+        for (int k = 0; k < 5; ++k, t += 2000) check(!p.fallen(t) && !p.fallen(t + 300) && !p.tired(t), "five falls, each seen twice");
+        feed(p, "FPS 60 60", 3);
+        p.kept(60);
+        check(p.left() == 1, "seen below");
+        check(p.fallen(t) && p.left() == 0 && p.tired(t) && p.tired(t + 59000) && !p.tired(t + 60000), "the sixth in half a minute");
+        t += 60000;
+        for (int k = 0; k < 5; ++k, t += 1000) check(!p.fallen(t), "counted anew");
+        check(p.fallen(t) && p.tired(t + 119000) && !p.tired(t + 120000), "twice as long");
+        p.reset();
+        check(!p.tired(t), "a new interpolation starts afresh");
+        for (int k = 0; k < 40; ++k) check(!p.fallen(t += 7000), "now and then is fine");
 
         // a 90 fps game never asks
         p = new Pin();

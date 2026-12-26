@@ -1,0 +1,11 @@
+// Features. O0: on the finest level the look, on the others four samples of the comparison like motion/shaders/pack.comp.
+// O1: the four 2x2 means.
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1, f = min(g + int(STRIDE), e);
+    if (any(greaterThan(g, e))) return;
+    vec4 c = texelFetch(I0, g, 0);
+    if (c.g > 0.9) c = vec4(c.r, texelFetch(I0, ivec2(f.x, g.y), 0).r, texelFetch(I0, ivec2(g.x, f.y), 0).r, texelFetch(I0, f, 0).r);
+    imageStore(O0, g, c);
+    imageStore(O1, g, texelFetch(I1, g, 0));
+}

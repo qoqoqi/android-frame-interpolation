@@ -188,7 +188,7 @@ def report(trace, warmup, out):
     bars = ''.join(f'<rect x="{i}" y="{100-min(100,v*2):.2f}" width="1" height="{min(100,v*2):.2f}" '
                    f'fill="#188578"><title>{v:.2f} ms</title></rect>' for i, v in enumerate(peaks))
     cards = ''.join(f'<div>{k}<b>{v if v is not None else "—"}</b></div>' for k, v in summary.items())
-    keys = 'in_fps out_fps lead light rest gpu_p95 late worse lost dropped skipped wasted low_latency fifo_frames fifo_gaps fifo_misses'.split()
+    keys = 'in_fps out_fps lead rest gpu_p95 late worse lost dropped skipped wasted low_latency fifo_frames fifo_gaps fifo_misses'.split()
     rows = ''.join('<tr>' + ''.join(f'<td>{w.get(k, "—")}</td>' for k in keys) + '</tr>' for w in windows)
     html = f"""<!doctype html><meta charset="utf-8"><title>프레임 보간 실기 측정</title>
 <style>body{{font:16px/1.6 system-ui;color:#183746;max-width:1100px;margin:4% auto;padding:1rem}}

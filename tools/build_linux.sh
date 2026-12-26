@@ -32,3 +32,6 @@ bash tools/test.sh
 python3 motion/android/build.py "$T/ndk" "$T/glslang/bin/glslang" out/motion
 python3 app/build.py "$T/sdk" "$T/ndk" "$T/glslang/bin/glslang" out/motion/spv out/app out/throwaway.jks out/throwaway.txt
 echo "built out/app/fgcontrol.apk"
+mkdir -p out/engine
+python3 app/pack.py "$T/sdk" out/app out/throwaway.jks out/throwaway.txt custom out/engine/frame-interpolation.dll glslang="$T/glslang/bin/glslang" "ko=직접 빌드한 엔진" "en=Built from the source"
+echo "built out/engine/frame-interpolation.dll: docs/CUSTOM_ENGINE.md says how to use it with the released app"

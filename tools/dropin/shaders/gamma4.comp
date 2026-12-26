@@ -1,0 +1,26 @@
+// The field: xy vector, z its cost, w the cost of standing still. Last texel: steps done, cut, mean costs.
+const int SPACE = 2;
+#define S2(a, b) t = a; a = min(a, b); b = max(t, b);
+// A few cells that agree with nobody around them, two apart, tear flat places: they take the median.
+vec2 calm(ivec2 g, ivec2 grid) {
+    vec2 v[9], t, own;
+    for (int k = 0; k < 9; ++k) v[k] = unpackVector(texelFetch(I0, clamp(g + SPACE * ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), grid - 1), 0));
+    own = v[4];
+    S2(v[1], v[2]) S2(v[4], v[5]) S2(v[7], v[8]) S2(v[0], v[1]) S2(v[3], v[4]) S2(v[6], v[7])
+    S2(v[1], v[2]) S2(v[4], v[5]) S2(v[7], v[8]) S2(v[0], v[3]) S2(v[5], v[8]) S2(v[4], v[7])
+    S2(v[3], v[6]) S2(v[1], v[4]) S2(v[2], v[5]) S2(v[4], v[7]) S2(v[4], v[2]) S2(v[6], v[4]) S2(v[4], v[2])
+    bool stands = dot(own, own) < 0.0625;  // text and HUD are thin and alone among what moves behind them
+    return length(v[4] - own) > 1.0 && !stands ? v[4] : own;
+}
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1;
+    int step = U.first_iter != 0u ? 0 : int(texelFetch(I2, textureSize(I2, 0) - 1, 0).x + 0.5);
+    if (same(g, e)) {
+        vec4 all_ = vec4(float(step + 1), texelFetch(I1, e, 0).x, unpackCost(texelFetch(I0, e, 0)));
+        if (step == LAST) all_.yzw = texelFetch(I2, textureSize(I2, 0) - 1, 0).yzw;  // told by the search, not by what was picked
+        imageStore(O0, e, all_);
+    }
+    else if (step >= FIRST && all(lessThan(g, gridOf(e + 1, S))))
+        imageStore(O0, g, vec4(step == LAST ? calm(g, gridOf(e + 1, S)) : unpackVector(texelFetch(I0, g, 0)), unpackCost(texelFetch(I1, g, 0))));
+}

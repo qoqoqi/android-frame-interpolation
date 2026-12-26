@@ -1,0 +1,6 @@
+// Hands the fixed text on, as the next ones do.
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1;
+    if (all(lessThan(g, gridOf(e + 1, S)))) imageStore(O0, g, texelFetch(I2, g, 0));
+}

@@ -23,6 +23,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -45,7 +46,7 @@ import java.util.TreeSet;
 public class MainActivity extends Activity {
     private static final int HOME = 0, PICTURE = 1, LAB = 2, CONNECTION = 3, APP = 4;
     private static final String[][] PAGES = {{"홈", "Home"}, {"화질", "Picture"}, {"실험실", "Lab"}, {"연결", "Connection"}, {"앱 정보", "About"}};
-    private static final int MODE = 100, PACE = 200;
+    private static final int MODE = 100, WINDOW = 110, PICK = 1, CHOICES = 1000;
     private static final int[] MODES = {Broker.OFF, Broker.GAMES, Broker.ON};  // the order on the screen
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -64,21 +65,27 @@ public class MainActivity extends Activity {
     private TextView freshTitle, freshHow, helpTitle, helpHow, adviceTitle, adviceHow, modeAbout;
     private Button update, connect, adviceFix;
     private Ui.Row helpUsb, helpWifi;
-    private RadioGroup mode, pace;
+    private RadioGroup mode, window;
     private Button games;
     private LinearLayout icons;
     private Set<String> shown;
     // lab
-    private final Map<String, Switch> lab = new HashMap<>();  // by the names in Options.LAB
-    private TextView labOff;
-    private Switch even;  // on the picture page, but one of the experiments needs it
-    private Button leave;
+    private final Map<String, View> made = new HashMap<>();  // what the engine can be told, by name: a Switch or a RadioGroup
+    private final Map<String, TextView> notes = new HashMap<>();  // under a Switch: what the engine says about it now
+    private final Map<String, TextView> abouts = new HashMap<>();  // under a RadioGroup: the words of the option chosen
+    private final LinearLayout[] lists = new LinearLayout[LISTS.length];
+    private final TextView[] mutes = new TextView[LISTS.length];
+    private static final String[] LISTS = {"picture", "lab", "play"};
+    private Choices listed;  // whose they are
+    private Button leave, pick, back;
+    private Switch trials, custom;
+    private TextView engineNow, tryNow;
     // connection
     private Ui.Row[] rows;
     private static final Health.Need[] NEEDS = {Health.Need.REGISTERED, Health.Need.USB, Health.Need.WIFI, Health.Need.KEY, Health.Need.NOTICE, Health.Need.BATTERY};
     private Switch auto;
-    private TextView dropped, pcFallback, rights, paceAbout, updNow;
-    private Button reconnect, withdraw, trust, check;
+    private TextView dropped, pcFallback, rights, updNow;
+    private Button reconnect, withdraw, check;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -113,6 +120,7 @@ public class MainActivity extends Activity {
     private void build() {
         wide = Ui.wide(this);
         shown = null;
+        listed = null;
         frames = new Ui.Frames(this);
         state = Ui.bold(this, "", wide ? 22 : 20, Ui.TEXT);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -244,16 +252,21 @@ public class MainActivity extends Activity {
         Ui.gap(both, 14);
         update = Ui.button(this, both, "", true);
         update.setOnClickListener(v -> {
-            new Thread(() -> Update.install(getApplicationContext())).start();
+            final boolean app = Update.newest(this) != null;  // it brings its engine with it
+            new Thread(() -> {
+                if (app) Update.install(getApplicationContext());
+                else Packs.fetch(getApplicationContext());
+            }).start();
             update.setEnabled(false);
+            main.postDelayed(this::refresh, 100);
         });
         final Button page = Ui.button(this, both, t("달라진 점 보기", "See what changed"), false);
         ((LinearLayout.LayoutParams) page.getLayoutParams()).leftMargin = Ui.dp(this, 10);
         page.setOnClickListener(v -> {
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Update.PAGE)));
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Update.page(this))));
             } catch (ActivityNotFoundException e) {
-                Toast.makeText(this, t("브라우저가 없습니다. PC에서 ", "No browser found. On a PC, open ") + Update.PAGE + t(" 을 여세요.", "."), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, t("브라우저가 없습니다. PC에서 ", "No browser found. On a PC, open ") + Update.page(this) + t(" 을 여세요.", "."), Toast.LENGTH_LONG).show();
             }
         });
 
@@ -312,10 +325,17 @@ public class MainActivity extends Activity {
         line.addView(icons, l);
 
         Ui.section(this, in, t("게임하는 동안", "While you play"));
-        toggle(in, t("프레임 표시창", "Frame rate window"), t("보간된 초당 프레임 수를 게임 위에 보여 줍니다. 끌어서 옮길 수 있습니다.", "Shows the interpolated frames per second on top of the game. Drag it to move it."), "fps", Link.fps());
-        toggle(in, t("간단 표기", "Compact"), t("프레임 표시창을 작게 줄여 지금 화면의 fps와 보간 여부만 보여 줍니다. 앞의 점이 청록색이면 보간 중, 회색이면 보간하지 않는 중입니다.", "Makes the frame rate window small: only the frames per second on screen and whether it interpolates. A teal dot in front means interpolating, a grey one means not."), "fpsSmall", Link.fpsSmall());
-        toggle(in, t("120Hz 유지", "Keep 120 Hz"), t("시스템이 화면을 60Hz로 묶으면 60fps 게임은 보간되지 않습니다. 켜 두면 120Hz를 지키지만 더 뜨거울 수 있습니다.", "When the system holds the screen at 60 Hz, 60 fps games are not interpolated. This keeps 120 Hz, but the device may get hotter."), "hold", Link.hold());
-        toggle(in, t("60fps 이하 게임은 120Hz로", "120 Hz for games up to 60 fps"), t("144Hz나 165Hz 화면에서는 60fps가 고르게 나뉘지 않아 끊겨 보입니다. 켜 두면 60fps 이하 게임을 보간하는 동안만 화면을 120Hz로 맞춥니다. 영상 앱 등에서 화면이 60Hz로 떨어져 새 그림이 들어갈 자리가 없을 때도 120Hz로 되돌립니다.", "60 fps does not fit evenly into a 144 or 165 Hz screen and looks jerky. This sets the screen to 120 Hz, only while a game of 60 fps or less is interpolated. It also brings the screen back to 120 Hz when it falls to 60 Hz, as in some video apps, where new frames have no room."), "pin", Link.pin());
+        final TextView what = Ui.bold(this, t("프레임 표시창", "Frame rate window"), 16, Ui.TEXT);
+        in.addView(what);
+        Ui.gap(what, 8);
+        window = Ui.choice(this, in, WINDOW, t("끔", "Off"), t("자세히", "Full"), t("간단히", "Compact"));
+        Ui.note(this, in, t("보간된 초당 프레임 수를 게임 위에 보여 줍니다. 끌어서 옮길 수 있습니다. ‘간단히’는 지금 화면의 fps만 작게 보여 줍니다. 앞의 점이 청록색이면 보간 중, 회색이면 보간하지 않는 중입니다.", "Shows the interpolated frames per second on top of the game. Drag it to move it. ‘Compact’ shows only the frames per second on screen, small. A teal dot in front means interpolating, a grey one means not."), 8);
+        window.setOnCheckedChangeListener((g, id) -> {
+            if (filling || id < WINDOW) return;
+            Link.window(id - WINDOW);
+            refresh();
+        });
+        list(2, in);
     }
 
     /** A rendered action may be stale when the network or broker changes; resolve it again when pressed. */
@@ -351,20 +371,129 @@ public class MainActivity extends Activity {
     private void picture(LinearLayout in) {
         Ui.heading(this, in, t("화질과 지연", "Picture and latency"));
         Ui.note(this, in, t("처음 값 그대로 써도 됩니다. 화면이 걸리거나 조작이 늦게 느껴질 때 바꿔 보세요.", "The defaults are fine. Change these when the picture stutters or the controls feel slow."), 4);
-        Ui.section(this, in, t("우선할 것", "What comes first"));
-        pace = Ui.choice(this, in, PACE, t("자동", "Auto"), t("저지연 모드", "Low latency"), t("안정 우선", "Stability"));
-        paceAbout = Ui.note(this, in, "", 8);
-        pace.setOnCheckedChangeListener((g, id) -> {
-            if (filling || id < PACE) return;
-            Link.pace(id == PACE + 2, id == PACE + 1);
+        list(0, in);
+    }
+
+    /** A place for what the engine says belongs on this page. */
+    private void list(int page, LinearLayout in) {
+        mutes[page] = Ui.note(this, in, "", 4);
+        mutes[page].setTextColor(Ui.WARN);
+        in.addView(lists[page] = Ui.column(this));
+    }
+
+    /** Draws the choices of the engine in use. Another engine may have others. */
+    private void lists(Choices c) {
+        if (c == listed) return;
+        listed = c;
+        made.clear();
+        abouts.clear();
+        notes.clear();
+        for (int p = 0; p < lists.length; ++p) {
+            final LinearLayout in = lists[p];
+            in.removeAllViews();
+            for (Choices.Item i : c.items) {
+                if (!i.page.equals(LISTS[p]) || !c.offered(i)) continue;
+                if (i.heading()) Ui.section(this, in, t(i.korean, i.english));
+                else if (i.several()) {
+                    final String[] names = new String[i.options.size()];
+                    for (int k = 0; k < names.length; ++k) names[k] = t(i.options.get(k).korean, i.options.get(k).english);
+                    final int first = CHOICES + 20 * made.size();
+                    final RadioGroup g = Ui.choice(this, in, first, names);
+                    abouts.put(i.key, Ui.note(this, in, "", 8));
+                    made.put(i.key, g);
+                    g.setOnCheckedChangeListener((v, id) -> {
+                        if (!filling && id >= first) choose(i.key, i.options.get(id - first).key);
+                    });
+                } else {
+                    final Switch w = Ui.toggle(this, in, t(i.korean, i.english), t(i.aboutKorean, i.aboutEnglish), false);
+                    made.put(i.key, w);
+                    notes.put(i.key, Ui.note(this, in, "", 4));
+                    w.setOnCheckedChangeListener((v, on) -> {
+                        if (filling) return;
+                        if (on && i.ask != null) agree(i);
+                        else choose(i.key, on ? "1" : "0");
+                    });
+                }
+            }
+        }
+    }
+
+    /** Off again until the user has read what it does. */
+    private void agree(Choices.Item i) {
+        refresh();
+        new AlertDialog.Builder(this).setTitle(t(i.ask[0], i.ask[1])).setMessage(t(i.ask[2], i.ask[3]))
+                .setPositiveButton(t(i.ask[4], i.ask[5]), (d, w) -> choose(i.key, "1")).setNegativeButton(t("취소", "Cancel"), null).show();
+    }
+
+    /** Words of the engine: Korean, "|", English. `before` them if there are any. */
+    private static String told(String before, String s) {
+        final int at = s.indexOf('|');
+        return at < 0 ? "" : before + t(s.substring(0, at), s.substring(at + 1));
+    }
+
+    /** What the engine says about its own choices; with a "!" in front something is wrong. */
+    private void notes(Bundle said, boolean live) {
+        final Bundle now = said.getBundle("notes");
+        for (Map.Entry<String, TextView> e : notes.entrySet()) {
+            final Choices.Item i = listed.item(e.getKey());
+            final boolean on = listed.on(i.key, Link::kept), wait = i.ask != null && !live && !on;
+            final String s = now == null || !on ? "" : now.getString(i.key, "");
+            Ui.say(e.getValue(), wait ? t("연결한 뒤 켤 수 있습니다.", "Can be turned on once connected.") : told("", s.startsWith("!") ? s.substring(1) : s));
+            Ui.show(e.getValue(), e.getValue().length() > 0);
+            e.getValue().setTextColor(s.startsWith("!") ? Ui.WARN : Ui.DIM);
+            if (i.ask != null) made.get(i.key).setEnabled(!wait);
+        }
+    }
+
+    /** Changes a choice that others may depend on, and says which of them changed with it. */
+    private void choose(String key, String value) {
+        final Choices c = Packs.choices();
+        if (c != listed) {  // pressed in the moment another engine came
             refresh();
-        });
-        even = toggle(in, t("간격 고르게", "Even spacing"), t("게임 프레임이 들쭉날쭉 들어와도 일정한 박자로 보여 줍니다. 그럴 때만 지연이 최대 8 ms(120Hz 기준) 늘어납니다.", "Shows frames at a steady pace even when the game delivers them unevenly. Only then does latency grow, by up to 8 ms (at 120 Hz)."), "even", Link.chosen("even"));
-        Ui.section(this, in, t("부담", "Load"));
-        toggle(in, t("가벼운 처리", "Light processing"), t("GPU 부담을 항상 줄입니다. 화질은 조금 떨어집니다. 켜면 실험실에서는 해상도 줄여 처리만 적용됩니다.", "Always lowers the GPU load. The picture gets a little worse. While it is on, only Reduced size works in the Lab."), "light", Link.chosen("light"));
-        toggle(in, t("밀릴 때만 가벼운 처리", "Light processing when needed"), t("프레임이 밀릴 때만 잠시 가벼운 처리로 바꿉니다. 그동안에는 새 보간 방식과 HUD 보호가 적용되지 않습니다. 그 화질을 계속 유지하려면 꺼 두세요.", "Changes to light processing for a while, only when frames fall behind. The new method and HUD protection do not apply during that time. Turn this off to always keep their picture."), "ease", Link.chosen("ease"));
-        Ui.section(this, in, t("화면", "Screen"));
-        toggle(in, t("제스처 바 숨기기", "Hide the gesture bar"), t("보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.", "Hides the gesture bar at the bottom while interpolating, so that frames are not shown late. If the wallpaper is black when you return home from a game, try turning this off."), "bar", Link.chosen("bar"));
+            return;
+        }
+        final StringBuilder on = new StringBuilder(), off = new StringBuilder();
+        for (Map.Entry<String, String> e : Link.choose(key, value).entrySet()) {
+            final StringBuilder b = e.getValue().equals("0") ? off : on;
+            final Choices.Item i = c.item(e.getKey());
+            b.append(b.length() == 0 ? "" : ", ").append(t(i.korean, i.english));
+        }
+        if (on.length() + off.length() > 0) Toast.makeText(this, (on.length() > 0 ? t("함께 켬: ", "Also turned on: ") + on : "") + (on.length() > 0 && off.length() > 0 ? "\n" : "")
+                + (off.length() > 0 ? t("함께 끔: ", "Also turned off: ") + off : ""), Toast.LENGTH_LONG).show();
+        refresh();
+    }
+
+    /** What is chosen, and what of it does nothing at the moment. */
+    private void fill(Choices c) {
+        final Map<String, Choices.Item> off = c.muted(Link::kept);
+        for (Map.Entry<String, View> e : made.entrySet()) {
+            final Choices.Item i = c.item(e.getKey());
+            final String v = c.value(i.key, Link::kept);
+            if (e.getValue() instanceof Switch) ((Switch) e.getValue()).setChecked(v.equals("1"));
+            else for (int k = 0; k < i.options.size(); ++k) if (i.options.get(k).key.equals(v)) {
+                final RadioGroup g = (RadioGroup) e.getValue();
+                g.check(g.getChildAt(k).getId());
+                Ui.say(abouts.get(i.key), t(i.options.get(k).aboutKorean, i.options.get(k).aboutEnglish));
+            }
+            Ui.counts(e.getValue(), !off.containsKey(i.key));
+        }
+        for (int p = 0; p < lists.length; ++p) {
+            final Map<String, StringBuilder> why = new java.util.LinkedHashMap<>();
+            for (Map.Entry<String, Choices.Item> e : off.entrySet()) {
+                final Choices.Item i = c.item(e.getKey());
+                if (!i.page.equals(LISTS[p])) continue;
+                final StringBuilder b = why.computeIfAbsent(t(e.getValue().korean, e.getValue().english), k -> new StringBuilder());
+                b.append(b.length() == 0 ? "" : ", ").append(t(i.korean, i.english));
+            }
+            final StringBuilder said = new StringBuilder();
+            for (Map.Entry<String, StringBuilder> e : why.entrySet())
+                said.append(said.length() == 0 ? "" : "\n").append(e.getKey()).append(t(" 때문에 지금은 적용되지 않습니다: ", " is on, so these do not apply: ")).append(e.getValue());
+            Ui.say(mutes[p], said.toString());
+            Ui.show(mutes[p], said.length() > 0);
+        }
+        boolean any = false;
+        for (Choices.Item i : c.items) any |= i.page.equals("lab") && !i.heading() && c.offered(i) && !c.value(i.key, Link::kept).equals(i.first);
+        leave.setEnabled(any);
     }
 
     // ---- lab: what is still being tried ----
@@ -372,38 +501,89 @@ public class MainActivity extends Activity {
     private void lab(LinearLayout in) {
         Ui.heading(this, in, t("실험실", "Lab"));
         Ui.note(this, in, t("아직 시험하고 있는 기능입니다. 처음에는 모두 꺼져 있습니다. 게임에 따라 더 나빠질 수도 있으니, 이상하면 끄세요.", "Features still being tested. All are off at first. Some games may look worse with them, so turn them off if something looks wrong."), 4);
-        labOff = Ui.note(this, in, "", 4);
-        labOff.setTextColor(Ui.WARN);
-        experiment(in, "fine", t("새 보간 방식", "New method"), t("움직이는 물체의 윤곽과 고정된 글자를 더 잘 지키면서 GPU도 조금 덜 씁니다. 아주 가는 물체나 같은 무늬가 반복되는 화면은 끄는 편이 나을 수 있습니다.", "Keeps the outlines of moving objects and fixed text cleaner and uses a little less GPU. Very thin objects or repeating patterns may look better with it off."));
-        experiment(in, "more", t("30fps 게임을 120fps로", "30 fps games to 120 fps"), t("30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 새 보간 방식과 간격 고르게가 필요해서 함께 켜집니다.", "Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs the New method and Even spacing, which are turned on with it."));
-        experiment(in, "small", t("해상도 줄여 처리", "Reduced size"), t("화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.", "Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double."));
-        experiment(in, "hud", t("HUD 보호", "HUD protection"), t("고정된 글자와 HUD의 찢어짐을 줄입니다. GPU를 조금 더 씁니다. 새 보간 방식에는 비슷한 기능이 들어 있어 함께 쓸 수 없습니다.", "Reduces tearing of fixed text and HUD. Uses a little more GPU. The New method has something similar built in, so the two cannot be used together."));
+        list(1, in);
         leave = Ui.button(this, in, t("실험 기능 모두 끄기", "Turn all of these off"), false);
         leave.setOnClickListener(v -> {
             Link.leaveLab();
             refresh();
         });
-    }
 
-    private void experiment(LinearLayout in, String key, String name, String about) {
-        final Switch w = Ui.toggle(this, in, name, about, Link.chosen(key));
-        lab.put(key, w);
-        w.setOnCheckedChangeListener((v, c) -> {
+        Ui.section(this, in, t("시험 엔진", "Trial engines"));
+        trials = toggle(in, t("시험 엔진도 받기", "Offer trial engines too"), t("모두에게 내기 전에 먼저 써 보는 엔진입니다. 켜 두면 ‘업데이트 확인’에서 함께 알려 줍니다. 이상하면 ‘앱 정보’에서 되돌릴 수 있습니다.", "Engines to try before everyone gets them. While this is on, ‘Check for updates’ offers them as well. If something is wrong, go back under ‘About’."), "trials", false);
+        Ui.section(this, in, t("엔진 DLL", "Engine DLL"));
+        custom = Ui.toggle(this, in, t("직접 만든 엔진 허용", "Allow custom engines"), t("소스를 고쳐 직접 빌드한 엔진이나, 다른 사람이 만든 엔진을 DLL 파일로 넣을 수 있습니다. 만드는 방법은 GitHub의 docs/CUSTOM_ENGINE.md에 있습니다. 끄면 그 엔진을 빼고 믿기로 한 서명도 모두 잊습니다.", "Lets you put in an engine you built from the changed source, or one somebody else made, as a DLL. docs/CUSTOM_ENGINE.md on GitHub says how to make one. Turning this off takes it out and forgets every signature you trusted."), false);
+        custom.setOnCheckedChangeListener((v, on) -> {
             if (filling) return;
-            choose(key, c);
+            if (!on) Packs.custom(getApplicationContext(), false);
             refresh();
+            if (on) new AlertDialog.Builder(this).setTitle(t("직접 만든 엔진을 허용할까요?", "Allow custom engines?"))
+                    .setMessage(t("엔진은 화면을 읽고 adb와 같은 권한으로 돕니다. AYN·레트로이드 기기에서는 루트 권한까지 쓸 수 있습니다. 나쁜 엔진은 기기의 정보를 빼내거나 망가뜨릴 수 있습니다.\n\n직접 만들었거나 믿는 사람이 만든 엔진만 넣으세요. 처음 보는 서명은 넣을 때 다시 묻습니다.", "An engine reads the screen and runs with the same rights as adb. On AYN and Retroid devices it can even use root. A bad one can steal data from the device or damage it.\n\nOnly put in engines you built yourself or that come from somebody you trust. You will be asked again about every new signature."))
+                    .setPositiveButton(t("허용", "Allow"), (d, w) -> {
+                        Packs.custom(getApplicationContext(), true);
+                        refresh();
+                    }).setNegativeButton(t("취소", "Cancel"), null).show();
+        });
+        tryNow = Ui.note(this, in, "", 10);
+        pick = Ui.button(this, in, t("DLL 파일 넣기", "Use a DLL file"), false);
+        pick.setOnClickListener(v -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK);
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(this, t("파일을 고르는 앱이 없습니다.", "There is no app to choose a file with."), Toast.LENGTH_LONG).show();
+            }
         });
     }
 
-    /** Turns a choice on or off that others depend on, and says which of them changed with it. */
-    private void choose(String key, boolean v) {
-        final StringBuilder on = new StringBuilder(), off = new StringBuilder();
-        for (Map.Entry<String, Boolean> e : Link.experiment(key, v).entrySet()) {
-            final StringBuilder b = e.getValue() ? on : off;
-            b.append(b.length() == 0 ? "" : ", ").append((e.getKey().equals("even") ? even : lab.get(e.getKey())).getText().toString().split("\n")[0]);
-        }
-        if (on.length() + off.length() > 0) Toast.makeText(this, (on.length() > 0 ? t("함께 켬: ", "Also turned on: ") + on : "") + (on.length() > 0 && off.length() > 0 ? "\n" : "")
-                + (off.length() > 0 ? t("함께 끔: ", "Also turned off: ") + off : ""), Toast.LENGTH_LONG).show();
+    @Override
+    protected void onActivityResult(int code, int result, Intent i) {
+        super.onActivityResult(code, result, i);
+        if (code != PICK || result != RESULT_OK || i == null || i.getData() == null) return;
+        final Uri from = i.getData();
+        final android.content.Context c = getApplicationContext();
+        new Thread(() -> Packs.take(c, 0, () -> {
+            try (java.io.InputStream in = c.getContentResolver().openInputStream(from)) {
+                if (in == null) throw new java.io.IOException(t("파일을 열지 못했습니다.", "Could not open the file."));
+                return Pack.read(in, Pack.MAX);
+            }
+        })).start();
+    }
+
+    /** An engine by somebody new: nothing of it has run yet. */
+    private void whose() {
+        final Pack p = Packs.asking;
+        if (p == null) return;
+        Packs.asking = null;
+        final String key = p.maker.substring(0, 16).replaceAll("(.{4})(?=.)", "$1 ");
+        new AlertDialog.Builder(this).setTitle(t("이 엔진을 만든 사람을 믿나요?", "Do you trust the maker of this engine?"))
+                .setMessage(t("엔진: ", "Engine: ") + p.name + "\n" + t("서명: ", "Signature: ") + key + "\n\n" + t("이 앱을 만든 사람의 엔진이 아닙니다. 직접 빌드했다면 빌드할 때 나온 서명과 같은지 확인하세요. 믿으면 이 서명의 다음 엔진은 묻지 않고 넣습니다.", "It is not from the maker of this app. If you built it, check that this is the signature the build printed. If you trust it, later engines with this signature are put in without asking."))
+                .setPositiveButton(t("믿고 쓰기", "Trust and use"), (d, w) -> new Thread(() -> Packs.trust(getApplicationContext(), p)).start())
+                .setNegativeButton(t("취소", "Cancel"), null).show();
+    }
+
+    /** Which engine it is, and which one there is. */
+    private void engine(String used) {
+        final Pack p = Packs.pack;
+        final String about = p == null ? "" : t(p.korean, p.english);
+        Ui.say(engineNow, (Packs.foreign() ? t("직접 만든 엔진", "Custom engine") : t("엔진 ", "Engine ") + Packs.number()) + (p == null ? t(" (앱에 든 것)", " (the one in the app)") : (Packs.trying() ? t(" (시험판 ", " (trial ") : " (") + p.name + ")"
+                + (used == null ? t(". 연결되면 적용됩니다.", ". Applies once connected.") : used.equals(p.name) ? "" : t(". 적용하는 중입니다.", ". Being applied.")) + (about.isEmpty() ? "" : "\n" + about) + (Packs.foreign() ? t("\n이 엔진을 쓰는 동안에는 새 엔진을 알리지 않습니다.", "\nNew engines are not offered while this one is in use.") : ""))
+                + (Packs.problem.isEmpty() ? "" : "\n" + Packs.problem));
+        engineNow.setTextColor(Packs.problem.isEmpty() ? Ui.DIM : Ui.WARN);
+        Ui.show(tryNow, p != null || !Packs.problem.isEmpty());
+        Ui.say(tryNow, engineNow.getText());
+        tryNow.setTextColor(engineNow.getCurrentTextColor());
+        pick.setEnabled(!Packs.busy);
+        Ui.show(back, p != null);
+        back.setEnabled(!Packs.busy);
+        Ui.say(back, Packs.before().isEmpty() ? t("앱에 든 엔진으로 되돌리기", "Go back to the app's engine") : t("직전 엔진으로 되돌리기: ", "Go back to engine ") + Packs.before());
+        filling = true;
+        trials.setChecked(Packs.trials());
+        custom.setChecked(Packs.custom());
+        filling = false;
+        whose();
+    }
+
+    private static String named(News.Engine e) {
+        return (e.trial ? t("시험 엔진 ", "Trial engine ") : t("새 엔진 ", "New engine ")) + e.number;
     }
 
     // ---- connection ----
@@ -433,27 +613,41 @@ public class MainActivity extends Activity {
         more.addView(rights);
         Ui.gap(rights, 12);
         withdraw = Ui.button(this, in, t("등록 해제", "Unregister"), false);
-        withdraw.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(t("등록을 해제할까요?", "Unregister?"))
-                .setMessage(t("앱이 스스로 다시 연결하지 않게 하고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 끊지 않지만, 끊기거나 기기를 다시 켜면 이 기기에서 다시 등록하거나 PC의 설치 도구로 다시 연결해야 합니다. adb 열쇠는 이 앱에 남겨 두어, 다시 등록해도 무선 디버깅의 '페어링된 기기' 목록에 항목이 더 늘지 않습니다. 기기가 이 앱을 아예 믿지 않게 하려면 해제한 뒤 '신뢰 지우기'를 누르세요.", "The app will no longer reconnect by itself, and it gives back the permissions to change system settings and to show over other apps. If the helper is not running now, they are given back at the next connection. The current connection stays, but once it is lost or the device restarts you have to register again on this device or connect with the installer on a PC. The adb key stays in this app, so registering again does not add another entry to 'Paired devices' under Wireless debugging. To make the device stop trusting this app altogether, press 'Forget trust' after unregistering."))
-                .setPositiveButton(t("해제", "Unregister"), (d, w) -> new Thread(() -> {
-                    Starter.withdraw(getApplicationContext());
-                    keyed = Adb.hasKey();
-                }).start())
-                .setNegativeButton(t("취소", "Cancel"), null).show());
-        trust = Ui.button(this, in, t("신뢰 지우기", "Forget trust"), false);
-        trust.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(t("이 앱의 열쇠를 지울까요?", "Delete this app's key?"))
-                .setMessage(t("앱이 가진 adb 열쇠를 지웁니다. 다시 등록하려면 새로 페어링해야 하고, 그때 '페어링된 기기' 목록에 fg-control이 새로 생깁니다. 지금 목록에 있는 fg-control 항목은 열쇠가 없으면 쓸모없으니, 이어서 열리는 개발자 옵션에서 무선 디버깅 > 페어링된 기기로 가서 지우세요.", "Deletes the adb key this app holds. To register again you have to pair anew, which adds a new fg-control entry to 'Paired devices'. The fg-control entries in the list now are useless without the key, so delete them under Wireless debugging > Paired devices in the developer options, which open next."))
-                .setPositiveButton(t("지우기", "Delete"), (d, w) -> new Thread(() -> {
-                    Starter.forgetKey(getApplicationContext());
-                    keyed = Adb.hasKey();
-                    main.post(() -> {
-                        try {
-                            startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
-                        } catch (RuntimeException ignored) {  // no such screen: the user finds it in the settings
-                        }
-                    });
-                }).start())
-                .setNegativeButton(t("취소", "Cancel"), null).show());
+        withdraw.setOnClickListener(v -> withdraw());
+    }
+
+    /** Ends the registration, and deletes the app's key, too, if that is ticked. After the first alone, the same button offers the second. */
+    private void withdraw() {
+        final boolean known = Starter.enrolled();
+        final LinearLayout in = Ui.column(this);
+        in.setPadding(Ui.dp(this, 24), Ui.dp(this, 8), Ui.dp(this, 24), 0);
+        final CheckBox key = new CheckBox(this);
+        key.setText(t("열쇠도 지우기", "Delete the key, too"));
+        key.setTextSize(16);
+        key.setMinHeight(Ui.dp(this, 48));
+        key.setChecked(!known);
+        if (known) in.addView(key);
+        final TextView about = new TextView(this);  // in the colours of the dialog
+        about.setText(t("기기가 이 앱을 아예 믿지 않게 합니다. 다시 등록하려면 새로 페어링해야 하고, 그때 '페어링된 기기' 목록에 fg-control 항목이 새로 생깁니다. 지금 목록에 있는 fg-control 항목은 열쇠가 없으면 쓸모없으니, 이어서 열리는 개발자 옵션에서 무선 디버깅 > 페어링된 기기로 가서 지우세요. 지우지 않으면 다시 등록해도 목록이 늘지 않습니다.", "Makes the device stop trusting this app altogether. To register again you have to pair anew, which adds a new fg-control entry to 'Paired devices'. The fg-control entries in the list now are useless without the key, so delete them under Wireless debugging > Paired devices in the developer options, which open next. If the key stays, registering again does not add another entry.").replace("fg-control", Which.KEY));
+        in.addView(about);
+        final ScrollView all = new ScrollView(this);
+        all.addView(in);
+        final AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(known ? t("등록을 해제할까요?", "Unregister?") : t("이 앱의 열쇠를 지울까요?", "Delete this app's key?"));
+        if (known) b.setMessage(t("앱이 스스로 다시 연결하지 않게 하고, 시스템 설정 변경과 다른 앱 위에 표시 권한을 돌려줍니다. 연결 프로그램이 지금 돌고 있지 않으면 다음에 연결될 때 돌려줍니다. 지금 연결은 끊지 않지만, 끊기거나 기기를 다시 켜면 이 기기에서 다시 등록하거나 PC의 설치 도구로 다시 연결해야 합니다.", "The app will no longer reconnect by itself, and it gives back the permissions to change system settings and to show over other apps. If the helper is not running now, they are given back at the next connection. The current connection stays, but once it is lost or the device restarts you have to register again on this device or connect with the installer on a PC."));
+        b.setView(all).setPositiveButton(known ? t("해제", "Unregister") : t("지우기", "Delete"), (d, w) -> {
+            final boolean forget = key.isChecked();
+            new Thread(() -> {
+                if (known) Starter.withdraw(getApplicationContext());
+                if (forget && !Starter.enrolled()) Starter.forgetKey(getApplicationContext());
+                keyed = Adb.hasKey();
+                if (forget && !keyed) main.post(() -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+                    } catch (RuntimeException ignored) {  // no such screen: the user finds it in the settings
+                    }
+                });
+            }).start();
+        }).setNegativeButton(t("취소", "Cancel"), null).show();
     }
 
     // ---- the app itself ----
@@ -461,12 +655,18 @@ public class MainActivity extends Activity {
     private void app(LinearLayout in) {
         Ui.heading(this, in, t("앱 정보", "About"));
         updNow = Ui.note(this, in, "", 4);
+        engineNow = Ui.note(this, in, "", 4);
         check = Ui.button(this, in, t("업데이트 확인", "Check for updates"), false);
         check.setOnClickListener(v -> {
             Update.check(this, this::refresh);
             refresh();
         });
-        Ui.note(this, in, t("누를 때만 GitHub에서 최신 버전 번호를 확인합니다. 기기 정보나 사용 기록은 보내지 않습니다.", "Looks up the newest version number on GitHub only when you press it. No device details or usage data are sent."), 8);
+        back = Ui.button(this, in, "", false);
+        back.setOnClickListener(v -> {
+            Packs.drop(getApplicationContext(), "");
+            refresh();
+        });
+        Ui.note(this, in, t("누를 때만 GitHub에서 새 앱과 새 엔진이 있는지 확인합니다. 엔진은 보간과 기능을 담은 부분이라, 앱을 다시 설치하지 않고 바꿀 수 있습니다. 기기 정보나 사용 기록은 보내지 않습니다.", "Looks on GitHub for a new app and a new engine only when you press it. The engine holds the interpolation and the features, and can be replaced without installing the app again. No device details or usage data are sent."), 8);
         Ui.section(this, in, t("의견 보내기", "Send feedback"));
         if (!Feedback.FORM.isEmpty()) {
             Ui.note(this, in, t("'로그인 없이 보내기'는 내용을 채운 구글 설문지를 엽니다. 잘 된다는 답도 도움이 됩니다. 답은 만든 사람만 봅니다.", "'Send without signing in' opens a Google form with the details filled in. The form is in Korean, but you can write in English. Hearing that it works helps too. Only the maker of the app sees the answers."), 4);
@@ -564,8 +764,7 @@ public class MainActivity extends Activity {
         final Switch w = Ui.toggle(this, into, s, about, on);
         w.setOnCheckedChangeListener((v, c) -> {
             if (filling) return;
-            if (key.equals("even")) choose(key, c);
-            else Link.set(key, c);
+            Link.set(key, c);
             refresh();
         });
         return w;
@@ -602,12 +801,14 @@ public class MainActivity extends Activity {
         final RecoveryStep recovery = Recovery.step(this);
         final boolean live = recovery == RecoveryStep.LIVE;
         final Bundle s = Link.statusCached(this::refresh);  // fetched off the main thread; refresh again when it lands
+        final Bundle told = s == null ? null : s.getBundle("said"), said = told == null ? new Bundle() : told;
         filling = true;  // the tile may have changed it
         for (int i = 0; i < MODES.length; ++i) if (MODES[i] == Link.mode()) mode.check(MODE + i);
-        pace.check(PACE + (Link.stable() ? 2 : Link.lowLatency() ? 1 : 0));
+        window.check(WINDOW + Link.window());
         auto.setChecked(known && !again && Link.auto());
-        for (Map.Entry<String, Switch> e : lab.entrySet()) e.getValue().setChecked(Link.chosen(e.getKey()));
-        even.setChecked(Link.chosen("even"));
+        final Choices can = Packs.choices();
+        lists(can);
+        fill(can);
         filling = false;
 
         // home
@@ -643,8 +844,7 @@ public class MainActivity extends Activity {
             else say(t("대기 중", "Waiting"), chosen.isEmpty() ? t("아직 고른 게임이 없습니다.", "No games chosen yet.") : t("고른 게임을 켜면 시작합니다.", "Starts when you open a chosen game."), Ui.TEXT);
         } else {
             final String stat = s.getString("stat", "");
-            final int heat = s.getInt("heat");
-            final String hot = heat == 2 ? t("\n기기가 뜨겁습니다. 120Hz를 유지하고 있습니다.", "\nThe device is hot. 120 Hz is being kept.") : heat == 1 ? t("\n기기가 뜨거워 화면이 60Hz로 제한되었습니다.", "\nThe device is hot, so the screen is limited to 60 Hz.") : "";
+            final String hot = told("\n", said.getString("say", ""));
             final double in = Link.number(stat, "in_fps"), out = Link.number(stat, "out_fps");
             final boolean rest = Link.number(stat, "rest") == 1;
             frames.set(true, !rest);
@@ -654,21 +854,9 @@ public class MainActivity extends Activity {
             else say(t("켜짐", "On"), t("화면이 움직이면 보간합니다.", "Interpolates when the picture moves.") + hot, Ui.ACCENT);
         }
 
-        // picture
-        Ui.say(paceAbout, Link.lowLatency() ? t("120Hz 화면의 60fps 게임에서 표시 대기 시간을 줄입니다. 대기열이 길어지면 보간 프레임을 일부 생략합니다.", "Cuts display latency in 60 fps games on a 120 Hz screen. Leaves out some interpolated frames when the queue gets long.")
-                : Link.stable() ? t("지연을 줄이려 하지 않고 여유 있는 값으로 고정합니다. 화면이 가끔 걸리면 써 보세요.", "Does not try to cut latency and stays at a safe value. Try it if the picture stutters now and then.") : t("지연을 가능한 만큼 줄이되, 화면이 걸리면 여유를 늘립니다.", "Cuts latency as far as possible and leaves more room when the picture stutters."));
-
         // lab
-        final Options now = Link.options();
-        final boolean low = now.lead.equals("low");
-        for (Map.Entry<String, Switch> e : lab.entrySet()) Ui.counts(e.getValue(), e.getKey().equals("small") || !now.light && !(low && e.getKey().equals("more")));
-        final String off = now.light ? t("화질의 가벼운 처리가 켜져 있어 해상도 줄여 처리만 적용됩니다.", "Light processing is on under Picture, so only Reduced size works.") : low ? t("저지연 모드에서는 30fps 게임을 120fps로 만들지 않습니다.", "In Low latency mode, 30 fps games are not brought to 120 fps.")
-                : now.fine && !now.even && Link.chosen("more") ? t("화질의 간격 고르게가 꺼져 있어 30fps 게임을 120fps로 만들지 않습니다.", "Even spacing is off under Picture, so 30 fps games are not brought to 120 fps.") : "";
-        Ui.say(labOff, off);
-        Ui.show(labOff, !off.isEmpty());
-        boolean any = false;
-        for (String key : Options.LAB) any |= Link.chosen(key);
-        leave.setEnabled(any);
+        engine(live && s != null ? s.getString("engine", "") : null);
+        notes(said, live);
 
         // connection
         Ui.say(dropped, (live ? t("연결되어 있습니다.", "Connected.") : recovery == RecoveryStep.BUSY ? t("연결하는 중입니다.", "Connecting.") : t("연결되어 있지 않습니다.", "Not connected.")) + (Link.prefs.contains("droppedAt") ? t(" 마지막 끊김: ", " Last lost: ") + Lang.told(Starter.dropped()) + "." : ""));
@@ -682,16 +870,15 @@ public class MainActivity extends Activity {
             if (of) rows[i].set(Health.of(this, NEEDS[i], live), "!");
         }
         Ui.show(auto, known && !again);
-        Ui.show(withdraw, known);
+        Ui.show(withdraw, known || keyed);
+        Ui.say(withdraw, known ? t("등록 해제", "Unregister") : t("남은 열쇠 지우기", "Delete the remaining key"));
         withdraw.setEnabled(!Starter.busy);
-        Ui.show(trust, !known && keyed);
-        trust.setEnabled(!Starter.busy);
         Ui.say(rights, String.join("\n\n",
                 right(t("보간 프로그램 (adb 권한)", "Interpolation helper (adb rights)"), live, t("화면을 읽고 보간한 화면을 띄웁니다. 이 앱의 요청만 받고, 기기를 끄거나 앱을 지우면 끝납니다. USB 디버깅이 꺼지거나 다시 시작되어도 끝납니다.", "Reads the screen and shows the interpolated picture. It only takes requests from this app and ends when you turn the device off or remove the app. It also ends when USB debugging is turned off or restarts.")),
                 right(t("자동 연결용 adb 열쇠", "adb key for automatic connection"), known || keyed, t("adb로 할 수 있는 일을 모두 할 수 있는 강한 열쇠입니다. 이 앱은 정해 둔 몇 가지 명령(설정 변경 권한 받기, 보간 프로그램 시작, 그 기록 읽기)에만 씁니다. 안드로이드 키 저장소에 있어 파일로 꺼낼 수 없습니다.", "A powerful key that can do everything adb can do. This app uses it only for a few fixed commands (getting the permission to change settings, starting the helper, reading its log). It is in the Android Keystore and cannot be taken out as a file.")),
                 right(t("시스템 설정 변경", "Change system settings"), Starter.allowed(this), t("자동으로 연결할 때 무선 디버깅을 잠깐 켰다 끄는 데 씁니다.", "Used to turn wireless debugging on and off again when connecting automatically.")),
                 right(t("다른 앱 위에 표시", "Show over other apps"), Settings.canDrawOverlays(this), t("프레임 표시창을 손가락으로 옮기는 데 씁니다.", "Used so that you can move the frame rate window with a finger.")),
-                right(t("네트워크", "Network"), true, t("이 기기의 adb에 접속하고, '업데이트 확인'이나 '지금 업데이트'를 누를 때만 GitHub에서 새 버전을 확인하고 받는 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.", "Used only to connect to adb on this device and, when you press 'Check for updates' or 'Update now', to look up and download a new version from GitHub. Neither the picture nor any information is sent out."))));
+                right(t("네트워크", "Network"), true, t("이 기기의 adb에 접속하고, '업데이트 확인'이나 업데이트 버튼을 누를 때만 GitHub에서 새 버전을 확인하고 받는 데만 씁니다. 화면이나 정보를 밖으로 보내지 않습니다.", "Used only to connect to adb on this device and, when you press 'Check for updates' or an update button, to look up and download a new version from GitHub. Neither the picture nor any information is sent out."))));
 
         // app
         check.setEnabled(!Update.checking && !Update.busy);
@@ -754,8 +941,16 @@ public class MainActivity extends Activity {
 
     private void news() {
         final String v = Update.newest(this);
-        Ui.show(fresh, v != null);
-        if (v == null) return;
+        final News.Engine e = Packs.offer();
+        Ui.show(fresh, v != null || e != null);
+        if (v == null) {
+            if (e == null) return;
+            Ui.say(freshTitle, named(e));
+            Ui.say(freshHow, !Packs.problem.isEmpty() ? Packs.problem : t(e.korean, e.english) + "\n" + t("앱을 다시 설치하지 않고 엔진만 바꿉니다. 보간 중이면 잠깐 멈췄다가 다시 시작합니다. 설정은 그대로 남습니다.", "Only the engine is replaced, without installing the app again. A running interpolation stops for a moment and starts again. Settings are kept."));
+            Ui.say(update, Packs.busy ? t("받는 중", "Downloading") : t("지금 업데이트", "Update now"));
+            update.setEnabled(!Packs.busy);
+            return;
+        }
         Ui.say(freshTitle, t("새 버전 ", "New version ") + v);
         final boolean waiting = Update.waiting();
         Ui.say(freshHow, !Update.problem.isEmpty() ? Update.problem : waiting ? t("설치 창에서 업데이트를 누르세요. 창이 안 보이면 아래 버튼으로 다시 엽니다.", "Press Update in the install window. If you cannot see it, open it again with the button below.") : t("GitHub에서 받은 뒤 안드로이드가 설치할지 묻습니다. 설정과 등록은 그대로 남습니다.", "After the download from GitHub, Android asks whether to install it. Settings and registration are kept."));

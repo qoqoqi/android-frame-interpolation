@@ -45,7 +45,7 @@ public class GamesActivity extends Activity {
         for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
             App a = new App();
             a.pkg = r.activityInfo.packageName;
-            if (a.pkg.equals(getPackageName()) || all.containsKey(a.pkg)) continue;
+            if (a.pkg.startsWith(Which.CODE) || all.containsKey(a.pkg)) continue;
             a.name = r.activityInfo.applicationInfo.loadLabel(pm).toString();
             a.game = r.activityInfo.applicationInfo.category == ApplicationInfo.CATEGORY_GAME;
             all.put(a.pkg, a);

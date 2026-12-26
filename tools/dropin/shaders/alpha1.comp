@@ -1,0 +1,6 @@
+// Hands the texels on.
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (g.x < (imageSize(O0).x + 1) / 2) imageStore(O0, g, texelFetch(I0, g, 0));
+}

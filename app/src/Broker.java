@@ -28,18 +28,20 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
  * Runs as the adb shell (uid 2000), started once per boot:
  *   CLASSPATH=<apk> app_process / --nice-name=fg_broker local.fg.control.Broker <apk>
- * Gives the app a binder and starts and stops the interpolation (../../live/Live) in a process of its own, so a crash
+ * Gives the app a binder and starts and stops the interpolation (Engine, ../../live/Live) in a process of its own, so a crash
  * there takes nothing else down. Only the app may call it.
  */
 public class Broker extends Binder {
-    static final String PKG = "local.fg.control", DIR = "/data/local/tmp/fg_control";
-    static final int SET = FIRST_CALL_TRANSACTION, STATUS = SET + 1, PLACE = SET + 2, REVOKE = SET + 3, LOG = SET + 4;
+    static final String PKG = Which.PKG, DIR = Which.DIR;
+    static final int SET = FIRST_CALL_TRANSACTION, STATUS = SET + 1, PLACE = SET + 2, REVOKE = SET + 3, LOG = SET + 4, ENGINE = SET + 5;
     static final int OFF = 0, ON = 1, GAMES = 2;
 
     // Everything below is used on the main thread, except what status() reads.
@@ -49,17 +51,23 @@ public class Broker extends Binder {
 
     // wanted
     int mode = OFF;
-    Options options = new Options("auto", Options::initial);
-    boolean fps, fpsSmall, hold, pinning;
+    String chosen = "";  // for the engine, which alone knows what it means (Choices.words)
+    boolean fps, fpsSmall;
+
+    /** The trial engine in use, or null for the one in the app. Main thread, but for status(). */
+    volatile Pack pack;
+    volatile String packFailed = "", packWhy = "";  // the one that kept stopping, by its id: not taken again until the user puts it in again
+    private byte[] incoming;  // the parts that came so far; used by one call at a time (the app sends them in order)
     boolean resting;  // the last rate came while nothing was interpolated
     boolean handleSmall;
-    final Rate screen = new Rate();
-    final Pin pin = new Pin();  // whether the game is slow enough to want 120 Hz
-    boolean pinned;
-    float hz;               // what the interpolation knows
-    volatile int heat;      // 0: no limit, 1: limited, 2: limit replaced
-    boolean full;           // the game has as many pictures as the limited screen can show
-    long retryRateAt;      // back off after a display service error
+    /**
+     * What the engine does beside the interpolation (live/java/Features.java), or null if it could not be loaded. Not a class of the
+     * app: it comes with the engine, in a loader that sees nothing of ours, and is only told what happens. Main thread.
+     */
+    private Function<Bundle, Bundle> features;
+    private int failed;  // calls into it that threw
+    volatile Bundle said = new Bundle();  // what it wants the app to show
+
     IBinder handle;         // the touch side of the frame rate window, in the app
     int handleW, handleH;   // the screen it was last shown for
     String place = "";
@@ -110,13 +118,12 @@ public class Broker extends Binder {
         stopOthers();
         Broker b = new Broker(a[0]);
         b.unpack();
-        if (android.os.Build.VERSION.SDK_INT >= 34) new Thread(() -> System.out.println("system display library: " + (servers(a[0])
-                ? "ok" : "unusable, so no refresh rate control and a DisplayManager mirror (" + ServerJars.note + ")"))).start();
+        b.load();
         new ProcessBuilder("/system/bin/appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow").start().waitFor();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             final java.lang.Process c = b.slot.active;
             if (c != null) c.destroy();
-            b.free();
+            b.feature("close");
         }));
         b.connect();
         b.tick();
@@ -156,6 +163,11 @@ public class Broker extends Binder {
 
     /** How many there are. */
     private static int signalOthers(int signal) {
+        return signal(Which.BROKER, signal);
+    }
+
+    /** To every process of this name but ours; 0 only counts them. */
+    private static int signal(String name, int signal) {
         int n = 0;
         File[] all = new File("/proc").listFiles();
         if (all == null) return 0;
@@ -164,7 +176,7 @@ public class Broker extends Binder {
             try (InputStream in = new FileInputStream(new File(f, "cmdline"))) {
                 byte[] b = new byte[64];
                 final int k = in.read(b);
-                if (k > 0 && new String(b, 0, k, StandardCharsets.UTF_8).split("\0")[0].equals("fg_broker")) {
+                if (k > 0 && new String(b, 0, k, StandardCharsets.UTF_8).split("\0")[0].equals(name)) {
                     Os.kill(Integer.parseInt(f.getName()), signal);
                     ++n;
                 }
@@ -178,6 +190,7 @@ public class Broker extends Binder {
         Os.umask(077);  // what runs as the shell is nobody else's to write
         new File(DIR).mkdirs();
         Os.chmod(DIR, 0700);
+        empty(new File(DIR, "trial"));  // the app hands it over again
         try (ZipFile z = new ZipFile(apk)) {
             for (Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements(); ) {
                 ZipEntry f = e.nextElement();
@@ -187,6 +200,7 @@ public class Broker extends Binder {
                 try (InputStream in = z.getInputStream(f); OutputStream out = new FileOutputStream(to)) {
                     in.transferTo(out);
                 }
+                keep(to);
             }
         }
     }
@@ -194,18 +208,21 @@ public class Broker extends Binder {
     // ---- the app ----
 
     // Asking for its provider starts the app process if needed and keeps it alive. When it dies we ask again.
+    private IBinder door;  // kept: once it is collected as garbage nobody tells us that the app has died
+
     void connect() {
         if (connecting) return;
         connecting = true;
         try {
             Object am = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
             Object holder = Class.forName("android.app.IActivityManager").getMethod("getContentProviderExternal", String.class, int.class, IBinder.class, String.class)
-                    .invoke(am, PKG + ".link", 0, this, "fg_broker");
+                    .invoke(am, PKG + ".link", 0, this, Which.BROKER);
             if (holder == null) throw new IllegalStateException("the app does not answer");
             appUid = ((ProviderInfo) holder.getClass().getField("info").get(holder)).applicationInfo.uid;
             Object provider = holder.getClass().getField("provider").get(holder);
             Class<?> c = Class.forName("android.content.IContentProvider");
-            ((IBinder) c.getMethod("asBinder").invoke(provider)).linkToDeath(() -> main.postDelayed(this::connect, 2000), 0);
+            door = (IBinder) c.getMethod("asBinder").invoke(provider);
+            door.linkToDeath(() -> main.postDelayed(this::connect, 2000), 0);
             Bundle x = new Bundle();
             x.putBinder("broker", this);
             c.getMethod("call", AttributionSource.class, String.class, String.class, String.class, Bundle.class)
@@ -222,7 +239,7 @@ public class Broker extends Binder {
 
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws android.os.RemoteException {
-        if (code < SET || code > LOG) return super.onTransact(code, data, reply, flags);
+        if (code < SET || code > ENGINE) return super.onTransact(code, data, reply, flags);
         if (Binder.getCallingUid() != appUid) throw new SecurityException();
         if (code == SET) {
             final Bundle b = data.readBundle();
@@ -243,6 +260,8 @@ public class Broker extends Binder {
                     System.out.println("revoke: " + e);
                 }
             });
+        } else if (code == ENGINE) {
+            reply.writeString(engine(data.readInt(), data.readInt(), data.createByteArray(), data.createByteArray()));
         } else if (code == LOG) {
             reply.writeString((gpu.isEmpty() ? "" : gpu + "\n") + tail());
         } else {
@@ -253,10 +272,132 @@ public class Broker extends Binder {
             b.putString("message", message);
             final Session s = session;
             b.putString("session", s == null ? "" : s.text(SystemClock.elapsedRealtime()));
-            b.putInt("heat", running ? heat : 0);
+            b.putBundle("said", said);
+            final Pack p = pack;
+            b.putString("engine", p == null ? "" : p.name);
+            b.putString("engineFailed", packFailed);
+            b.putString("engineWhy", packWhy);
             reply.writeBundle(b);
         }
         return true;
+    }
+
+    /**
+     * One part of an engine from the app, `size` bytes in all; 0: back to the one in the app. The answer to the last part
+     * says what is wrong with it, or "". The app has checked it, too, but what runs as the shell is ours to check. `maker`: the
+     * public key of somebody else the user trusts, or null for an engine by the maker of this app.
+     */
+    private synchronized String engine(int size, int from, byte[] part, byte[] maker) {
+        if (size == 0) {
+            incoming = null;
+            main.post(() -> {
+                packFailed = packWhy = "";
+                use(null);
+            });
+            return "";
+        }
+        if (size < 0 || size > Pack.MAX || part == null) return "size";
+        if (from == 0) incoming = new byte[size];
+        if (incoming == null || incoming.length != size || from < 0 || from > size - part.length) return "order";
+        System.arraycopy(part, 0, incoming, from, part.length);
+        if (from + part.length < size) return "";
+        final byte[] all = incoming;
+        incoming = null;
+        try (ZipFile z = new ZipFile(apk); InputStream in = z.getInputStream(z.getEntry("assets/engine.cer"))) {
+            final Pack p = Pack.open(all, maker == null ? Pack.key(in) : Pack.key(maker));
+            main.post(() -> {
+                if (!p.id.equals(packFailed)) use(p);
+            });
+            return "";
+        } catch (Exception e) {
+            System.out.println("engine: " + e.getMessage());
+            return String.valueOf(e.getMessage());
+        }
+    }
+
+    /** Changes the engine: the one that runs is ended, and the next start takes the new one. */
+    private void use(Pack p) {
+        if (p == null ? pack == null : pack != null && p.id.equals(pack.id)) return;
+        pack = null;
+        feature("close");
+        final File to = new File(DIR, "trial");
+        empty(to);
+        if (p != null) {
+            to.mkdir();
+            try {
+                for (java.util.Map.Entry<String, byte[]> f : p.files.entrySet()) keep(Files.write(new File(to, f.getKey()).toPath(), f.getValue()).toFile());
+                pack = p;
+            } catch (java.io.IOException e) {  // the storage is full, as a rule
+                empty(to);
+                packFailed = p.id;
+                packWhy = String.valueOf(e.getMessage());
+            }
+        }
+        load();
+        System.out.println("engine: " + (pack == null ? "the app's" : pack.name + " (" + pack.id + ")"));
+        crashes.clear();
+        gaveUp = false;
+        message = "";
+        kill();
+    }
+
+    /** The files of the engine in use. */
+    private String dir() {
+        return pack == null ? DIR : DIR + "/trial";
+    }
+
+    /** Code is only loaded from files that nobody can write to any more. */
+    private static void keep(File f) throws java.io.IOException {
+        if (f.getName().equals(Pack.ENGINE) && !f.setReadOnly()) throw new java.io.IOException(f.getName());
+    }
+
+    /** The features of the engine in use. Without them it still interpolates. */
+    private void load() {
+        features = null;
+        failed = 0;
+        said = new Bundle();
+        try {
+            final String classes = dir() + "/" + Pack.ENGINE;
+            final Class<?> c = new dalvik.system.PathClassLoader(classes, dir(), ClassLoader.getSystemClassLoader().getParent()).loadClass(Which.CODE + ".Features");
+            @SuppressWarnings("unchecked") final Function<Bundle, Bundle> f = (Function<Bundle, Bundle>) c.getConstructor(String.class, String.class, Consumer.class).newInstance(dir(), classes, (Consumer<String>) this::tell);
+            features = f;
+        } catch (Throwable e) {
+            System.out.println("features: " + trace(e));
+        }
+        if (!chosen.isEmpty()) settings("");
+        if (!foreground.isEmpty()) feature("front", "app", foreground);
+    }
+
+    private Bundle settings(String touched) {
+        return feature("set", "chosen", chosen, "touched", touched, "games", games);
+    }
+
+    /** Tells the features that something has happened. Never null, and never throws: they are not ours. */
+    @SuppressWarnings("unchecked")
+    private Bundle feature(String what, Object... with) {
+        if (features == null) return new Bundle();
+        final Bundle b = new Bundle();
+        b.putString("do", what);
+        for (int i = 0; i < with.length; i += 2) {
+            if (with[i + 1] instanceof Boolean) b.putBoolean((String) with[i], (Boolean) with[i + 1]);
+            else if (with[i + 1] instanceof Integer) b.putInt((String) with[i], (Integer) with[i + 1]);
+            else if (with[i + 1] instanceof ArrayList) b.putStringArrayList((String) with[i], (ArrayList<String>) with[i + 1]);
+            else b.putString((String) with[i], (String) with[i + 1]);
+        }
+        try {
+            final Bundle r = features.apply(b);
+            return r == null ? new Bundle() : r;
+        } catch (Throwable e) {
+            if (++failed <= 5 || failed % 100 == 0) System.out.println("features, " + what + ": " + trace(e));
+            return new Bundle();
+        }
+    }
+
+    /** Files only, one level: what use() wrote. A library still in use keeps its content until its process ends. */
+    private static void empty(File dir) {
+        final File[] all = dir.listFiles();
+        if (all != null) for (File f : all) f.delete();
+        dir.delete();
     }
 
     /** The end of our own log, for the diagnostics the user can pass on. */
@@ -274,15 +415,12 @@ public class Broker extends Binder {
     }
 
     void set(Bundle b) {
-        final Options now = new Options(b.getString("lead"), k -> b.getBoolean(k, Options.initial(k)));
-        final boolean restart = !now.same(options);
-        options = now;
+        final String words = b.getString("chosen", "");
+        final boolean changed = !words.equals(chosen) && words.matches("[A-Za-z0-9_= ]{0,4000}");
+        if (changed) chosen = words;
         mode = b.getInt("mode");
         fps = b.getBoolean("fps");
         fpsSmall = b.getBoolean("fpsSmall");
-        if (hold && !b.getBoolean("hold")) resetRate();
-        hold = b.getBoolean("hold");
-        pinning = b.getBoolean("pin", true);
         final IBinder h = b.getBinder("handle");
         if (h != handle) {
             handle = h;
@@ -290,6 +428,7 @@ public class Broker extends Binder {
         }
         games = b.getStringArrayList("games");
         if (games == null) games = new ArrayList<>();
+        final boolean restart = settings(b.getString("touched", "")).getBoolean("restart", changed);
         gaveUp = false;  // the crash count keeps its minute: changing a setting is a retry, not a clean slate
         message = "";
         if (restart) kill();
@@ -311,90 +450,13 @@ public class Broker extends Binder {
                 return;
             }
             update();
-            rate();
+            said = feature("tick", "running", slot.active != null, "here", away == 0);
+            if (said.getBoolean("restart")) kill();  // update() starts it again
             hud();
         } catch (Throwable e) {  // one bad second must not end the loop, or the broker with it
             System.out.println("tick: " + cause(e));
         } finally {
             if (again) main.postDelayed(this::tick, 1000);
-        }
-    }
-
-    /** Whether the system display library may be loaded here (see ServerJars). The first call tries; later ones wait for that answer. */
-    static boolean servers(String apk) {
-        return ServerJars.check(new String[]{"/system/bin/app_process", "/", "--nice-name=fg_probe", PKG + ".ServerJars"}, java.util.Map.of("CLASSPATH", apk), 10000);
-    }
-
-    // A hot device is limited to 60 Hz. Either we lift that while the interpolation runs, or it has to know. Some systems also
-    // limit single games (a Lenovo tablet: Genshin Impact). At 60 Hz a 60 fps game leaves no room for new frames, so that
-    // limit is lifted, too, but only once the game was seen to fill the screen.
-    void rate() {
-        // not before the trial in ServerJars has ended, and never where it found the library would end this process
-        if (android.os.Build.VERSION.SDK_INT >= 34 && !Boolean.TRUE.equals(ServerJars.known())) return;
-        if (SystemClock.elapsedRealtime() < retryRateAt) {
-            free();  // retry a failed release even when rate detection is disabled
-            return;
-        }
-        try {
-            if (retryRateAt != 0) {
-                screen.release();
-                retryRateAt = 0;
-            }
-            final boolean hot = Rate.thermal() >= Rate.HOT;
-            if (slot.active == null) {
-                screen.release();
-                if (!hot) screen.cool();
-                pin.reset();
-                pinned = false;
-                heat = 0;
-                hz = 0;
-                full = false;
-                return;
-            }
-            boolean held = false, pins = false;
-            if (hold && full) held = full = screen.hold(false, pin.fell());
-            else if (hold && hot) held = screen.hold(true, pin.fell());
-            else if (hot) screen.release();  // the heat limit stands, also over the pin
-            if (!hot && !held && pinning && pin.wanted()) pins = screen.pin(pin.fell());
-            if (!hot && !held && !pins) screen.cool();
-            if (pins != pinned) System.out.println("screen: " + (pins ? "kept at 120 Hz for a game at " : "back to its own rate, game at ") + rate);
-            final boolean before = pinned && pins, fell = pin.fell();
-            pinned = pins;
-            final float now = screen.now();
-            if (before) pin.kept(now);
-            else pin.screen(hot && !held ? 0 : now);  // held and still at 60 Hz: an app in front asks for it
-            if (!fell && pin.fell()) System.out.println("screen: at " + now + " Hz with a game at " + rate + ", apps may not ask for less from now on");
-            heat = !hot ? 0 : held ? 2 : now < 61 ? 1 : 0;
-            final String[] in = rate.split(" ");
-            if (hold && !held && !pins && in.length > 1 && Pin.fills(Integer.parseInt(in[1]), now)) full = true;  // from the next second on
-            if (now > 0 && Math.abs(now - hz) > 1) {
-                if (hz > 0) System.out.println("screen: " + hz + " -> " + now + " Hz, hot " + hot + ", held " + held + ", pinned " + pins);
-                tell("HZ " + now);
-                hz = now;
-            }
-        } catch (Throwable e) {
-            System.out.println("refresh rate: " + cause(e));
-            retryRateAt = SystemClock.elapsedRealtime() + 30000;
-            resetRate();
-        }
-    }
-
-    void resetRate() {
-        pin.reset();
-        pinned = false;
-        full = false;
-        heat = 0;
-        hz = 0;
-        rate = "";
-        free();
-    }
-
-    void free() {
-        try {
-            screen.release();
-        } catch (Throwable e) {
-            if (retryRateAt == 0) retryRateAt = SystemClock.elapsedRealtime() + 30000;
-            System.out.println("refresh rate: " + cause(e));
         }
     }
 
@@ -467,6 +529,9 @@ public class Broker extends Binder {
         }
     }
 
+    private static final String YIELD = "정식 앱이 보간하고 있어 베타는 쉽니다. 베타를 쓰려면 정식 앱을 끄세요.";
+    private long lookedAt;
+
     void update() {
         int w = 0, h = 0;
         boolean awake = false;
@@ -486,21 +551,27 @@ public class Broker extends Binder {
             // Reuse the normal asynchronous stop path so the new game gets fresh native history.
             if (mode == GAMES && !foreground.isEmpty() && slot.active != null) kill();
             foreground = pkg;
-            resetRate();
+            rate = "";
+            if (feature("front", "app", foreground).getBoolean("restart")) kill();
             gaveUp = false;  // as in set(): the crash window is not reset by switching games
             stat = "";
+        }
+        if (Which.BETA && want && (slot.active == null || SystemClock.elapsedRealtime() - lookedAt > 3000)) {
+            // Two of them on one screen would interpolate each other's pictures. The ordinary app knows nothing of the beta, so the beta gives way.
+            lookedAt = SystemClock.elapsedRealtime();
+            final boolean other = signal("fg_live", 0) > 0;
+            if (other) message = YIELD;
+            else if (message.equals(YIELD)) message = "";
+            if (other) {
+                if (slot.active != null) kill();
+                return;
+            }
         }
         away = want ? 0 : away + 1;  // a game may lose the front for a moment
         if (slot.active != null && (away >= 2 || !awake || w != childW || h != childH)) kill();
         if (moving || !want || !slot.available() || gaveUp || w <= 0 || h <= 0) return;
         try {
-            final int[] at = options.size(w, h);
-            Files.write(new File(DIR, "plan.bin").toPath(), options.plan(at[0], at[1]));
-            // with both, the interpolation changes to the light one by itself while the normal one is too much
-            final File other = new File(DIR, "light.bin");
-            if (!options.eases()) Files.deleteIfExists(other.toPath());
-            else Files.write(other.toPath(), Plan.build(at[0], at[1], true));
-            start();
+            start(w, h);
             childW = w;
             childH = h;
         } catch (Exception e) {
@@ -509,14 +580,13 @@ public class Broker extends Binder {
         }
     }
 
-    void start() throws Exception {
-        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=fg_live", "Live", DIR, "1e8", "low".equals(options.lead) ? "auto" : options.lead, "interp-watch").redirectErrorStream(true);
-        p.environment().put("CLASSPATH", apk);
+    void start(int w, int h) throws Exception {
+        ProcessBuilder p = new ProcessBuilder("/system/bin/app_process", "/", "--nice-name=" + Which.LIVE, Which.CODE + ".Engine", dir(), "" + w, "" + h).redirectErrorStream(true);
+        p.environment().put("CLASSPATH", dir() + "/" + Pack.ENGINE);
+        p.environment().put("FG_CHOSEN", chosen);
         p.environment().put("FG_FPS", "1");
-        // Waits for the trial if it still runs (it ended long before any game, as a rule).
-        if (android.os.Build.VERSION.SDK_INT >= 34 && !servers(apk))
-            p.environment().put("FG_NO_SERVERS", "1");
-        p.environment().putAll(options.environment());
+        final Bundle more = feature("start").getBundle("environment");
+        if (more != null) for (String k : more.keySet()) if (k.matches("FG_[A-Z0-9_]+")) p.environment().put(k, more.getString(k));
         // adb shell setprop debug.fg.log 1: every capture and the statistics go to the log, from the next start on
         // ("1,FG_NOREST": also this setting of Live, see docs/FLAGS.md)
         final String[] debug = ((String) Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, "debug.fg.log")).split(",");
@@ -525,7 +595,6 @@ public class Broker extends Binder {
         for (int k = 1; log && k < debug.length; ++k) if (debug[k].matches("FG_[A-Z0-9_]+")) p.environment().put(debug[k], "1");  // Live's own switches only, never LD_PRELOAD and the like
         final java.lang.Process c = p.start();
         stat = message = rate = "";
-        hz = 0;
         slot.started(c);
         began();
         new Thread(() -> {
@@ -533,6 +602,13 @@ public class Broker extends Binder {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
                 for (String l; (l = r.readLine()) != null; ) {
                     if (log) System.out.println(l);
+                    if (l.startsWith("SCREEN ") || l.startsWith("tell ")) {
+                        final String line = l;
+                        main.post(() -> {
+                            if (slot.active == c) feature("line", "line", line);
+                        });
+                        continue;
+                    }
                     if (l.startsWith("window: ")) {
                         final String line = l;
                         main.post(() -> {
@@ -551,7 +627,7 @@ public class Broker extends Binder {
                                 resting = line.endsWith(" rest");
                                 rate = line.replace(" rest", "");
                                 session.rate(line);
-                                pin.rate(line);
+                                feature("line", "line", line);
                                 hud();
                             }
                         });
@@ -568,8 +644,9 @@ public class Broker extends Binder {
                 } catch (InterruptedException ignored) {  // only a confirmed exit frees the slot
                 }
             }
+            final int code = exit;
             final String why = last + " (종료 코드 " + exit + ")";
-            main.post(() -> ended(c, why));
+            main.post(() -> ended(c, code, why));
         }).start();
     }
 
@@ -634,7 +711,7 @@ public class Broker extends Binder {
         });
     }
 
-    void ended(java.lang.Process c, String why) {
+    void ended(java.lang.Process c, int exit, String why) {
         finished(slot.active == c ? why : "");  // asked to stop: no reason to give
         if (slot.stopped(c)) {
             if (moving) moved();
@@ -646,13 +723,31 @@ public class Broker extends Binder {
         }
         if (slot.active != c) return;
         slot.active = null;
-        resetRate();
+        stopped();
+        if (feature("ended", "exit", exit, "why", why).getBoolean("again")) {  // the engine wants it so: no crash
+            update();
+            hud();
+            return;
+        }
         final long now = SystemClock.elapsedRealtime();
         crashes.add(now);
         while (crashes.peek() < now - 60000) crashes.poll();
         gaveUp = crashes.size() >= 3;
+        if (gaveUp && pack != null) {
+            packWhy = why;
+            packFailed = pack.id;
+            use(null);  // counts from the start again, with the engine that is known to work
+            message = "시험 엔진이 계속 멈춰 앱에 든 엔진으로 돌아왔습니다: " + why;
+            System.out.println(message);
+            return;
+        }
         message = (gaveUp ? "보간이 계속 멈춰 중단했습니다: " : "보간이 멈춰 다시 시작합니다: ") + why;
         System.out.println(message);
+    }
+
+    private void stopped() {
+        rate = "";
+        feature("stopped");
     }
 
     void kill() {
@@ -676,7 +771,7 @@ public class Broker extends Binder {
         main.postDelayed(() -> {
             if (c.isAlive()) c.destroyForcibly();
         }, 6000);
-        resetRate();
+        stopped();
     }
 
     static String front() {
@@ -697,7 +792,7 @@ public class Broker extends Binder {
 
     // The app was updated or removed. A new version brings its own broker.
     void moved() {
-        free();
+        feature("close");
         try {
             // While the system swaps the old version for the new one, it may know neither for a moment. Taking that for a
             // removal would delete our files and end the connection, so ask for a while before believing it.
@@ -712,9 +807,11 @@ public class Broker extends Binder {
             if (l != null) {
                 final String n = l.substring(8);
                 System.out.println("updated, restarting");
-                new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=fg_broker " + PKG + ".Broker " + Starter.quoted(n)
+                new ProcessBuilder("/system/bin/sh", "-c", "CLASSPATH=" + Starter.quoted(n) + " setsid app_process / --nice-name=" + Which.BROKER + " " + Which.CODE + ".Broker " + Starter.quoted(n)
                         + " </dev/null >>" + DIR + ".log 2>&1 &").start().waitFor();
             } else {
+                feature("removed");
+                empty(new File(DIR, "trial"));
                 File[] all = new File(DIR).listFiles();
                 if (all != null) for (File f : all) f.delete();
                 new File(DIR).delete();

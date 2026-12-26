@@ -1,0 +1,58 @@
+// Is there a caption in this row? One group covers the 64 blocks; its lanes share row and ends. x = hold the caption of the
+// older frame here.
+layout(local_size_x = 8, local_size_y = 8) in;
+shared vec4 row[64], ends[64];
+shared ivec2 span;
+
+ivec2 caption() {
+    vec2 left = vec2(512.0), right = vec2(-1.0);
+    vec4 sum = vec4(0.0);
+    ivec2 bounds = ivec2(64, -1);
+    for (int dir = -1; dir <= 1; dir += 2) {
+        int gap = 0;
+        for (int n = 0; n < 32; ++n) {
+            int j = dir < 0 ? 31 - n : 32 + n;
+            vec4 t = row[j];
+            if (max(t.x, t.y) == 0.0) {
+                if (++gap >= 3) break;
+                continue;
+            }
+            gap = 0;
+            bounds = ivec2(min(bounds.x, j), max(bounds.y, j));
+            left = mix(left, min(left, vec2(float(j * 8)) + ends[j].xy), t.xy);
+            right = mix(right, max(right, vec2(float(j * 8)) + ends[j].zw), t.xy);
+            sum += t;
+        }
+    }
+    if (min(sum.x, sum.y) < 3.0 || min(sum.z, sum.w) < 5.0 || max(left.x, left.y) > 256.0 || min(right.x, right.y) < 256.0 ||
+        (left.x - left.y) * (right.x - right.y) > 0.0) return ivec2(64, -1);
+    return bounds;
+}
+
+void main() {
+    ivec2 size = imageSize(O0), grid = gridOf(size, TILE);
+    int k = int(gl_LocalInvocationIndex), top = int(ceil(0.6 * float(size.y) / TILE)), y = int(gl_WorkGroupID.y), start = grid.x / 2 - 32;
+    bool busy = gl_WorkGroupID.x == 0u && y < grid.y && texelFetch(I0, size - 1, 0).x > 0.5;
+    ivec2 g = ivec2(start + k, y + top);
+    vec4 found = vec4(0.0), edges = vec4(8.0, 8.0, -1.0, -1.0);
+    if (busy && all(lessThan(g, grid)) && g.x >= 0) {
+        ivec2 at = ivec2(g.x, y);
+        edges = (texelFetch(I0, at, 0) * 255.0 - vec4(0.0, 0.0, 1.0, 1.0)) * (2.0 / 3.0);
+        found = texelFetch(I0, at + ivec2(grid.x, 0), 0);
+        found.zw *= 255.0 * 64.0 / 72.0;
+    }
+    row[k] = found;
+    ends[k] = edges;
+    barrier();
+    if (k == 0) span = busy && y + top < grid.y ? caption() : ivec2(64, -1);
+    barrier();
+    if (!busy) return;
+    // rows from the top one on, then the empty ones above
+    int to = (y + top) % grid.y;
+    for (int x = k; x < grid.x; x += 64) {
+        int j = x - start;
+        float hold = 0.0;
+        if (y + top < grid.y && j >= span.x && j <= span.y) hold = max(row[j].x, row[j].y);
+        imageStore(O0, ivec2(x, to), vec4(hold));
+    }
+}

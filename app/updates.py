@@ -1,0 +1,112 @@
+"""python updates.py <updates.txt> app <frame-interpolation-N.apk>
+python updates.py <updates.txt> engine <frame-interpolation.dll> final|trial
+python updates.py <updates.txt> final <edition> <number>
+python updates.py <updates.txt> check
+
+Keeps the list the apps look at (docs/ENGINE_PACK.md, src/News.java): the newest app of each kind and every engine. Start from the
+one that is on GitHub, never from an old copy. The numbers come out of the files themselves, and it says what to upload where:
+the files first, then `check`, and the list last. It uploads nothing itself."""
+import io, re, sys, urllib.error, urllib.request, zipfile
+from pathlib import Path
+HEAD = 'frame-interpolation updates 1'
+FROM = 'https://github.com/qoqoqi/android-frame-interpolation/releases/download/'
+ENGINE = re.compile(r'engine ([a-z]+) (\d+) (\d+) (final|trial) (.*)')
+
+
+def words(text):
+    m = {}
+    for l in text.splitlines():
+        k, _, v = l.partition(' ')
+        if k in ('api', 'for', 'number', 'name', 'ko', 'en'):
+            m[k] = v.strip()
+    return m
+
+
+def inside(dll):
+    """What the engine at the end of the one file says about itself (Pack.inside)."""
+    assert dll[:2] == b'MZ' and dll[-4:] == b'FGED', 'not a frame-interpolation.dll with an engine in it (pack.py)'
+    e = dll[-8 - int.from_bytes(dll[-8:-4], 'big'):-8]
+    assert e[:4] == b'FGE1', 'no engine'
+    with zipfile.ZipFile(io.BytesIO(e[6 + int.from_bytes(e[4:6], 'big'):])) as z:
+        return words(z.read('engine.txt').decode('utf-8'))
+
+
+def tag(edition, number):
+    return 'engine-' + ('' if edition == 'general' else edition + '-') + str(number)
+
+
+def app_at(kind, version):
+    tail = '' if kind == 'general' else '-' + kind
+    return (f'v{version}' if kind == 'general' else f'app-{version}{tail}'), f'frame-interpolation-{version}{tail}.apk'
+
+
+def engines(lines):
+    return [(m[1], int(m[2]), int(m[3]), m[4]) for l in lines if (m := ENGINE.fullmatch(l))]
+
+
+def add_app(lines, apk):
+    apk = Path(apk)
+    m = re.fullmatch(r'frame-interpolation-(\d+(?:\.\d+){1,3})(?:-(ayn))?\.apk', apk.name)
+    assert m, 'the name the release gives it: frame-interpolation-N.apk, -ayn at the end for that edition'
+    version, kind = m[1], m[2] or 'general'
+    with zipfile.ZipFile(apk) as z:
+        own = words(z.read('assets/engine.txt').decode('utf-8'))
+    edition = 'ayn' if kind == 'ayn' else 'general'
+    assert own['for'] == edition, f'its engine is for {own["for"]}'
+    newest = max((n for e, _, n, how in engines(lines) if e == edition and how == 'final'), default=0)
+    assert int(own['number']) >= newest, f'engine {newest} is out, but the app has only {own["number"]}: its users would get an old one'
+    old = [l.split()[2] for l in lines if l.startswith(f'app {kind} ')]
+    key = lambda v: [int(x) for x in v.split('.')]
+    assert not old or key(version) > key(old[0]), f'{old[0]} is already in the list'
+    t, f = app_at(kind, version)
+    return [l for l in lines if not l.startswith(f'app {kind} ')] + [f'app {kind} {version}'], f'{apk} -> release {t}, named {f}' + (', marked as latest' if kind == 'general' else ', a pre-release')
+
+
+def add_engine(lines, dll, how):
+    assert how in ('final', 'trial')
+    own = inside(Path(dll).read_bytes())
+    api, number, edition = int(own['api']), int(own['number']), own['for']
+    top = max((n for e, _, n, _ in engines(lines) if e == edition), default=0)
+    assert number > top, f'engine {top} is in the list: raise the number in live/engine.txt and build again'
+    ko, en = own.get('ko', ''), own.get('en', '')
+    assert ko and en and '|' not in ko + en, 'pack.py needs ko= and en=: what is new, without a |'
+    return lines + [f'engine {edition} {api} {number} {how} {ko}|{en}'], f'{dll} -> release {tag(edition, number)}, a pre-release, named frame-interpolation.dll'
+
+
+def settle(lines, edition, number):
+    out = [l.replace(' trial ', ' final ', 1) if (m := ENGINE.fullmatch(l)) and (m[1], m[3], m[4]) == (edition, number, 'trial') else l for l in lines]
+    assert out != lines, 'no such trial engine'
+    return out, 'nothing else to upload'
+
+
+def places(lines):
+    for l in lines:
+        w = l.split()
+        if w[:1] == ['app']:
+            yield '/'.join(app_at(w[1], w[2]))
+    for e, _, n, _ in engines(lines):
+        yield tag(e, n) + '/frame-interpolation.dll'
+
+
+def main(at, what, *more):
+    at = Path(at)
+    lines = at.read_text('utf-8').splitlines() if at.exists() else [HEAD]
+    assert lines[0] == HEAD, f'{at} is not the list'
+    if what == 'check':
+        bad = []
+        for p in places(lines):
+            try:
+                urllib.request.urlopen(urllib.request.Request(FROM + p, method='HEAD', headers={'User-Agent': 'frame-interpolation'}), timeout=20).close()
+            except urllib.error.HTTPError as e:
+                bad.append(f'{p}: {e.code}')
+        sys.exit('not there: ' + ', '.join(bad) if bad else print('every file in the list is there: upload the list'))
+    lines, then = {'app': add_app, 'engine': add_engine, 'final': settle}[what](lines, *more)
+    at.write_text('\n'.join(lines) + '\n', 'utf-8', newline='\n')
+    print(lines[-1] if what != 'final' else '', then, f'then: updates.py {at} check', f'last: {at} -> release updates, a pre-release, named updates.txt', sep='\n')
+
+
+if __name__ == '__main__':
+    try:
+        main(*sys.argv[1:])
+    except (AssertionError, KeyError, TypeError) as e:
+        sys.exit(f'{type(e).__name__}: {e}' if not isinstance(e, AssertionError) else str(e))

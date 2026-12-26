@@ -12,7 +12,7 @@ import numpy as np
 import vulkan as vk
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'motion'), str(ROOT / 'tools/npu')]
+sys.path[:0] = [str(ROOT / 'motion'), str(ROOT / 'tools')]
 import mplan
 import oracle_vk
 
@@ -42,7 +42,7 @@ def hud_steps(x, y, w, W, H, turn):
 class Draw(oracle_vk.Host):
     def __init__(self, directory, W, H):
         super().__init__(directory)
-        self.load(mplan.Plan(W, H, [(0, W, H)] * 3, [mplan.Dispatch('luma', 8, 8, [0], 1, [W, H])]))  # only for the device
+        self.load(mplan.Plan(W, H, [(0, W, H)] * 3, [mplan.Dispatch('look', 8, 8, [0], 1, [8, 8, W, H])]))  # only for the device
         self.W, self.H = W, H
         dev = self.device
         host = vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
@@ -176,14 +176,14 @@ def main():
         td = Path(td)
         for f, t in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('live/hud.frag', 'hud'):
             subprocess.run([glslang, '-V', '--target-env', 'vulkan1.1', '-Os', '-o', str(td / f'{t}.spv'), str(ROOT / f)], check=True, stdout=subprocess.DEVNULL)
-        for k in 'synth_frag', 'mid_frag', 'luma': (td / f'{k}.spv').write_bytes((spv / f'{k}.spv').read_bytes())
+        for k in 'mid_frag', 'look': (td / f'{k}.spv').write_bytes((spv / f'{k}.spv').read_bytes())
         for W, H in (1920, 1080), (1280, 960), (2880, 1800), (1284, 1082):
             d = Draw(td, W, H)
             x, y, w, h = HUD
             rng = np.random.default_rng(1)
             alpha = rng.integers(0, 256, (h, w, 1))
             d.hudMap[:w * h * 4] = np.concatenate([rng.integers(0, 256, (h, w, 3)) * alpha // 255, alpha], 2).astype(np.uint8).ravel()
-            for name, plan in ('synth_frag.spv', mplan.build(W, H)), ('mid_frag.spv', mplan.fine(W, H)):
+            for name, plan in (('mid_frag.spv', mplan.fine(W, H)),):
                 op = [o for o in plan.ops if isinstance(o, mplan.Dispatch)]
                 op = next(o for o in reversed(op) if o.kernel == name[:-9])
                 _, gw, gh = plan.images[op.tex[2]]
@@ -191,7 +191,7 @@ def main():
                 field[..., 0], field[..., 1] = 6 / W / op.f[2], 2 / H / op.f[3]  # uv, as the shader scales it
                 _, ow, oh = plan.images[op.tex[3]]
                 d.inputs(scene(W, H), field, np.zeros((oh, ow, 4), np.float16))
-                pc = lambda t: struct.pack('<16i16f', *op.i, *([0] * (12 - len(op.i))), t, name.startswith('mid'), 0, 0, *op.f, *([0.] * (16 - len(op.f))))
+                pc = lambda t: struct.pack('<16i16f', *op.i, *([0] * (12 - len(op.i))), t, 1, 0, 0, *op.f, *([0.] * (16 - len(op.f))))
                 for shader in (name, 'show.spv'):
                     want = d.picture(shader, pc(0), 0, True)
                     assert want[..., :3].std() > 5, 'an empty picture proves nothing'

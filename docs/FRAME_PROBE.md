@@ -74,38 +74,3 @@ python tools/frame_probe.py --scene stall60 --seconds 40 --warmup 2
 `jitter30`은 120Hz에서 화면 콜백 5회와 3회, 60Hz에서 3회와 1회를 번갈아 기다립니다. 그림은 30fps로 한 장씩 진행합니다. 콜백 누락 시 실제 입력 간격은 달라질 수 있으니 run.trace의 in_gaps도 확인하세요. 일반 `30`과 함께 원본과 수정본을 번갈아 비교하세요.
 
 두 장면의 보간 측정에서 60Hz와 120Hz는 각 표시 간격을 가장 가까운 주사 횟수로 반올림해 각각 1칸과 2칸에서 벗어난 비율을 표시합니다. 짧은 간격도 이탈입니다. 평균 출력 FPS가 같더라도 이탈률과 P95가 다를 수 있습니다. 주사율 변경 기록이 있으면 이 지표를 생략합니다.
-
-## 고정 획 보호 회귀 테스트
-
-ADB로 연결된 Android 기기의 Vulkan에서 실제 합성 커널을 실행합니다. 화면을 켜거나 APK를 설치할 필요가 없습니다. 기기가 여러 대라면 ANDROID_SERIAL로 선택하세요. Python 환경에 numpy와 Pillow, PATH에 adb, glslang, spirv-val이 필요합니다.
-
-~~~sh
-mkdir -p out/stroke
-# CXX는 대상 기기용 NDK 컴파일러입니다. arm64 예시는 aarch64-linux-android31-clang++입니다.
-"$CXX" -std=c++17 -O2 -static-libstdc++ motion/android/fg_img_host.cpp -lvulkan -o out/stroke/fg_img_host
-python motion/build_shaders.py glslang out/stroke/spv spirv-val
-python tools/stroke_test.py out/stroke/fg_img_host out/stroke/spv/synth.spv
-~~~
-
-같은 장면을 위쪽은 정방향, 아래쪽은 역방향으로 구성하고 이동량을 각각 +3, −3픽셀로 지정합니다. 보통과 경량 각각에서 양쪽 화면 경계, 밝기가 변하는 이동선, 밝고 어두운 고정선, 바뀐 글자 화소와 반대 극성의 윤곽을 확인합니다. RGB 8비트 회색 입력에서 허용 오차는 2입니다. 기기 임시 디렉터리의 테스트용 keep.spv만 지정 벡터를 생성합니다. 실제 모션 탐색과 화면 표시 지연은 이 검사에 포함되지 않습니다.
-
-## 문장 교체 자막 회귀 테스트
-
-위에서 빌드한 호스트와 전체 셰이더 디렉터리를 사용합니다. 첫 번째 명령은 Pillow 기본 영문 글꼴을 씁니다. 두 번째 명령은 대화 장면 한 곳을 한글로 바꿉니다. 한글 글리프가 있는 글꼴 파일 경로를 지정하세요.
-
-~~~sh
-python tools/subtitle_test.py out/stroke/fg_img_host out/stroke/spv out/sub-en
-python tools/subtitle_test.py out/stroke/fg_img_host out/stroke/spv out/sub-ko --font C:/Windows/Fonts/malgunbd.ttf
-~~~
-
-1920×1080에서 배경이 원본 두 장 사이에 24·8·48픽셀 움직입니다. 문장 교체 시점은 두 번째 원본 B로 정했습니다. 정답 중간 프레임은 가운데 시점의 배경 위에 A의 문장을 표시합니다. 고정 자막, 스크롤, 역방향 이동, 페이드, 가는 선, 배경, 화면 구석 HUD, 등장과 퇴장도 함께 검사합니다. 마지막에는 화면 전체가 바뀌는 장면에서 원본 A가 그대로 출력되는지 확인합니다. 입력 쌍마다 모션 이력을 비우고 보통·경량 각각에서 자막 보호를 켠 결과와 끈 결과를 비교합니다. 화면 표시는 측정하지 않습니다.
-
-scores.json의 before와 ink는 각각 보호 전후의 글자 영역 RGB 평균 절대 오차입니다. 정답과 배경의 채널 차이가 하나라도 32 이상이면 글자 영역으로 봅니다. other는 나머지 영역의 보호 후 오차, delta는 평가 영역에서 보호 전후의 최대 채널 차이입니다. 값의 범위는 0~255입니다. 네 가지 교체 장면의 평균 글자 오차가 화질별로 15% 이상 줄지 않거나 대조 장면에서 한 채널이라도 1을 넘게 바뀌면 실패합니다. 첫 이동 거리의 비교용 PNG도 저장합니다.
-
-자막 보호는 하단 중앙에 밝은 글자와 어두운 윤곽이 양쪽 입력에 함께 보이고 모션으로 변화가 설명되지 않을 때 동작합니다. 짧은 문장과 작은 글자는 경량 모드에서 놓칠 수 있습니다. 한쪽에만 있는 자막과 화면 구석 HUD는 보호 대상에서 제외했습니다.
-
-Retroid Pocket Duo에서 배경이 24픽셀 이동할 때 보통 화질로 합성한 중간 프레임입니다. 이 시점에는 ‘어서 여기를 벗어나자’가 표시되고 다음 원본에서 ‘문이 열렸어. 뛰어!’로 바뀝니다.
-
-| 자막 보호 끔 | 자막 보호 켬 |
-| --- | --- |
-| ![두 문장이 겹친 보간 프레임](subtitle-before.png) | ![이전 문장을 유지한 보간 프레임](subtitle-after.png) |

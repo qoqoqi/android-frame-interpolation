@@ -1,0 +1,23 @@
+// 3x3 median of the finest vectors, costs pass through.
+layout(local_size_x = 8, local_size_y = 8) in;
+const int MEDIAN_FROM = 4;
+#define S2(a, b) t = a; a = min(a, b); b = max(t, b);
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1;
+    int step = int(texelFetch(I0, e, 0).x * 255.0 + 0.5);
+    ivec2 grid = gridOf(e + 1, S);
+    if (same(g, e)) imageStore(O0, g, vec4(float(step) / 255.0));
+    if (same(g, e) || step < FIRST || any(greaterThanEqual(g, grid))) return;
+    vec4 mid = texelFetch(I0, g, 0);
+    if (step >= MEDIAN_FROM) {
+        vec2 v[9], t;
+        for (int k = 0; k < 9; ++k) v[k] = unpackVector(texelFetch(I0, clamp(g + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), grid - 1), 0));
+        S2(v[1], v[2]) S2(v[4], v[5]) S2(v[7], v[8]) S2(v[0], v[1]) S2(v[3], v[4]) S2(v[6], v[7])
+        S2(v[1], v[2]) S2(v[4], v[5]) S2(v[7], v[8]) S2(v[0], v[3]) S2(v[5], v[8]) S2(v[4], v[7])
+        S2(v[3], v[6]) S2(v[1], v[4]) S2(v[2], v[5]) S2(v[4], v[7]) S2(v[4], v[2]) S2(v[6], v[4]) S2(v[4], v[2])
+        vec2 own = unpackVector(mid);
+        if (step < LAST || dot(own, own) >= 0.0625) mid = packVector(v[4]);  // see gamma4
+    }
+    imageStore(O0, g, mid);
+    imageStore(O1, g, texelFetch(I0, g + ivec2(grid.x, 0), 0));
+}
