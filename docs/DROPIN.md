@@ -9,7 +9,7 @@
 
 | 프로그램 | 읽는 자리 | 형식 | 확인한 것 |
 |---|---|---|---|
-| Eden | 번호 + 49 (304~351) | SPIR-V | 공개 소스의 읽기 규칙과 실행 순서를 옮긴 PC 실행기 |
+| Eden | 번호 + 49 (304~351) | SPIR-V | PC 실행기(`chain.py`) |
 | Skull RF 1.0.170 | 번호 + 98 (353~400) | SPIR-V 1.0(다른 버전은 거부함) | 가져올 때 필요한 조건(셰이더 48개, 크기, 버전, 연결 번호)에 맞춤. 실행 순서는 lsfg-vk와 같다고 가정 |
 | GameNative (lsfg-vk Android) | 번호 그대로 (255~302) | DXBC | 이 앱이 쓰는 공개 변환기를 PC에서 빌드해 SPIR-V로 바꾼 뒤 PC 실행기에서 실행 |
 | rpcs3 Android 갈래(Ps3-android, DukePS3) | 번호 + 49 | SPIR-V | 소스만 읽음 |
@@ -60,7 +60,7 @@ Vulkan이 되는 PC GPU와 `pip install numpy pillow opencv-python vulkan`이 �
 python tools/dropin/build.py GLSLANG bare.dll --bare
 python tools/dropin/features_test.py bare.dll frame-interpolation.dll
 ```
-`quality.py`는 영상으로 앱 엔진과 화질을 비교합니다. `chain.py`는 Eden의 읽기 규칙과 실행 순서를 Python으로 옮긴 PC용 실행기입니다. 환경 변수 `READ_AS`(eden, rf, gamenative)와 `QUALITY`로 읽는 방식을 고릅니다. gamenative에는 DXBC를 SPIR-V로 바꾸는 명령(`DXBC_TRANSLATOR`)이 따로 필요합니다. 평균 점수가 좋아도 글자가 지워질 수 있으니 가장 나쁜 프레임을 그림으로 꼭 보세요.
+`quality.py`는 영상으로 앱 엔진과 화질을 비교합니다. `chain.py`는 lsfg-vk의 실행 순서를 Python으로 옮긴 PC용 실행기입니다. 환경 변수 `READ_AS`(eden, rf, gamenative)와 `QUALITY`로 읽는 방식을 고릅니다. gamenative에는 DXBC를 SPIR-V로 바꾸는 명령(`DXBC_TRANSLATOR`)이 따로 필요합니다. 평균 점수가 좋아도 글자가 지워질 수 있으니 가장 나쁜 프레임을 그림으로 꼭 보세요.
 
 ## 들어 있는 기능
 | 기능 | 방법 |
@@ -106,4 +106,4 @@ GPU 시간은 RTX 5070에서 0.30ms로 0.1.1(0.32ms)과 비슷합니다. 휴대�
 Eden과 GameNative에서 실제로 켜지는지, 파일만 켰을 때의 속도와 전력, Duo가 아닌 기기의 드라이버 호환입니다.
 
 ## 참고한 공개 소스
-연결 방식은 [Eden](https://git.eden-emu.dev/eden-emu/eden)(GPL-3.0-or-later)과 [lsfg-vk Android](https://github.com/GameNative/lsfg-vk-android)의 소스를 읽고 맞췄습니다.
+연결 방식과 실행 순서는 [lsfg-vk Android](https://github.com/GameNative/lsfg-vk-android)(MIT, `437208a`)를 바탕으로 썼습니다. 어느 파일에서 온 것인지는 `slots.py`와 `chain.py` 첫머리에 있습니다. 처음에는 [Eden](https://git.eden-emu.dev/eden-emu/eden)(GPL-3.0-or-later)의 소스도 읽고 맞췄고, 2026-12-26에 MIT 소스를 근거로 다시 썼습니다. Eden에서 알게 된 것으로 남은 것은 셰이더를 찾는 번호(+49)와, 연결 번호를 원래 순서대로 다시 매긴다는 점입니다.

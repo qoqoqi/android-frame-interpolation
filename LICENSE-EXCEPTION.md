@@ -17,7 +17,7 @@ GPL 제3판 제7조에 따른 추가 허락입니다.
 
 이 프로그램은 있는 그대로 제공하며 어떤 보증도 하지 않습니다. GPL 제15조와 제16조(보증의 부인, 책임의 제한)는 이 허락으로 쓰는 경우에도 적용됩니다.
 
-이 허락은 저작권자가 허락할 권리를 가진 부분에만 적용됩니다. [THIRD_PARTY.md](THIRD_PARTY.md)에 적힌 다른 소프트웨어는 각자의 라이선스를 따릅니다. `tools/dropin/chain.py`와 `tools/dropin/slots.py`는 GPL로 공개된 다른 프로젝트의 소스를 읽고 맞춘 것이어서 이 허락에서 빠지며, GPL만 적용됩니다.
+이 허락은 저작권자가 허락할 권리를 가진 부분에만 적용됩니다. [THIRD_PARTY.md](THIRD_PARTY.md)에 적힌 다른 소프트웨어는 각자의 라이선스를 따릅니다. `tools/dropin/slots.py`와 `tools/dropin/chain.py`는 MIT로 공개된 lsfg-vk Android를 바탕으로 썼으므로, 이 두 파일을 나눠 줄 때는 그 저작권과 MIT 문구도 함께 남겨야 합니다.
 
 이 허락은 0.24와, 이 파일이 들어 있는 이후 버전에 적용됩니다. 고친 것을 배포할 때 이 추가 허락을 빼고 GPL만 적용해도 됩니다.
 
@@ -34,6 +34,6 @@ The copyright holders of this Program give you permission to copy and convey the
 
 The Program is provided "as is", without warranty of any kind. Sections 15 and 16 of the GNU General Public License (Disclaimer of Warranty, Limitation of Liability) also apply to use under this permission.
 
-This permission covers only the material that the copyright holders have the right to license. The software listed in [THIRD_PARTY.md](THIRD_PARTY.md) stays under its own licenses. The files `tools/dropin/chain.py` and `tools/dropin/slots.py` were written after reading the GPL-licensed sources of other projects; they are not covered by this permission and remain under the GNU General Public License alone.
+This permission covers only the material that the copyright holders have the right to license. The software listed in [THIRD_PARTY.md](THIRD_PARTY.md) stays under its own licenses. The files `tools/dropin/slots.py` and `tools/dropin/chain.py` are based on the MIT-licensed lsfg-vk for Android; whoever conveys these two files also keeps its copyright and MIT notice.
 
 This permission applies to version 0.24 and to every later version that contains this file. If you convey a modified version, you may remove this additional permission from your copy and apply the GNU General Public License alone.
