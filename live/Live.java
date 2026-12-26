@@ -7,6 +7,9 @@
 //         it says (../app): "HUD <x> <y> <width> <height> <dp> <fps in> <fps out> [on|rest|none] [full|small]" or "HUD off",
 //         "HZ <rate>".
 // Environment: the switches in docs/FLAGS.md.
+// FG_TAP=<package> (AYN and Retroid devices, started through the maker's root service, with the tap of ../root loaded): the
+// app's own buffers instead of a copy of the screen. Whoever started us uses the copy when that does not work. Exit codes:
+// 4 no tap or no picture to follow, 5 the buffers have another size than the plan ("tell buffers WxH"), 6 a secure window came up.
 // Ends by itself. The overlay and the mirror belong to this process and vanish with it, also if it is killed.
 // The overlay is above all apps but takes no input: touch and buttons still reach the game.
 
@@ -24,6 +27,7 @@ import java.lang.reflect.Method;
 public class Live {
     static final int DISPLAY = 0;
     static int W, H;  // the size the plan was built for
+    static int gridW, gridH;  // the pixels the frame rate window is measured in: ours, or with the tap those of the screen
     static int screenW, screenH;  // that of the screen: the same, or larger, and then the display hardware draws our picture larger
 
     static native Surface open(String dir, Surface out, int low, int high, boolean bypass, boolean trace);
@@ -32,7 +36,82 @@ public class Live {
 
     static native boolean drawHud(java.nio.ByteBuffer px, int x, int y, int w, int h);  // in our own picture; false: too large
 
+    // Before open(). `layer`: the one to follow, or 0: the one that shows the buffer with this id. False: no tap.
+    static native boolean tap(int uid, boolean checked, long buffer, int layer, boolean standing);
+
     static native void refresh(double hz);  // the screen runs at another rate now
+
+    static Spot spot;  // where the app's picture is, with the tap; null: the screen is copied
+
+    static String sh(String... c) throws Exception {
+        final Process p = new ProcessBuilder(c).redirectErrorStream(true).start();
+        p.getOutputStream().close();
+        try (java.util.Scanner s = new java.util.Scanner(p.getInputStream(), "UTF-8").useDelimiter("\\A")) {
+            return s.hasNext() ? s.next() : "";
+        } finally {
+            p.destroy();
+        }
+    }
+
+    // What the window manager says about the windows of one app, asked here and not through dumpsys: a new process and the
+    // list of all windows every 2 s made the screen miss a refresh each time (the Duo).
+    static String windows(String pkg) throws Exception {
+        final IBinder w = (IBinder) Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "window");
+        final android.os.ParcelFileDescriptor[] pipe = android.os.ParcelFileDescriptor.createPipe();
+        try (java.util.Scanner s = new java.util.Scanner(new android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe[0]), "UTF-8").useDelimiter("\\A")) {
+            try {
+                w.dumpAsync(pipe[1].getFileDescriptor(), new String[]{pkg});
+            } finally {
+                pipe[1].close();
+            }
+            return s.hasNext() ? s.next() : "";
+        }
+    }
+
+    static int uidOf(String pkg) throws Exception {
+        for (String l : sh("cmd", "package", "list", "packages", "-U", pkg).split("\n")) {
+            final String[] w = l.trim().split(" ");  // package:org.skull.rf uid:10127
+            if (w.length == 2 && w[0].equals("package:" + pkg) && w[1].matches("uid:[0-9]+")) return Integer.parseInt(w[1].substring(4));
+        }
+        throw new IllegalStateException("no package " + pkg);
+    }
+
+    // True: the tap brings the pictures. The window manager is asked for secure windows every 2 s from then on.
+    static boolean tapOn(String pkg) {
+        try {
+            if (!Spot.noSecureWindow(sh("dumpsys", "window", "windows"), pkg)) throw new IllegalStateException(pkg + " shows a secure window");
+            final Spot s = Spot.find(sh("dumpsys", "SurfaceFlinger"), pkg);
+            // A game may draw its pictures for the panel as it is built (portrait on the Duo) and let the screen show them
+            // turned without work. Then the overlay gets the same pictures, with the window turned the other way.
+            if (!tap(uidOf(pkg), true, s.buffer, s.layer, (W < H) != (screenW < screenH))) return false;
+            spot = s;
+        } catch (Exception e) {
+            System.out.println("tap: " + e.getMessage());
+            return false;
+        }
+        System.out.println("tap: picture at " + spot.x + "," + spot.y + ", scaled " + spot.across + " x " + spot.down);
+        // Not SurfaceFlinger: its list takes long to write and holds up the screen.
+        final Thread secure = new Thread(() -> {
+            for (int unsure = 0; ; ) {
+                String why = "tap: " + pkg + " shows a secure window";
+                try {
+                    Thread.sleep(unsure > 0 ? 300 : 2000);
+                    if (Spot.noSecureWindow(windows(pkg), pkg)) {
+                        unsure = 0;
+                        continue;
+                    }
+                } catch (Exception e) {  // no answer, or the app is just changing its window: if it stays so, the same as a secure one
+                    if (++unsure < 4) continue;
+                    why = "tap: cannot look for secure windows: " + e;
+                }
+                System.out.println(why);
+                System.exit(6);
+            }
+        });
+        secure.setDaemon(true);
+        secure.start();
+        return true;
+    }
 
     static final int STACK = 0x4647;  // any number no display uses
     static Class<?> control;
@@ -151,7 +230,7 @@ public class Live {
             hudText = "";
         } else {
             // from pixels of the screen to ours
-            final float across = W / (float) screenW, down = H / (float) screenH;
+            final float across = gridW / (float) screenW, down = gridH / (float) screenH;
             final int w = Math.max(1, Math.round(Integer.parseInt(s[3]) * across)), h = Math.max(1, Math.round(Integer.parseInt(s[4]) * down));
             hudX = Math.round(Float.parseFloat(s[1]) * across);
             hudY = Math.round(Float.parseFloat(s[2]) * down);
@@ -302,7 +381,7 @@ public class Live {
             if (layerX != hudX || layerY != hudY) {
                 layerX = hudX;
                 layerY = hudY;
-                t.setPosition(hud, hudX * (screenW / (float) W), hudY * (screenH / (float) H));
+                t.setPosition(hud, hudX * (screenW / (float) gridW), hudY * (screenH / (float) gridH));
                 any = true;
             }
         }
@@ -328,9 +407,9 @@ public class Live {
 
     // One of our pixels covers this much of the screen.
     static void stretch(SurfaceControl.Transaction t, SurfaceControl s) throws Throwable {
-        if (W == screenW && H == screenH) return;
+        if (gridW == screenW && gridH == screenH) return;
         SurfaceControl.Transaction.class.getMethod("setMatrix", SurfaceControl.class, float.class, float.class, float.class, float.class)
-                .invoke(t, s, screenW / (float) W, 0f, 0f, screenH / (float) H);
+                .invoke(t, s, screenW / (float) gridW, 0f, 0f, screenH / (float) gridH);
     }
 
     // A Surface which has never received a scheduled Vulkan timestamp.
@@ -444,16 +523,22 @@ public class Live {
         Class<?> g = Class.forName("android.hardware.display.DisplayManagerGlobal");
         Object info = g.getMethod("getDisplayInfo", int.class).invoke(g.getMethod("getInstance").invoke(null), DISPLAY);
         int w = info.getClass().getField("logicalWidth").getInt(info), h = info.getClass().getField("logicalHeight").getInt(info);
-        if (Math.abs(w * (long) H - h * (long) W) > w + h) {  // another shape; the same one within a pixel is fine
+        screenW = w;
+        screenH = h;
+        System.load(a[0] + "/liblive.so");
+        final String tapApp = System.getenv("FG_TAP");
+        final boolean tapped = tapApp != null && tapOn(tapApp);
+        if (tapApp != null && !tapped) System.exit(4);
+        if (!tapped && Math.abs(w * (long) H - h * (long) W) > w + h) {  // another shape; the same one within a pixel is fine
             System.out.println("display is " + w + "x" + h + ", this build needs " + W + "x" + H + " (landscape)");
             System.exit(2);
         }
-        screenW = w;
-        screenH = h;
-        if (w != W) System.out.println("working at " + W + "x" + H + " for a screen of " + w + "x" + h);
-        System.load(a[0] + "/liblive.so");
+        gridW = tapped ? w : W;
+        gridH = tapped ? h : H;
+        if (!tapped && w != W) System.out.println("working at " + W + "x" + H + " for a screen of " + w + "x" + h);
+        final boolean standing = tapped && (W < H) != (w < h);
 
-        SurfaceControl.Builder b = new SurfaceControl.Builder().setName("fg_live").setBufferSize(W, H).setFormat(PixelFormat.RGBA_8888).setOpaque(true);
+        SurfaceControl.Builder b = new SurfaceControl.Builder().setName("fg_live").setBufferSize(standing ? H : W, standing ? W : H).setFormat(PixelFormat.RGBA_8888).setOpaque(true);
         SurfaceControl.Builder.class.getMethod("setCallsite", String.class).invoke(b, "Live");
         sc = b.build();
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
@@ -461,7 +546,8 @@ public class Live {
             tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, sc, DISPLAY);
             // without this Android drops touches that pass through a layer of another app ("untrusted touch")
             tc.getMethod("setTrustedOverlay", SurfaceControl.class, boolean.class).invoke(t, sc, true);
-            stretch(t, sc);
+            if (tapped) t.setPosition(sc, spot.x, spot.y).setScale(sc, spot.across, spot.down);
+            else stretch(t, sc);
             findApps();
             // right above the apps: system bars, volume and notifications are not in the copy, so they have to stay visible
             if (apps != null) tc.getMethod("setRelativeLayer", SurfaceControl.class, SurfaceControl.class, int.class).invoke(t, sc, apps, 1);
@@ -470,7 +556,7 @@ public class Live {
         }
 
         Surface in = open(a[0], new Surface(sc), a[2].equals("auto") ? 1 : Integer.parseInt(a[2]), a[2].equals("auto") ? 3 : Integer.parseInt(a[2]), a[3].startsWith("bypass"), a[3].endsWith("-trace") || System.getenv("FG_TRACE") != null);
-        mirror(in);
+        if (in != null) mirror(in);  // null: the tap brings the pictures
         hideBar();
         if (a[3].endsWith("-watch")) {
             Thread watch = new Thread(() -> {

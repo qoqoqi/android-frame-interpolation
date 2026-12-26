@@ -58,7 +58,7 @@ final class Health {
             }
             case NOTICE: {
                 final boolean on = PairNotice.allowed(c);
-                return new Item(n, on, t("알림", "Notifications"), on ? t("허용되어 있습니다.", "Allowed.") : t("페어링 코드를 알림에 넣고, 연결이 끊기면 알려 주는 데 씁니다.", "Used to enter the pairing code and to tell you when the connection is lost."), t("알림 허용", "Allow notifications"));
+                return new Item(n, on, t("알림", "Notifications"), on ? t("허용되어 있습니다.", "Allowed.") : Vendor.usable() ? t("연결이 끊기면 알려 주는 데 씁니다.", "Used to tell you when the connection is lost.") : t("페어링 코드를 알림에 넣고, 연결이 끊기면 알려 주는 데 씁니다.", "Used to enter the pairing code and to tell you when the connection is lost."), t("알림 허용", "Allow notifications"));
             }
             case REGISTERED: {
                 final boolean on = Starter.enrolled() && !Starter.forgotten() && Starter.allowed(c);

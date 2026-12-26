@@ -77,7 +77,12 @@ public class Starter extends JobService {
     /** The same, but not before `wait` ms have passed. */
     static void later(Context c, long wait) {
         tidyWireless(c);
-        if (!enrolled() || !Link.auto() || forgotten()) return;
+        if (!returns()) return;
+        if (Vendor.known()) {  // needs no Wi-Fi
+            c.getSystemService(JobScheduler.class).schedule(new JobInfo.Builder(1, new ComponentName(c, Starter.class)).setMinimumLatency(Math.max(wait, 1)).setOverrideDeadline(Math.max(wait, 1) + 5000)
+                    .setBackoffCriteria(30000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build());
+            return;
+        }
         final JobInfo.Builder b = new JobInfo.Builder(1, new ComponentName(c, Starter.class))
                 .setRequiredNetwork(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build())
                 .setBackoffCriteria(30000, JobInfo.BACKOFF_POLICY_EXPONENTIAL);
@@ -104,6 +109,11 @@ public class Starter extends JobService {
         } catch (RuntimeException e) {  // a system that does not let apps read it
             return Policy.KEY_DAYS * Policy.DAY;
         }
+    }
+
+    /** Whether the app connects again by itself. */
+    static boolean returns() {
+        return Link.auto() && (Vendor.known() || enrolled() && !forgotten());
     }
 
     static boolean enrolled() {
@@ -137,11 +147,11 @@ public class Starter extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters p) {
-        if (!Link.auto() || !enrolled() || forgotten()) return false; // the preference may have changed while the job waited for Wi-Fi
+        if (!returns()) return false; // the preference may have changed while the job waited for Wi-Fi
         new Thread(() -> {
             final boolean ok = start(this);
             if (!ok) tellDropped(this);
-            jobFinished(p, !ok && !forgotten());
+            jobFinished(p, !ok && returns());
         }).start();
         return true;
     }
@@ -163,6 +173,16 @@ public class Starter extends JobService {
                 return true;
             }
             begin("연결 시작");
+            if (Vendor.usable()) {
+                try {
+                    if (vendor(c)) return true;
+                    if (!enrolled()) return false;
+                    begin("adb로 연결 시작");
+                    busy = true;
+                } finally {
+                    if (Link.alive() || !enrolled()) busy = false;
+                }
+            }
             boolean mine = Link.prefs.getBoolean("wireless", false);  // left on when the app was ended in the middle
             String phase = "등록 및 설정 변경 권한 확인";
             try {
@@ -217,6 +237,23 @@ public class Starter extends JobService {
                 busy = false;
             }
         }
+    }
+
+    /** Through the root service of the maker. After a failure the ordinary way is open again (Vendor.failed). */
+    private static boolean vendor(Context c) {
+        final boolean asked = Root.run(Vendor.start(c.getApplicationInfo().sourceDir));
+        for (int i = 0; asked && i < 100 && !Link.alive(); ++i) SystemClock.sleep(100);
+        if (Link.alive()) {
+            Link.prefs.edit().putBoolean("vendor", true).apply();
+            problem = "";
+            note("연결됨 (제조사 루트 서비스)");
+            return true;
+        }
+        Vendor.failed = true;
+        recoveryFailed(c, "제조사 루트 서비스");
+        note("실패: 제조사 루트 서비스" + (asked ? "로 시작한 연결 프로그램이 응답하지 않음" : "가 요청을 받지 않음"));
+        problem = t("이 기기의 루트 서비스로 연결하지 못했습니다. 등록해서 연결해 주세요.", "Could not connect through the root service of this device. Please register instead.");
+        return false;
     }
 
     /**
@@ -546,7 +583,7 @@ public class Starter extends JobService {
      */
     static boolean ended(Context c, long lived, boolean hung) {
         died = true;
-        if (!enrolled()) problem = lost();
+        if (!enrolled() && !Vendor.known()) problem = lost();
         final boolean ours = off != 0 && now() - off < 5000;
         if (!hung) recordDrop(c, lived, ours ? "연결 프로그램 종료 (무선 디버깅을 끈 직후)" : "연결 프로그램 종료");
         note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (hung ? ", 응답이 없던 것" : "") + (ours ? ", 무선 디버깅을 끈 직후" : "") + ", " + usb(c));
@@ -802,10 +839,10 @@ public class Starter extends JobService {
         final Bundle s = Link.status();
         final PowerManager power = c.getSystemService(PowerManager.class);
         final String log = Link.log();
-        return "프레임 보간 " + (Which.BETA ? "베타 " : "") + version
+        return "프레임 보간 " + (Which.AYN ? "AYN " : Which.OWN ? "베타 " : "") + version
                 + "\n기기: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL + ")"
                 + "\nAndroid " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
-                + "\n연결: " + (s != null ? "됨" : "안 됨") + ", 등록: " + (enrolled() ? "함" : "안 함") + ", 설정 변경 권한: " + (allowed(c) ? "있음" : "없음")
+                + "\n연결: " + (s != null ? "됨" : "안 됨") + ", 등록: " + (enrolled() ? "함" : "안 함") + ", 제조사 루트 서비스: " + (!Root.there() ? "없음" : Vendor.failed ? "실패" : Vendor.known() ? "사용" : "있음") + ", 설정 변경 권한: " + (allowed(c) ? "있음" : "없음")
                 + "\nUSB 디버깅: " + setting(c, Settings.Global.ADB_ENABLED) + ", 무선 디버깅: " + setting(c, WIRELESS) + ", 와이파이: " + (wifi(c) ? "연결됨" : "없음")
                 + "\n등록 만료: " + expiry(c) + ", 현재 " + usb(c)
                 + "\n마지막 관찰된 끊김: " + dropped() + eventTransport("droppedTransport")

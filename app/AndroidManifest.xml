@@ -45,6 +45,10 @@
     <receiver android:name=".Starter$Boot" android:exported="false">
       <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
     </receiver>
+    <!-- AYN and Retroid only: the low-latency mode is loaded again after a boot, before the screen is unlocked -->
+    <receiver android:name=".Vendor$Boot" android:exported="false" android:directBootAware="true">
+      <intent-filter><action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+    </receiver>
     <!-- The broker (uid 2000) hands over its binder here. Only the shell and the system hold this permission. -->
     <provider android:name=".LinkProvider" android:authorities="local.fg.control.link" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
   </application>

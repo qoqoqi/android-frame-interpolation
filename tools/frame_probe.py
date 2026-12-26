@@ -22,7 +22,7 @@ def build(directory):
     if not jar.exists() or not d8.exists():
         raise SystemExit('Set ANDROID_HOME with platforms/android-35 and build-tools/35.0.0')
     subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '11', '-cp', jar, '-d', directory,
-                    ROOT / 'tools/FrameProbe.java', ROOT / 'live/Live.java'], check=True)
+                    ROOT / 'tools/FrameProbe.java', ROOT / 'live/Live.java', ROOT / 'live/Spot.java'], check=True)
     # Live and Plan at runtime come from the installed APK.
     subprocess.run(['java', '-cp', d8, 'com.android.tools.r8.D8', '--release', '--min-api', '31',
                     '--lib', jar, '--output', directory, directory / 'FrameProbe.class'], check=True)

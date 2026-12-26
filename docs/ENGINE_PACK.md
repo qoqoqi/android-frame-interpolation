@@ -58,6 +58,7 @@ engine general 2 13 trial 새 탐색|New search
 
 | 엔진 파일에 든 것 (앱 없이 바꿀 수 있음) | 앱에 남는 것 (앱 업데이트가 필요함) |
 |---|---|
+| AYN·레트로이드 전용 저지연(`Tap`, `root/`) | 제조사 루트 서비스로 연결하기(`Vendor`). 이 서비스를 부르는 `root/Root.java`만 양쪽에 똑같이 들어감 |
 | `liblive.so`: 캡처, 간격 맞추기, Vulkan, 화면 표시 | 연결과 등록, 권한, 업데이트 |
 | 셰이더(`*.spv`) | 보간 프로그램을 켜고 끄는 것, 엔진을 받아 바꾸는 것, 멈췄을 때 되돌리는 것 |
 | `Live`: 화면 복사와 창을 만드는 방법, 프레임 표시창 그리기 | 앞에 있는 앱 알아내기, 게임 고르기 |
@@ -91,6 +92,10 @@ engine general 2 13 trial 새 탐색|New search
 
 `app/build.py`에 `--beta`를 붙이면 `local.fg.control.beta`라는 다른 앱이 나와 정식 앱과 나란히 설치됩니다. 개발할 때 기기에서 시험하는 용도이고 **나눠 주지 않습니다.** 나눠 줄 시험판은 시험 엔진으로 냅니다. 서로 달라야 하는 이름은 [`Which.java`](../app/src/Which.java)와 [`which.py`](../app/which.py)에, 버전 코드와 번호는 `app/beta.txt`에 있습니다. 엔진은 일반판의 것을 씁니다.
 
+## AYN·레트로이드 전용판
+
+`--ayn`을 붙이면 `local.fg.control.ayn`이 나옵니다. 정식 앱과 나란히 설치되고 번호는 `app/ayn.txt`, 내역은 `CHANGELOG-AYN.md`입니다. 릴리스 태그는 `app-번호-ayn`, 파일은 `frame-interpolation-번호-ayn.apk`, 엔진 태그는 `engine-ayn`입니다. 다른 두 앱이 보간하는 동안에는 쉽니다. 소스는 `feature/ayn-root-lowlatency` 브랜치이고, 일반판(`feature/dll-engine`)을 이쪽으로만 합칩니다.
+
 ## 만들기
 
 `app/build.py`로 앱을 빌드한 다음, 같은 작업 폴더와 같은 열쇠로 만듭니다.
@@ -114,7 +119,7 @@ python app/pack.py <sdk> <build.py의 작업 폴더> <열쇠> <비밀번호 파�
 
 ## 형식
 
-DLL 끝에 붙는 엔진의 형식입니다. `FGE1`, 서명의 길이(2바이트, 큰 쪽부터), 서명, ZIP 순서입니다. 서명은 `Pack.PURPOSE`와 ZIP을 이은 것의 SHA256withRSA입니다. ZIP에는 `engine.txt`, `classes.dex`, `liblive.so`, `*.spv`, 서명한 열쇠의 공개키(`maker.txt`)만 들어갑니다. 읽는 코드는 [`Pack.java`](../app/src/Pack.java), 시험은 `PackTest`입니다.
+DLL 끝에 붙는 엔진의 형식입니다. `FGE1`, 서명의 길이(2바이트, 큰 쪽부터), 서명, ZIP 순서입니다. 서명은 `Pack.PURPOSE`와 ZIP을 이은 것의 SHA256withRSA입니다. ZIP에는 `engine.txt`, `classes.dex`, `liblive.so`, `*.spv`, 서명한 열쇠의 공개키(`maker.txt`)와 AYN·레트로이드용 `libfgtap.so`, `libfgwrap.so`, `tap.txt`, `load.txt`, `boot.txt`(`root/launch`의 스크립트)가 들어갑니다. 다른 기기에서는 이 다섯을 쓰지 않습니다. 읽는 코드는 [`Pack.java`](../app/src/Pack.java), 시험은 `PackTest`입니다.
 
 `engine.txt`는 한 줄에 하나씩 `api`, `name`, `ko`, `en`을 적고, `number`와 위의 설정 목록이 이어집니다. `for`는 어느 판의 엔진인지이고, 다른 판의 앱은 받지 않습니다. `number`는 엔진 자체의 번호이고 `live/engine.txt`에 있습니다. **배포할 때마다 1씩 올립니다.** 앱의 버전 코드와는 상관이 없습니다.
 
@@ -152,3 +157,5 @@ DLL 끝에 붙는 엔진의 형식입니다. `FGE1`, 서명의 길이(2바이트
 2026-12-26, 업데이트와 직접 만든 엔진, 노바, 시험 열쇠로 서명한 베타 앱과 PC에 띄운 시험용 목록: 새 엔진을 알리고 앱 설치 없이 바꿔 60 → 120fps(시험 영상). 시험 엔진은 스위치를 켠 뒤에만 보임. 일부러 멈추게 만든 엔진은 직전 엔진으로 돌아오고 다시 권하지 않음. 다른 열쇠로 서명한 DLL은 허용을 끄면 거부, 켜면 서명을 보여 주고 물은 뒤 60 → 120fps로 동작, 허용을 끄면 빠지고 믿은 서명도 잊음. 인터넷이 끊기면 안내가 나옴. **아직 안 한 것:** 실제 GitHub 릴리스에서 받기, 직접 만든 DLL을 에뮬레이터에 넣기, 실제 게임.
 
 2026-12-26, Retroid Pocket Duo, 시험 열쇠로 서명한 베타 앱: 통합 DLL을 파일에서 넣어 60 → 119fps(시험 영상). 엔진이 없는 DLL과 변조한 DLL은 이유를 보여 주고 거부, 앱 재시작과 재설치 뒤에도 유지, 되돌리면 앱의 엔진으로 실행. 게임, 받기 버튼(릴리스가 아직 없음), 통합 DLL을 에뮬레이터에 넣는 것은 확인하지 않았습니다.
+
+2026-12-26, 기능을 엔진으로 옮긴 뒤(API 2), 시험 열쇠: 노바에서 일반판 60 → 119fps, 갈아 끼운 엔진의 `Features`와 시험 스위치, 예전 설정 이어받기, ColorOS 항목이 숨는 것. 듀오와 노바에서 전용판을 처음 설치해 버튼으로 연결, 저지연 켜기와 확인 글(노바에서는 끄기도). 듀오에서 갈아 끼운 전용 엔진으로 저지연. 미확인: 120Hz 유지와 고정이 실제로 필요한 상황, ColorOS 요청, 엔진이 계속 멈출 때 되돌아오기, 안드로이드 14, 오딘3, 전용판의 재부팅.

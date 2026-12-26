@@ -27,7 +27,7 @@ run('javac', '-encoding', 'UTF-8', '-cp', cls, '-d', tmp, here / 'tool/SignPack.
 signer = ['java', '-cp', os.pathsep.join(map(str, (tmp, cls))), 'local.fg.control.SignPack', key, secret]
 (tmp / 'maker.txt').write_bytes(subprocess.run([str(x) for x in signer], check=True, stdout=subprocess.PIPE).stdout.strip())  # whose it is: an app with another key can ask its user
 with zipfile.ZipFile(tmp / 'engine.zip', 'w') as z:
-    for f in [tmp / 'classes.dex', tmp / 'engine.txt', tmp / 'maker.txt'] + sorted(f for f in (work / 'live').iterdir() if f.suffix in ('.spv', '.so')):
+    for f in [tmp / 'classes.dex', tmp / 'engine.txt', tmp / 'maker.txt'] + sorted(f for f in (work / 'live').iterdir() if f.suffix in ('.spv', '.so', '.txt')):
         i = zipfile.ZipInfo(f.name, (1980, 1, 1, 0, 0, 0))
         i.compress_type, i.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
         z.writestr(i, f.read_bytes())

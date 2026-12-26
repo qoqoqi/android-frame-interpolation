@@ -101,7 +101,7 @@ public class Broker extends Binder {
 
     public static void main(String[] a) throws Throwable {
         try {
-            run(a);
+            run(lower(a));
         } catch (Throwable e) {  // the system would write it to its own log only
             final StringBuilder b = new StringBuilder("시작 실패: ");
             for (Throwable t = e; t != null; t = t.getCause()) b.append(t == e ? "" : " ← ").append(t);
@@ -110,6 +110,26 @@ public class Broker extends Binder {
             System.out.println(b);
             System.exit(1);
         }
+    }
+
+    /**
+     * Started as root by the service of the maker (Vendor): goes on as the adb shell does everywhere else, and there is no way
+     * back to root. Returns the arguments the adb start gives.
+     */
+    private static String[] lower(String[] a) throws Exception {
+        if (a.length != 1 || !a[0].equals("lower")) return a;
+        if (Process.myUid() == 0) {
+            Os.setgid(2000);
+            Os.setuid(2000);
+        }
+        if (Os.getuid() != 2000 || Os.geteuid() != 2000 || Os.getgid() != 2000) throw new SecurityException("not the shell");
+        final File log = new File(DIR + ".log");
+        log.delete();
+        final java.io.FileDescriptor f = Os.open(log.getPath(), OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_APPEND | OsConstants.O_NOFOLLOW, 0600);
+        Os.dup2(f, 1);
+        Os.dup2(f, 2);
+        Os.close(f);
+        return new String[]{System.getenv("CLASSPATH")};
     }
 
     private static void run(String[] a) throws Throwable {
@@ -529,7 +549,7 @@ public class Broker extends Binder {
         }
     }
 
-    private static final String YIELD = "정식 앱이 보간하고 있어 베타는 쉽니다. 베타를 쓰려면 정식 앱을 끄세요.";
+    private static final String YIELD = "다른 프레임 보간 앱이 보간하고 있어 이 앱은 쉽니다. 이 앱을 쓰려면 그 앱을 끄세요.";
     private long lookedAt;
 
     void update() {
@@ -556,10 +576,10 @@ public class Broker extends Binder {
             gaveUp = false;  // as in set(): the crash window is not reset by switching games
             stat = "";
         }
-        if (Which.BETA && want && (slot.active == null || SystemClock.elapsedRealtime() - lookedAt > 3000)) {
-            // Two of them on one screen would interpolate each other's pictures. The ordinary app knows nothing of the beta, so the beta gives way.
+        if (Which.OWN && want && (slot.active == null || SystemClock.elapsedRealtime() - lookedAt > 3000)) {
             lookedAt = SystemClock.elapsedRealtime();
-            final boolean other = signal("fg_live", 0) > 0;
+            boolean other = false;
+            for (String name : Which.FIRST) other |= signal(name, 0) > 0;
             if (other) message = YIELD;
             else if (message.equals(YIELD)) message = "";
             if (other) {

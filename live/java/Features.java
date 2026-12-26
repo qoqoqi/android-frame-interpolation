@@ -6,21 +6,24 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * What the engine does beside the interpolation itself, for as long as the app is connected: keeping the screen at 120 Hz.
+ * What the engine does beside the interpolation itself, for as long as the app is connected: keeping the screen at 120 Hz, and on AYN and
+ * Retroid devices taking the pictures straight from the game (Tap).
  * It lives in the broker, in a class loader of its own, so that it is changed with the engine and not with the app. The broker
  * knows none of it: it says what happens (apply) and hands on what comes back. docs/ENGINE_PACK.md has the contract.
  * Everything runs on the main thread of the broker.
  */
 public final class Features implements Function<Bundle, Bundle> {
     /** Choices that are for this class: a change of them does not have to start the interpolation anew. */
-    private static final Set<String> OWN = new HashSet<>(Arrays.asList("hold"));
+    private static final Set<String> OWN = new HashSet<>(Arrays.asList("hold", "tap"));
 
     private final String classpath;
     private final Consumer<String> tell;  // a line to the interpolation
@@ -31,9 +34,12 @@ public final class Features implements Function<Bundle, Bundle> {
     private boolean hold;
 
     private boolean running;
-    private String rate = "";
+    private String front = "", rate = "";
     private final Rate screen = new Rate();
     private final Pin pin = new Pin();  // whether the game is slow enough to want 120 Hz
+    private final Tap tap = new Tap();  // does nothing on other devices
+    private List<String> games = new ArrayList<>();
+    private final String dir;
     private boolean pinned;
     private float hz;               // what the interpolation knows
     private int heat;               // 0: no limit, 1: limited, 2: limit replaced
@@ -45,7 +51,9 @@ public final class Features implements Function<Bundle, Bundle> {
     /** `dir`: the files of this engine. `classpath`: this class and the others of the engine. */
     public Features(String dir, String classpath, Consumer<String> tell) {
         this.classpath = classpath;
+        this.dir = dir;
         this.tell = tell;
+        tap.sync(dir);
         if (android.os.Build.VERSION.SDK_INT >= 34) new Thread(() -> System.out.println("system display library: " + (servers()
                 ? "ok" : "unusable, so no refresh rate control and a DisplayManager mirror (" + ServerJars.note + ")"))).start();
     }
@@ -55,10 +63,13 @@ public final class Features implements Function<Bundle, Bundle> {
         final Bundle out = new Bundle();
         switch (in.getString("do", "")) {
             case "set":  // the user's choices; `restart`: the interpolation has to start anew for them
-                out.putBoolean("restart", set(in.getString("chosen", "")));
+                out.putBoolean("restart", set(in.getString("chosen", ""), in.getString("touched", ""), in.getStringArrayList("games")));
                 break;
             case "front":  // another app is in front
+                front = in.getString("app", "");
+                tap.fresh();
                 reset();
+                out.putBoolean("restart", !tap.app.isEmpty());  // that follows the pictures of the app before
                 break;
             case "start":  // the interpolation is about to start; `environment`: what it is told
                 out.putBundle("environment", environment());
@@ -72,9 +83,19 @@ public final class Features implements Function<Bundle, Bundle> {
                 running = in.getBoolean("running");
                 rate();
                 status(out);
+                if (running && in.getBoolean("here") && tap.app.isEmpty() && tap.may(front, games, SystemClock.elapsedRealtime())) out.putBoolean("restart", true);
                 break;
             case "stopped":  // the interpolation has ended, or is ending
                 reset();
+                break;
+            case "ended":  // by itself
+                if (tap.app.isEmpty()) break;
+                // goes on with a copy of the screen, or at the size the pictures turned out to have
+                System.out.println("low latency: " + tap.ended(in.getInt("exit"), SystemClock.elapsedRealtime()) + ", " + in.getString("why", ""));
+                out.putBoolean("again", true);
+                break;
+            case "removed":  // the app is gone for good
+                tap.turn(false, dir);
                 break;
             case "close":  // another engine takes over, or the broker ends
                 free();
@@ -84,7 +105,7 @@ public final class Features implements Function<Bundle, Bundle> {
         return out;
     }
 
-    private boolean set(String chosen) {
+    private boolean set(String chosen, String touched, ArrayList<String> picked) {
         final StringBuilder b = new StringBuilder();
         final Set<String> on = new HashSet<>(Arrays.asList(chosen.split(" ")));
         for (String w : chosen.split(" ")) if (!OWN.contains(w)) b.append(w).append(' ');
@@ -92,24 +113,48 @@ public final class Features implements Function<Bundle, Bundle> {
         others = b.toString();
         if (hold && !on.contains("hold")) reset();
         hold = on.contains("hold");
-        return other;
+        if (picked != null) games = picked;
+        final boolean direct = on.contains("tap") && Root.there();
+        // Only when the user has just pressed it: turning it on restarts the screen, and a connection that came back must not.
+        if ((" " + touched + " ").contains(" tap ")) tap.turn(direct, dir);
+        return tap.wanted(direct) || other;
     }
 
     /** What the app shows: `say` after the numbers, `notes` by the name of a choice. Korean, "|", English. */
     private void status(Bundle out) {
-        if (running && heat != 0) out.putString("say", heat == 2 ? "기기가 뜨겁습니다. 120Hz를 유지하고 있습니다.|The device is hot. 120 Hz is being kept."
-                : "기기가 뜨거워 화면이 60Hz로 제한되었습니다.|The device is hot, so the screen is limited to 60 Hz.");
+        String ko = "", en = "";
+        if (running && !tap.app.isEmpty()) {
+            ko = "화면 복사 없이 받고 있습니다.";
+            en = "The screen is not copied.";
+        }
+        if (running && heat != 0) {
+            ko += (ko.isEmpty() ? "" : "\n") + (heat == 2 ? "기기가 뜨겁습니다. 120Hz를 유지하고 있습니다." : "기기가 뜨거워 화면이 60Hz로 제한되었습니다.");
+            en += (en.isEmpty() ? "" : "\n") + (heat == 2 ? "The device is hot. 120 Hz is being kept." : "The device is hot, so the screen is limited to 60 Hz.");
+        }
+        if (!ko.isEmpty()) out.putString("say", ko + "|" + en);
+        if (!Root.there()) return;
+        final Bundle notes = new Bundle();
+        final String s = tap.state();
+        notes.putString("tap", s.equals("ready") ? games.isEmpty() ? "준비되었습니다. 홈의 '게임 고르기'에서 게임을 고르세요.|Ready. Pick games under 'Choose games' on the Home page." : "준비되었습니다. 고른 게임에서 씁니다.|Ready. Used in the chosen games."
+                : s.equals("loading") ? "켜는 중입니다. 화면이 다시 시작됩니다.|Turning on. The screen restarts."
+                : s.equals("later") ? "!기기가 최근 여러 번 다시 시작되어 지금은 켜지 않습니다. 다음에 기기를 켤 때 켜집니다. 그때까지는 원래 방식으로 보간합니다.|The device has restarted several times recently, so this waits until the device is started the next time. Until then the usual way is used."
+                : "!켜지 못했습니다. 원래 방식으로 보간합니다. 다시 해 보려면 껐다가 켜세요." + (s.isEmpty() ? "" : " (" + s.replace('|', ' ') + ")") + "|Could not be turned on. The usual way is used. To try again, turn it off and on." + (s.isEmpty() ? "" : " (" + s.replace('|', ' ') + ")"));
+        out.putBundle("notes", notes);
     }
 
     private Bundle environment() {
         final Bundle e = new Bundle();
         // Waits for the trial if it still runs (it ended long before any game, as a rule).
         if (android.os.Build.VERSION.SDK_INT >= 34 && !servers()) e.putString("FG_NO_SERVERS", "1");
+        final java.util.Map<String, String> more = new java.util.HashMap<>();
+        tap.start(front, games, SystemClock.elapsedRealtime(), more);
+        for (java.util.Map.Entry<String, String> x : more.entrySet()) e.putString(x.getKey(), x.getValue());
         return e;
     }
 
     private void line(String l) {
         if (l.startsWith("SCREEN ")) changed(Float.parseFloat(l.substring(7)));
+        else if (l.startsWith("tell buffers ")) tap.seen = l.substring(13);
         else if (l.startsWith("FPS ")) {
             rate = l.replace(" rest", "");
             pin.rate(l);

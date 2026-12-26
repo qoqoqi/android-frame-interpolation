@@ -4,7 +4,7 @@
 # Raise the number with every engine that is given out: an app does not take one with a lower number than its own.
 number 1
 # Whose it is: the app for AYN and Retroid has engines of its own.
-for general
+for ayn
 section play|화면 주사율|Refresh rate
 switch hold|play|1|120Hz 유지|Keep 120 Hz|60fps 이하 게임을 보간하는 동안 화면을 120Hz로 유지합니다. 144Hz나 165Hz 화면에서는 60fps가 고르게 나뉘지 않아 끊겨 보이고, 화면이 60Hz로 떨어지면 새 그림이 들어갈 자리가 없기 때문입니다. 기기가 뜨거워 시스템이 60Hz로 묶을 때도 120Hz를 지키므로 더 뜨거워질 수 있습니다.|Keeps the screen at 120 Hz while a game of up to 60 fps is interpolated. 60 fps does not fit evenly into a 144 or 165 Hz screen and looks jerky, and a screen that falls to 60 Hz has no room for new frames. It also keeps 120 Hz when the system limits a hot device to 60 Hz, so the device may get hotter.
 section picture|우선할 것|What comes first
@@ -18,6 +18,10 @@ switch small|picture|0|해상도 줄여 처리|Reduced size|화면보다 작은 
 section picture|화면|Screen
 switch bar|picture|1|제스처 바 숨기기|Hide the gesture bar|보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.|Hides the gesture bar at the bottom while interpolating, so that frames are not shown late. If the wallpaper is black when you return home from a game, try turning this off.
 switch more|lab|0|30fps 게임을 120fps로|30 fps games to 120 fps|30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 간격 고르게가 필요해서 함께 켜집니다.|Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs Even spacing, which is turned on with it.
+switch tap|lab|0|화면 복사 없이 보간|Interpolate without copying the screen|AYN·레트로이드 전용입니다. 게임이 그린 그림을 곧바로 받아 조작 지연을 줄입니다. 시험에서 8~16ms 줄었습니다. '게임 고르기'에서 고른 게임에만 쓰고, 안 되는 게임은 원래 방식으로 보간합니다.|For AYN and Retroid only. Takes the pictures straight from the game, which cuts the delay of the controls, by 8 to 16 ms in tests. Used only for games picked under 'Choose games'; a game that does not work with it is interpolated the usual way.
+only tap maker ayn moorechip retroid goretroid
+only tap service PServerBinder
+ask tap|화면을 다시 시작할까요?|Restart the screen?|켜려면 화면 시스템을 한 번 다시 시작해야 합니다. 열려 있는 앱과 게임이 모두 닫히니 먼저 저장하세요. 화면이 잠시 꺼졌다가 잠금 화면이나 홈으로 돌아옵니다.\n\n켜 둔 동안에는 기기를 켤 때마다 이 과정이 한 번 더 있어 부팅이 10초쯤 길어집니다. 끌 때는 다시 시작하지 않습니다. 기기가 제대로 켜지지 않으면 스스로 꺼집니다.|Turning this on restarts the screen system once. All open apps and games are closed, so save first. The screen goes dark for a moment and comes back to the lock screen or home.\n\nWhile it is on, the same happens once each time the device starts, which takes about 10 seconds more. Turning it off needs no restart. If the device does not start properly, it turns itself off.|다시 시작하고 켜기|Restart and turn on
 # turning the first on turns the others on; turning one of them off turns the first off
 needs more even
 # while the first is so, the others stay chosen but do nothing

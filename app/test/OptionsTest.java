@@ -57,10 +57,16 @@ public class OptionsTest {
         }
         final Set<String> all = new HashSet<>(Arrays.asList(KEYS));
         all.add("lead");
-        final Set<String> screen = Set.of("hold");  // for Features, not for the picture
+        final Set<String> screen = Set.of("hold", "tap");  // for Features, not for the picture
         all.addAll(screen);
         check(c.keys().equals(all), "Options and engine.txt know different choices: " + c.keys());
         for (String k : c.keys()) check(c.item(k).first.equals(k.equals("lead") ? "auto" : k.equals("even") || k.equals("bar") || k.equals("hold") ? "1" : "0"), "first: " + k);
+        c.here(" Moorechip ", "PServerBinder"::equals);
+        check(c.offered(c.item("tap")) && c.item("tap").ask != null, "the low-latency mode on its devices");
+        c.here("AYN", s -> false);
+        check(!c.offered(c.item("tap")), "without the root service");
+        c.here("OnePlus", s -> true);
+        check(!c.offered(c.item("tap")), "on another maker's device");
         final Choices maker = Choices.parse("switch a|lab|0|가|A||\nonly a maker oppo oneplus realme\nswitch b|lab|0|나|B||\nswitch c|lab|0|다|C||\nnever b c\n");
         maker.here("Retroid", s -> false);
         check(!maker.offered(maker.item("a")) && !maker.words(k -> "1").contains("a"), "offered on another device");

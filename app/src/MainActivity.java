@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
     private Ui.Row[] rows;
     private static final Health.Need[] NEEDS = {Health.Need.REGISTERED, Health.Need.USB, Health.Need.WIFI, Health.Need.KEY, Health.Need.NOTICE, Health.Need.BATTERY};
     private Switch auto;
-    private TextView dropped, pcFallback, rights, updNow;
+    private TextView dropped, pcFallback, vendorNote, rights, updNow;
     private Button reconnect, withdraw, check;
 
     @Override
@@ -594,12 +594,13 @@ public class MainActivity extends Activity {
         reconnect = Ui.button(this, in, t("지금 연결", "Connect now"), true);
         reconnect.setOnClickListener(v -> recover());
         pcFallback = Ui.note(this, in, t("와이파이가 없으면 USB로 Windows PC에 연결하고 설치도구의 ‘지금 USB로 연결’을 누르세요.", "Without Wi-Fi, connect to a Windows PC over USB and press ‘Connect over USB now’ in the installer."), 6);
+        vendorNote = Ui.note(this, in, t("AYN·레트로이드 기기로 확인되어 제조사의 루트 서비스로 연결합니다. PC, 등록, 와이파이, USB 디버깅이 필요 없습니다.", "This is an AYN or Retroid device, so the app connects through the maker's root service. No PC, registration, Wi-Fi or USB debugging is needed."), 6);
         final LinearLayout list = Ui.column(this);
         in.addView(list);
         Ui.gap(list, 10);
         rows = new Ui.Row[NEEDS.length];
         for (int i = 0; i < NEEDS.length; ++i) rows[i] = new Ui.Row(this, list, NEEDS[i], "!", roomy());
-        auto = toggle(in, t("자동으로 연결", "Connect automatically"), t("기기를 켠 뒤나 연결이 끊긴 뒤 와이파이에서 스스로 연결합니다. 무선 디버깅을 잠깐 켰다가 끕니다.", "Connects by itself over Wi-Fi after the device starts or the connection is lost. Turns wireless debugging on for a moment and off again."), "auto", false);
+        auto = toggle(in, t("자동으로 연결", "Connect automatically"), Root.there() ? t("기기를 켠 뒤나 연결이 끊긴 뒤 스스로 연결합니다.", "Connects by itself after the device starts or the connection is lost.") : t("기기를 켠 뒤나 연결이 끊긴 뒤 와이파이에서 스스로 연결합니다. 무선 디버깅을 잠깐 켰다가 끕니다.", "Connects by itself over Wi-Fi after the device starts or the connection is lost. Turns wireless debugging on for a moment and off again."), "auto", false);
         auto.setOnCheckedChangeListener((v, c) -> {
             if (filling) return;
             Link.set("auto", c);
@@ -805,7 +806,8 @@ public class MainActivity extends Activity {
         filling = true;  // the tile may have changed it
         for (int i = 0; i < MODES.length; ++i) if (MODES[i] == Link.mode()) mode.check(MODE + i);
         window.check(WINDOW + Link.window());
-        auto.setChecked(known && !again && Link.auto());
+        final boolean vendor = Vendor.usable();
+        auto.setChecked((vendor || known && !again) && Link.auto());
         final Choices can = Packs.choices();
         lists(can);
         fill(can);
@@ -820,7 +822,7 @@ public class MainActivity extends Activity {
         news();
         Ui.show(help, !live);
         if (!live) help(recovery, again);
-        advise(live, known && !again);
+        advise(live && !vendor, known && !again);
 
         // the state, in view on every page
         if (!live) {
@@ -863,13 +865,14 @@ public class MainActivity extends Activity {
         Ui.show(reconnect, !live);
         Ui.say(reconnect, recoveryButton(recovery));
         reconnect.setEnabled(recovery != RecoveryStep.BUSY);
-        Ui.show(pcFallback, !live && recovery != RecoveryStep.BUSY);
+        Ui.show(pcFallback, !live && recovery != RecoveryStep.BUSY && !vendor);
+        Ui.show(vendorNote, vendor);
         for (int i = 0; i < rows.length; ++i) {
-            final boolean of = NEEDS[i] != Health.Need.KEY && NEEDS[i] != Health.Need.BATTERY || known;  // both only matter to a registration
+            final boolean of = vendor ? NEEDS[i] == Health.Need.NOTICE || NEEDS[i] == Health.Need.BATTERY : NEEDS[i] != Health.Need.KEY && NEEDS[i] != Health.Need.BATTERY || known;  // both only matter to a registration
             Ui.show(rows[i], of);
             if (of) rows[i].set(Health.of(this, NEEDS[i], live), "!");
         }
-        Ui.show(auto, known && !again);
+        Ui.show(auto, vendor || known && !again);
         Ui.show(withdraw, known || keyed);
         Ui.say(withdraw, known ? t("등록 해제", "Unregister") : t("남은 열쇠 지우기", "Delete the remaining key"));
         withdraw.setEnabled(!Starter.busy);
@@ -909,6 +912,11 @@ public class MainActivity extends Activity {
                         : t("와이파이에 연결한 뒤 지금 연결을 누르세요. 와이파이가 없으면 USB로 PC의 설치 도구를 이용하세요.", "Connect to Wi-Fi, then press Connect now. Without Wi-Fi, use the installer on a PC over USB."));
                 break;
             default:
+                if (Vendor.usable()) {
+                    Ui.say(helpTitle, t("바로 연결할 수 있습니다", "Ready to connect"));
+                    Ui.say(helpHow, t("AYN·레트로이드 기기에서는 PC, 등록, 와이파이가 필요 없습니다. 제조사의 루트 서비스로 연결 프로그램을 시작하고, 곧바로 adb와 같은 권한으로 낮춥니다.", "On AYN and Retroid devices no PC, registration or Wi-Fi is needed. The maker's root service starts the helper, which lowers itself to the rights of adb at once."));
+                    break;
+                }
                 Ui.say(helpTitle, t("다시 연결하기", "Connect again"));
                 Ui.say(helpHow, Link.auto() ? t("앱이 자동 연결을 시도합니다. 바로 하려면 아래를 누르세요.", "The app will try to connect by itself. Press below to do it right away.") : t("자동 연결이 꺼져 있습니다. 아래를 눌러 연결하세요.", "Automatic connection is off. Press below to connect."));
                 break;
@@ -921,7 +929,7 @@ public class MainActivity extends Activity {
         Ui.say(connect, recoveryButton(step));
         Ui.show(connect, step != RecoveryStep.BUSY);
         connect.setEnabled(step != RecoveryStep.BUSY);
-        Ui.show(viaPc, step != RecoveryStep.BUSY);
+        Ui.show(viaPc, step != RecoveryStep.BUSY && !Vendor.usable());
     }
 
     /** Connected, but it will not last: said before it breaks, because in a game nobody can do anything about it. */

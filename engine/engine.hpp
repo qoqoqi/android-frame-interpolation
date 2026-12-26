@@ -47,8 +47,12 @@ static_assert(sizeof(Op) == 176);
 struct Img { int32_t fmt, w, h; VkImage im = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; };
 // An imported buffer of the system. `pool`: where ds came from; `used`: when it was last imported (Engine::extClock).
 struct Ext { VkImage im; VkImageView view; VkDescriptorSet ds[2]; VkDeviceMemory mem; VkDescriptorPool pool; uint64_t used; };
-using Pic = std::shared_ptr<AImage>;  // a buffer of the system, given back when nobody reads it any more
-Pic own(AImage* i) { return Pic(i, AImage_delete); }
+using Pic = std::shared_ptr<AHardwareBuffer>;  // a buffer of the system, given back when nobody reads it any more
+Pic own(AImage* i) {
+    AHardwareBuffer* b = nullptr;
+    AImage_getHardwareBuffer(i, &b);
+    return Pic(b, [i](AHardwareBuffer*) { AImage_delete(i); });
+}
 using Fence = std::shared_ptr<VkFence_T>;  // shared by all that went to the GPU together, used again when nobody asks any more
 // cb: motion, render: the pass that draws into the window
 struct Frame { VkCommandBuffer cb, render; VkDescriptorSet ds; Fence fence; VkSemaphore acquired; Pic use[2]; bool timed, busy, again; };  // again: one more picture from the search of the frame before
@@ -109,6 +113,7 @@ struct Engine : Work {
     VkExtent2D ex{};       // of its images
     bool turns = false;    // draw the picture the way the panel lies, where the system says how; set before openWindow()
     int turn = 0;          // quarter turns to the right in the images of the window
+    bool standing = false;  // the pictures come drawn the way the panel lies (a game's own, ../live): the window says so and nothing is turned
     std::vector<VkImageView> fbViews;  // every view framebuffer() made, the offscreen one included
     std::vector<VkImageView> scViews;  // the subset belonging to sc; only these die with it
     std::vector<VkImage> si;
@@ -626,7 +631,7 @@ struct Engine : Work {
         // so on a still screen the newer one can be among the least recently seen (evict.hpp).
         AHardwareBuffer* shown[2]{};
         for (int k = 0; k < 2; ++k)
-            if (pic[k]) AImage_getHardwareBuffer(pic[k].get(), &shown[k]);
+            shown[k] = pic[k].get();
         const std::vector<AHardwareBuffer*> drop = evict(std::move(age), shown, EXT_KEEP);
         for (AHardwareBuffer* b : drop) {
             Ext& e = ext.at(b);
@@ -778,13 +783,18 @@ struct Engine : Work {
         // Opened a second time the window may still say the turned size of the first (low latency mode goes back and forth).
         if (W != H && ex.width == uint32_t(H) && ex.height == uint32_t(W)) std::swap(ex.width, ex.height);
         if (turn & 1) std::swap(ex.width, ex.height);
+        if (standing) {
+            constexpr VkFlags quarter = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+            if (!(c.currentTransform & quarter)) DIE("window not turned (transform %d)", int(c.currentTransform));
+            turn = 0, ex = {uint32_t(W), uint32_t(H)};
+        }
         ci.imageExtent = ex;
         ci.imageArrayLayers = 1;
         // Drawn by a render pass. With STORAGE, to write it from a compute shader, the display hardware refuses the buffer
         // (seen on the Duo), and then the whole screen is composed on the GPU.
         ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        ci.preTransform = turn || !plain ? way : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;  // a mirrored screen, which nothing has: left to the system
+        ci.preTransform = standing ? c.currentTransform : turn || !plain ? way : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;  // a mirrored screen, which nothing has: left to the system
         if (!(c.supportedTransforms & ci.preTransform)) DIE("no supported surface transform (%x)", c.supportedTransforms);
         ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
         for (const VkCompositeAlphaFlagBitsKHR want : {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,

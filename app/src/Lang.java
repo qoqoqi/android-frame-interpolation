@@ -14,7 +14,7 @@ final class Lang {
 
     /** Korean sentences that were written down or came from the broker, which does not know the app's language. */
     private static final String[][] TOLD = {
-            {"정식 앱이 보간하고 있어 베타는 쉽니다. 베타를 쓰려면 정식 앱을 끄세요.", "The ordinary app is interpolating, so the beta rests. Turn the ordinary app off to use the beta."},
+            {"다른 프레임 보간 앱이 보간하고 있어 이 앱은 쉽니다. 이 앱을 쓰려면 그 앱을 끄세요.", "Another frame interpolation app is interpolating, so this one rests. Turn that one off to use this one."},
             {"시험 엔진이 계속 멈춰 앱에 든 엔진으로 돌아왔습니다: ", "The trial engine kept stopping, so the one in the app is back: "},
             {"화면 정보를 읽지 못했습니다: ", "Could not read the display information: "},
             {"시작하지 못했습니다: ", "Could not start: "},

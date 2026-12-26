@@ -72,7 +72,7 @@ final class Link {
                     shortLives = lived < 60000 ? shortLives + 1 : 0;
                     wait = Policy.retryDelay(shortLives);
                 }
-                if (!Starter.enrolled() || !auto()) {
+                if (!Starter.returns()) {
                     Starter.tellDropped(app);
                     return;
                 }
@@ -136,7 +136,7 @@ final class Link {
         hung = b;  // before the new one is started: that ends this one first
         Starter.unresponsive(app);
         Starter.note("연결 프로그램이 응답하지 않음");
-        if (!Starter.enrolled() || !auto() || Starter.forgotten() || !Starter.start(app)) Starter.tellDropped(app);
+        if (!Starter.returns() || !Starter.start(app)) Starter.tellDropped(app);
     }
 
     /**

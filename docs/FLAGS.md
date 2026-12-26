@@ -11,6 +11,7 @@
 | 저지연 모드 | `lead`가 `low` | 끔 | | `FG_LOW_LATENCY` |
 | 실험실: 30fps 게임을 120fps로 | `more` | 끔 | 저지연 모드, 간격 고르게를 끔 | `FG_MORE` |
 | 해상도 줄여 처리 | `small` | 끔 | | 작은 크기의 계획 |
+| 실험실: 화면 복사 없이 보간 | `tap` | 끔 | AYN·레트로이드가 아닌 기기(보이지 않음), 고르지 않은 게임 | `FG_TAP`(`live/java/Tap.java`) |
 | 홈: 120Hz 유지 | `hold` | 켬 | | 없음. `Features`가 화면을 120Hz로 맞추고, 시스템이 60Hz로 묶으면 풉니다(`live/java/Pin.java`, `live/java/Rate.java`) |
 
 적용되지 않는 옵션도 고른 값은 남습니다. 새 옵션은 `live/engine.txt`에 한 줄을 더하고 `Options`(화질)나 `Features`(그 밖의 일)에서 뜻을 정합니다. 앱의 화면 코드는 고치지 않습니다.
@@ -31,6 +32,8 @@
 | `FG_NO_SERVERS` | 시스템 화면 라이브러리를 쓸 수 없는 기기처럼 `DisplayManager`로 복사합니다. 앱이 필요할 때 스스로 켜기도 합니다. |
 | `FG_PLAIN` | 서브그룹을 쓰지 않는 셰이더를 씁니다. |
 | `FG_MORE=<ms>` | 새 그림을 주사마다 만들 가장 느린 원본 간격입니다. `Live`를 직접 실행할 때만 값을 줄 수 있습니다. |
+| `FG_NODRAIN` | 그림이 모두 한 주사씩 늦을 때 한 장을 빼서 제자리로 돌리는 일(`live/drain.hpp`)을 하지 않습니다. |
+| `FG_TAP=<패키지>` | AYN·레트로이드 전용. 화면 복사 대신 그 앱의 버퍼를 직접 받습니다(`root/DESIGN_KO.md`). 제조사 루트 서비스로 시작한 프로세스에서만 됩니다. 탭이나 따라갈 그림이 없으면 코드 4로 끝나고, `Features`(`live/java/Tap.java`)가 화면 복사로 다시 시작합니다. `FG_TAP_SIZE=<가로>x<세로>`는 그 그림의 크기입니다(`Engine.java`). |
 | `FG_RECORD=<파일>` | 움직임이 큰 장면을 파일로 남깁니다. `Live`를 직접 실행할 때만 씁니다. **화면 내용이 담깁니다.** |
 
 `FG_FPS`는 앱이 늘 켭니다(초마다 fps 한 줄). 0.21까지 있던 `FG_SPLIT`과 `FG_ABSLATE`는 비교가 끝나 지웠고, `FG_NOCOARSE`는 VRS가 따로 떨어져 필요 없어졌습니다. 0.22까지 있던 VRS(`FG_COARSE`), 탐색 줄이기, 동작 표시(`FG_NOMARKS`)는 0.23에서 기능과 함께 지웠습니다. 0.23까지 있던 원래 방식, 가벼운 처리(`FG_FLIP`), HUD 보호는 0.24에서 지웠습니다.

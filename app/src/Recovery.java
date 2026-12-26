@@ -14,6 +14,7 @@ public final class Recovery extends Activity {
     static RecoveryStep step(Context c) {
         if (Link.alive()) return RecoveryStep.LIVE;
         if (Starter.busy || Starter.enrolling) return RecoveryStep.BUSY;
+        if (Vendor.usable()) return RecoveryStep.RETRY;  // needs nothing of the below
         return RecoveryStep.choose(false, false, Starter.enrolled() && !Starter.forgotten() && Starter.allowed(c),
                 Starter.setting(c, Settings.Global.ADB_ENABLED) == 1, Starter.wifi(c));
     }

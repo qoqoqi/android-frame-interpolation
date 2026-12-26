@@ -29,7 +29,11 @@ if not manifest == readme == changelog:
     sys.exit(f'version mismatch: AndroidManifest.xml {manifest}, README.md {readme}, CHANGELOG.md {changelog}')
 print('version', manifest, 'agrees in manifest, README and CHANGELOG')
 PY
-echo "== test build beside the app"
+echo "== place of the game (compositor tap)"
+mkdir -p out/test/classes
+javac -encoding UTF-8 --release 11 -d out/test/classes live/Spot.java live/SpotTest.java
+java -cp out/test/classes SpotTest
+echo "== test build and AYN"
 python3 app/which.py
 echo "== plans"
 rm -rf out/test/classes

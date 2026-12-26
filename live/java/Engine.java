@@ -26,7 +26,11 @@ public final class Engine {
             else if (w.matches("FG_[A-Z0-9_]+")) Os.setenv(w, "1", true);  // a switch of a trial engine that Live reads itself (docs/FLAGS.md)
         }
         final Options o = new Options(lead, on::contains);
-        final int[] at = o.size(Integer.parseInt(a[1]), Integer.parseInt(a[2]));
+        int[] at = o.size(Integer.parseInt(a[1]), Integer.parseInt(a[2]));
+        if (System.getenv("FG_TAP") != null) {  // the app's own pictures: always at their size, which the broker knows from a try before
+            final String s = System.getenv("FG_TAP_SIZE");
+            at = s == null ? new int[]{Integer.parseInt(a[1]), Integer.parseInt(a[2])} : Arrays.stream(s.split("x")).mapToInt(Integer::parseInt).toArray();
+        }
         Files.write(new File(dir, "plan.bin").toPath(), o.plan(at[0], at[1]));
         for (Map.Entry<String, String> e : o.environment().entrySet()) Os.setenv(e.getKey(), e.getValue(), true);  // for System.getenv(name) here and getenv() in liblive.so
         try {
