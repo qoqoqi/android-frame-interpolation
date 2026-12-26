@@ -23,7 +23,7 @@
 엔진은 앱 안에 이미 들어 있습니다. **DLL을 따로 받을 필요는 없습니다.** 없어진 설정과 자세한 내용은 [변경 내역](CHANGELOG.md)에 있습니다.
 
 ## 설치
-> **AYN·레트로이드 기기:** PC와 등록 없이 버튼 한 번으로 연결되는 [전용판 0.1](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.1-ayn)이 따로 있습니다. 아직 시험 단계입니다. 아래의 정식 앱도 그대로 쓸 수 있습니다.
+> **AYN·레트로이드 기기:** PC와 등록 없이 버튼 한 번으로 연결되는 [전용판 0.2](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.2-ayn)가 따로 있습니다. 아직 시험 단계입니다. 아래의 정식 앱도 그대로 쓸 수 있습니다.
 
 ### 필요한 것
 - Android 12 이상, 64비트 ARM 기기
