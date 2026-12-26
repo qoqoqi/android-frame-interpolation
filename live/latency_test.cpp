@@ -48,11 +48,34 @@ int main() {
         pace.capture(stamp, tick);
     }
     check(!pace.active, "fall back to scheduled presentation at sustained 30 fps");
-    for (int i = 0; i < 140; ++i) {
-        stamp += 2*tick;
-        pace.capture(stamp, tick);
-    }
+    auto run = [&](double seconds, int gap) {
+        int changes = 0;
+        for (int64_t end = stamp + int64_t(seconds * 1e9); stamp < end;) {
+            const bool was = pace.active;
+            stamp += gap*tick;
+            pace.capture(stamp, tick);
+            changes += was != pace.active;
+        }
+        return changes;
+    };
+    run(9, 2);
+    check(!pace.active, "a short steady stretch is not enough to come back");
+    run(4, 2);
     check(pace.active, "reenter low latency when 60 fps returns");
+    {   // a game that wavers all the time, for half an hour: 3 s at 60 fps, 3 s at 40 fps
+        int changes = 0;
+        for (int i = 0; i < 300; ++i) changes += run(3, 2) + run(3, 3);
+        check(changes <= 2, "the window does not change back and forth with a wavering rate");
+        // 15 s steady, 3 s not
+        changes = 0;
+        for (int i = 0; i < 100; ++i) changes += run(15, 2) + run(3, 3);
+        check(changes <= 8, "nor with one that is steady for a while");
+        run(200, 2);
+        check(pace.active, "a long steady stretch brings it back");
+        pace.reset(stamp, true);
+        run(1, 2);
+        check(pace.active, "at once after a pause");
+    }
     pace.capture(stamp + 2*tick, 2*tick);
     check(!pace.active && pace.shown == 0, "refresh change invalidates cadence and feedback");
 }

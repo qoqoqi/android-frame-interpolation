@@ -2,7 +2,6 @@
 // screen mirror (AHardwareBuffer) -> Engine -> overlay layer that the mirror does not see
 #define FG_TAG "fglive"
 #include "../engine/engine.hpp"
-#include "ease.hpp"
 #include "latency.hpp"
 #include "even.hpp"
 #include "pace.hpp"
@@ -44,10 +43,6 @@ struct Live : Engine {
     AImageReader* reader = nullptr;
     std::atomic<int> pending{0};
     const int bell = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);  // rings for every capture
-    const bool flip = std::getenv("FG_FLIP");  // change between the two plans every second, for tests
-    Ease ease;   // normal or light motion search
-    Work spare;  // the plan not in use
-    bool seed = false;  // the newest frame has no brightness in the images of this plan yet
     static constexpr int EARLY = 2;  // up to this lead, frames are sent before the capture is checked
     const bool lowLatency = std::getenv("FG_LOW_LATENCY") != nullptr;
     Latency latency;
@@ -63,7 +58,7 @@ struct Live : Engine {
     int fpsIn = 0, fpsOut = 0;
     int64_t fpsStart = 0;
     std::atomic<int64_t> cycleNow{0};  // the refresh of the screen has changed to this (ns)
-    const bool more = std::getenv("FG_MORE");  // a picture for every refresh from a game at 30 to 45 fps (needs the finer plan)
+    const bool more = std::getenv("FG_MORE");  // a picture for every refresh from a game at 30 to 45 fps
     const double moreMs = more && std::atof(std::getenv("FG_MORE")) > 1 ? std::atof(std::getenv("FG_MORE")) : 37.5;  // FG_MORE=<ms>: games down to this beat, for tests
     static constexpr double MOST = 6.5;  // no more pictures than the ring of frames has room for
     Even even;  // which of the refreshes after the lead
@@ -75,8 +70,8 @@ struct Live : Engine {
     int slow = 0;
     int64_t leftAt = 0, leavePause = Pace::SEC;
     uint32_t caught = 0;  // frames before this id were planned before that
-    int eased = 0;  // changes between the plans
     int hidden = 0;  // pictures to send before the overlay is shown again
+    bool swapping = false;  // hidden only because the window changes: nothing learned is out of date
     std::function<void(bool overlay, bool mirror)> layers;
     bool bypass = false;  // show captured frames only (to measure the path itself)
     int64_t target = 0, stamp = 0, lastDue = 0, seenAt = 0;
@@ -164,13 +159,10 @@ struct Live : Engine {
     // first step of the plan for a new capture, with the duplicate check (take.comp)
     VkDescriptorSetLayout cdsl;
     VkPipelineLayout cpl;
-    VkPipeline cpipe[2]{};  // makes the brightness alone, or the matching picture of the finer plan
+    VkPipeline cpipe = VK_NULL_HANDLE;
     bool grouped;           // the GPU can add up over a group of threads
-    VkCommandBuffer ccb, cutCb, clearCb;  // compare, scene-cut flag copy, history clear: each reused only after its fence
-    Fence cfence, cutFence, clearFence;
-    bool cutPending = false, clearPending = false;  // a flag copy / history clear is submitted and not yet waited for
-    VkBuffer cutBuf = VK_NULL_HANDLE;
-    uint16_t* cutFlag = nullptr;  // first texel of the cut image, copied here: x is the scene-cut flag, a half
+    VkCommandBuffer ccb;  // compare: reused only after its fence
+    Fence cfence;
     VkSemaphore drawn;  // the system has finished drawing the capture
     PFN_vkImportSemaphoreFdKHR importFd = nullptr;
     uint32_t* changed;
@@ -214,7 +206,7 @@ struct Live : Engine {
         VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sg, {}};
         vkGetPhysicalDeviceProperties2(pd, &p2);
         grouped = sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT && sg.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT && !std::getenv("FG_PLAIN");
-        // Two sets per imported buffer per plan (EXT_MAX buffers): sized past that sum.
+        // Two sets per imported buffer (EXT_MAX buffers): sized past that sum.
         const VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 512}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 256}};
         VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         di.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;  // see Engine::forget()
@@ -225,17 +217,11 @@ struct Live : Engine {
         void* map;
         count4 = hostBuffer(4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &map);
         changed = static_cast<uint32_t*>(map);
-        void* cutMap;
-        cutBuf = hostBuffer(8, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &cutMap);  // one RGBA16F texel
-        cutFlag = static_cast<uint16_t*>(cutMap);
-        *cutFlag = 0;
         VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         ca.commandPool = pool;
         ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        ca.commandBufferCount = 3;
-        VkCommandBuffer cbs[3];
-        VK(vkAllocateCommandBuffers(dev, &ca, cbs));
-        ccb = cbs[0], cutCb = cbs[1], clearCb = cbs[2];
+        ca.commandBufferCount = 1;
+        VK(vkAllocateCommandBuffers(dev, &ca, &ccb));
         const VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         VK(vkCreateSemaphore(dev, &si, nullptr, &drawn));
         if (fences && !std::getenv("FG_CPUWAIT")) importFd = PFN_vkImportSemaphoreFdKHR(vkGetDeviceProcAddr(dev, "vkImportSemaphoreFdKHR"));
@@ -333,7 +319,7 @@ struct Live : Engine {
     }
 
     VkDescriptorSet setFor(Ext& e, size_t slot) {
-        VkDescriptorSet& ds = e.ds[slot + 2 * size_t(id)];
+        VkDescriptorSet& ds = e.ds[slot];
         if (ds) return ds;
         e.pool = cdp;
         VkDescriptorSetAllocateInfo sa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -359,7 +345,7 @@ struct Live : Engine {
         return ds;
     }
 
-    // Puts the capture in the place of the older frame, makes its brightness at analysis size and counts where that differs
+    // Puts the capture in the place of the older frame, makes the matching picture of it at analysis size (look) and counts where that differs
     // from the newest frame. The capture itself is not copied: it stays ours until no frame shows it any more.
     // `fd`: signals when the capture is drawn, -1 if it is.
     Pic old;  // the one it replaces
@@ -385,28 +371,15 @@ struct Live : Engine {
         view[slot] = e.view;
         pyramid[slot] = false;
         *changed = 0;
-        const bool looks = kernels[size_t(first[slot]->kernel)] == "look";
-        VkPipeline& pp = cpipe[looks];
-        if (!pp) pp = pipeline(load(std::string(looks ? "take_look" : "take") + (grouped ? ".spv" : "_plain.spv")), cpl);
-        vkCmdBindPipeline(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, pp);
-        const auto shrink = [&](Ext& x, size_t s) {
-            const VkDescriptorSet ds = setFor(x, s);
-            vkCmdBindDescriptorSets(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, cpl, 0, 1, &ds, 0, nullptr);
-            int32_t pc[8];
-            std::copy_n(first[s]->pc, 8, pc);
-            if (looks) std::copy_n(first[s]->pc + 16, 2, pc + 4);  // its two distances
-            vkCmdPushConstants(ccb, cpl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
-            vkCmdDispatch(ccb, uint32_t(first[s]->gx), uint32_t(first[s]->gy), 1);
-        };
-        if (seed && behind[slot ^ 1]) {  // the frame before this one was made with the other plan
-            shrink(*behind[slot ^ 1], slot ^ 1);
-            VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT};
-            vkCmdPipelineBarrier(ccb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &m, 0, nullptr, 0, nullptr);
-            vkCmdFillBuffer(ccb, count4, 0, 4, 0);
-            sync(ccb);
-        }
-        seed = false;
-        shrink(e, slot);
+        if (!cpipe) cpipe = pipeline(load(grouped ? "take.spv" : "take_plain.spv"), cpl);
+        vkCmdBindPipeline(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, cpipe);
+        const VkDescriptorSet ds = setFor(e, slot);
+        vkCmdBindDescriptorSets(ccb, VK_PIPELINE_BIND_POINT_COMPUTE, cpl, 0, 1, &ds, 0, nullptr);
+        int32_t pc[8]{};
+        std::copy_n(first[slot]->pc, 4, pc);
+        std::copy_n(first[slot]->pc + 16, 2, pc + 4);  // its two distances
+        vkCmdPushConstants(ccb, cpl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+        vkCmdDispatch(ccb, uint32_t(first[slot]->gx), uint32_t(first[slot]->gy), 1);
         VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
         vkCmdPipelineBarrier(ccb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
         vkCmdWriteTimestamp(ccb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, qp, q0 + 2);
@@ -437,93 +410,21 @@ struct Live : Engine {
         return *changed;
     }
 
-    // Zero history images in one submission on `cb`: the HUD confidence (hud_stroke's output, read back by the next
-    // pair), the subtitle "lately" (hud_text's output, likewise) and, with `motionToo`, the vectors a pair takes over from
-    // the one before (`kept`). Plans without HUD protection have neither of the first two. Returns the submission's fence,
-    // or none when there was nothing to clear. Same queue as the motion search: lands before the next pair reads them.
-    Fence clearHistories(VkCommandBuffer cb, bool motionToo) {
-        std::vector<int> old = motionToo ? kept : std::vector<int>{};
-        for (const auto& o : ops) {
-            if (o.type) continue;
-            const std::string& k = kernels.at(size_t(o.kernel));
-            if (k == "hud_stroke" || k == "hud_text") old.push_back(o.out);
-        }
-        if (old.empty()) return Fence{};
+    // After a wasted early frame the vectors a pair takes over from the one before (`kept`) are those of a duplicate pair:
+    // zero vectors are harmless motion candidates, a duplicate pair's are not. Same queue as the motion search, so this lands
+    // before the next pair reads them. ccb is recorded again by the next take(); duplicates are rare, so waiting is cheap.
+    void clearHistory() {
         const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-        VK(vkBeginCommandBuffer(cb, &bi));
-        sync(cb, true);  // the drawing reads the vectors of the finer plan
+        VK(vkBeginCommandBuffer(ccb, &bi));
+        sync(ccb, true);  // the drawing reads the vectors
         const VkClearColorValue zero{};
-        for (int k : old) vkCmdClearColorImage(cb, img[size_t(k)].im, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &RNG);
-        sync(cb);
-        VK(vkEndCommandBuffer(cb));
-        batch.cb.push_back(cb);
+        for (int k : kept) vkCmdClearColorImage(ccb, img[size_t(k)].im, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &RNG);
+        sync(ccb);
+        VK(vkEndCommandBuffer(ccb));
+        batch.cb.push_back(ccb);
         const Fence done = joined();
         submit();
-        return done;
-    }
-
-    // After a wasted early frame all histories hold a duplicate pair's: zero vectors are harmless motion
-    // candidates, a duplicate pair's are not, and its HUD confidence and subtitle lately would linger just as long.
-    void clearHistory() {
-        if (const Fence done = clearHistories(ccb, true)) wait(done);  // ccb is recorded again by the next take(); duplicates are rare, so waiting is cheap
-    }
-
-    // A pair's motion pass has been submitted. Queue a copy of the scene-cut flag (the cut image's first texel)
-    // behind it, to be read before the next pair: hud_stroke already zeroes its confidence on a cut pair, but
-    // hud_text never looks at the flag, so its lately from the old scene would suppress a subtitle in the new one.
-    // Without HUD protection there is no such history and nothing is queued, so that path pays nothing.
-    void noteCut() {
-        if (cutPending) resolveCut();  // should not happen (the next pair resolves first); never record over a live copy
-        int cut = -1;
-        bool hud = false;
-        for (const auto& o : ops) {
-            if (o.type) continue;
-            const std::string& k = kernels.at(size_t(o.kernel));
-            if (k == "cut") cut = o.out;
-            hud = hud || k == "hud_stroke" || k == "hud_text";
-        }
-        if (cut < 0 || !hud) return;
-        const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
-        VK(vkBeginCommandBuffer(cutCb, &bi));
-        sync(cutCb);  // the cut pass's write, visible to the copy
-        const VkBufferImageCopy c{0, 0, 0, LAY, {0, 0, 0}, {1, 1, 1}};
-        vkCmdCopyImageToBuffer(cutCb, img[size_t(cut)].im, VK_IMAGE_LAYOUT_GENERAL, cutBuf, 1, &c);
-        const VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-        vkCmdPipelineBarrier(cutCb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0, nullptr, 0, nullptr);
-        VK(vkEndCommandBuffer(cutCb));
-        batch.cb.push_back(cutCb);
-        cutFence = joined();
-        submit();
-        cutPending = true;
-    }
-
-    // Before the next pair's motion pass is submitted: read the flag noteCut() copied and, on a scene cut, reset
-    // the HUD and subtitle histories. The copy was queued a pair ago, so its fence has normally already signalled;
-    // waiting is what makes the reset land before that pair rather than the one after. A plan swap meanwhile is
-    // harmless: the copy already read the old plan's image, and the new plan's histories are cleared as fresh anyway.
-    void resolveCut() {
-        if (!cutPending) return;
-        wait(cutFence);
-        cutFence.reset();
-        cutPending = false;
-        if ((*cutFlag & 0x8000) || (*cutFlag & 0x7fff) <= 0x3800) return;  // the flag is 0.0 or 1.0 (0x3c00) as a half; 0x3800 is 0.5
-        if (clearPending) {
-            wait(clearFence);  // clearCb is recorded again below
-            clearFence.reset();
-            clearPending = false;
-        }
-        if (const Fence done = clearHistories(clearCb, false)) clearFence = done, clearPending = true;  // no wait: queued ahead of the pair
-    }
-
-    void swap() {
-        const uint64_t before = cells();
-        std::swap(static_cast<Work&>(*this), spare);
-        for (uint32_t& s : sift.size) s = uint32_t(s * uint64_t(cells()) / before);
-        pyramid[0] = pyramid[1] = false;
-        fresh = seed = true;  // the history in it is old
-        heldCur = -1;
-        ++eased;
-        std::printf("%s\n", id ? "light" : "normal");
+        wait(done);
     }
 
     // The interpolated frame and the real one after it, `toReal` later.
@@ -608,7 +509,6 @@ struct Live : Engine {
         for (auto o = shots.begin(); o != it; ++o) {  // a later frame took their place
             ++lost;
             if (!o->second.immediate && !(catchUp && o->second.real)) pace.frame(at, o->second.lead, true);
-            if (!o->second.real && (o->second.immediate || pace.lead == pace.hi)) ease.frame(true);
         }
         shots.erase(shots.begin(), std::next(it));
         ++count;
@@ -636,8 +536,6 @@ struct Live : Engine {
         if (!s.real) {
             const bool counts = behind && (id < caught || slow <= 2);  // a row of them is one miss
             if (!s.immediate) pace.frame(at, s.lead, counts, s.tight, s.dense);
-            if (s.immediate) ease.frame(fifoMiss);
-            else if (pace.lead == pace.hi) ease.frame(counts);  // with less, more lead is the cure
         }
         if (trace && s.real) std::printf("R %lld %lld %lld\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due));
         if (trace && !s.real) std::printf("M %lld %lld %lld %.2f\n", static_cast<long long>(s.stamp), static_cast<long long>(at), static_cast<long long>(s.due), double(s.when));  // interpolated: capture, shown, planned, moment
@@ -668,9 +566,9 @@ struct Live : Engine {
         }
         const double el = double(now() - windowStart) / 1e9;
         if (el < 5) return;
-        std::printf("STAT rest=%d light=%d eased=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
+        std::printf("STAT rest=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
                     "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d\n",
-                    int(rest.state != Rest::WORK), id, eased, pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
+                    int(rest.state != Rest::WORK), pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
                     pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp), worse,
                     int(immediate), fifoFrames, fifoGaps, fifoMisses);
         std::fflush(stdout);
@@ -689,9 +587,8 @@ struct Live : Engine {
     void restart() {
         phase = 0;
         pace.resume(now());
-        latency = {};
+        latency.reset(stamp, true);
         even.restart();
-        ease.restart();
         shots.clear();
         sift = {};
         tilt = 0;
@@ -703,6 +600,13 @@ struct Live : Engine {
         if (immediate == useImmediate) return;
         // Android retains the last explicit buffer timestamp. Untimed FIFO
         // uses a dedicated producer which only receives zero timestamps.
+        // The window that comes to the front still holds the picture it showed last, seconds ago: the game itself is seen
+        // until a few new ones have arrived.
+        if (!hidden && rest.state == Rest::WORK) {
+            layers(false, true);
+            hidden = 6;
+            swapping = true;
+        }
         closeWindow();
         immediate = useImmediate;
         images = immediate ? 3 : 6;
@@ -722,6 +626,7 @@ struct Live : Engine {
         layers(false, rest.state != Rest::AWAY);
         if (trace) std::printf("REST %d %lld\n", int(rest.state), static_cast<long long>(now()));
         hidden = rest.state == Rest::WORK ? 6 : 0;
+        swapping = false;
         if (hidden) restart();
     }
 
@@ -814,7 +719,7 @@ struct Live : Engine {
             const int64_t at = seenAt = now();
             const int gap = int(double(s - stamp) / double(r) + .5);
             // below 15 fps the screen is mostly still: do not hold the new frame back
-            even.more = more && !lowLatency && displayTiming && anyTime();
+            even.more = more && !lowLatency && displayTiming;
             even.most = std::min(MOST, moreMs * 1e6 / double(r));  // the same games on every screen: 30 fps is 4 refreshes at 120 Hz, 4.8 at 144
             Even next = even;  // kept if this turns out to be a new picture
 
@@ -826,17 +731,15 @@ struct Live : Engine {
             const bool isolated = !immediate && !bypass && pace.isolatedHold(gap, r, even.gaps);
             const Even::Slot slot = next.step(gap, isolated);
             const bool interp = have && !bypass && (immediate ? gap >= 1 : slot.mid >= 0) && rest.state == Rest::WORK;
-            if (flip) ease.light = s / 1000000000 & 1;
-            if (ease.on && ease.light != bool(id) && rest.state == Rest::WORK) swap();  // not earlier: take() has to fill its images first
             take(in, fd);
             // With little lead the system wants the frame before the answer of the comparison is there. So it is sent
             // unseen. If the capture turns out to be no new picture, that frame looks like the one already shown.
             level(s, r);
             target = s + tilt + (immediate ? 1 : pace.lead + (interp ? slot.mid : bypass ? 0 : slot.real)) * r;
             // the interpolated pictures: one, or one in every refresh up to the real frame
-            const int mids = interp && !immediate && next.fills() && anyTime() ? slot.real - slot.mid : 1;
+            const int mids = interp && !immediate && next.fills() ? slot.real - slot.mid : 1;
             // Which moment they show: that of their refresh, also where a single one cannot be in the middle (24 and 40 fps).
-            const bool any = interp && !immediate && displayTiming && even.on && anyTime();
+            const bool any = interp && !immediate && displayTiming && even.on;
             const auto moment = [&](int k) { return any ? float(slot.mid + k - slot.from) / float(slot.real - slot.from) : .5f; };
             when = moment(0);
             const int64_t toReal = interp ? (immediate ? r : (slot.real - slot.mid) * r) : 0;
@@ -860,10 +763,7 @@ struct Live : Engine {
                 slow >= SLOW && (toReal <= r || mids > 1) && s - leftAt >= leavePause);
             const bool early = interp && !leave && !sift.likely(s, r) &&
                 (immediate || (pace.lead <= EARLY && !(gap < 4 && snap(target) < lastDue + r * 3 / 4)));
-            bool motionSent = false;  // this capture's pair ran the motion pass, so its scene-cut flag is to be copied
             if (early) {
-                resolveCut();  // before this pair is submitted, prepared frame or not: recording order is not execution order
-                motionSent = true;
                 const int64_t before = stamp;
                 stamp = s;
                 real = false;
@@ -885,7 +785,7 @@ struct Live : Engine {
             if (sift.hold(s, r, diff, uint32_t(cells()))) {
                 ++same;
                 wasted += early;
-                if (early) clearHistory();  // its motion pass overwrote the histories with a duplicate pair; no cut flag to copy from it
+                if (early) clearHistory();  // its motion pass overwrote the vectors with those of a duplicate pair
                 report();
                 continue;
             }
@@ -898,10 +798,8 @@ struct Live : Engine {
             cur ^= 1;
             ++frames;
             ++fpsIn;
-            if (rest.state == Rest::WORK) ease.picture(s, gap);
             if (!bypass && !noRest && rest.picture(gap, s)) change();
             if (rest.state != Rest::WORK) {
-                if (motionSent) noteCut();  // the early pair already ran; its flag is read before the next pair, whenever that is
                 have = true;
                 report();
                 continue;
@@ -925,7 +823,6 @@ struct Live : Engine {
                 }
                 target += toReal;
             } else if (interp) {
-                resolveCut();  // before this pair, as on the early path
                 ++made;
                 if (mids > 1) {
                     const int64_t last = target + toReal;
@@ -936,16 +833,15 @@ struct Live : Engine {
                     real = true;
                     show(false);
                 } else pair(toReal);
-                motionSent = true;
             }
             real = true;
             if (early || !interp || skipping) show(false);
             have = true;
             if (hidden && !--hidden) {
                 layers(true, true);
-                restart();
+                if (!swapping) restart();
+                swapping = false;
             }
-            if (motionSent) noteCut();
             report();
         }
     }
@@ -985,19 +881,6 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     live.images = 6;  // a frame can be sent five refreshes ahead
     live.turns = !std::getenv("FG_NOTURN");
     live.init();
-    if (access((folder + "light.bin").c_str(), R_OK) == 0) {
-        live.spare.id = 1;
-        live.read(live.spare, "light.bin");
-        live.ease.on = true;
-        live.ease.load = [] {  // of the last second; not every device lets us read it
-            unsigned long long busy = 0, all = 0;
-            if (FILE* f = std::fopen("/sys/class/kgsl/kgsl-3d0/gpubusy", "r")) {
-                if (std::fscanf(f, "%llu %llu", &busy, &all) != 2) all = 0;
-                std::fclose(f);
-            }
-            return all ? double(busy) / double(all) : -1;
-        };
-    }
     live.initCompare();
     live.initHud();
     std::printf("GPU priority: %s\n", live.high ? "high" : "normal");

@@ -1,0 +1,17 @@
+// Hands the costs on. Keeps the vectors for the next pair of frames like motion/shaders/keep.comp, and leaves the mark.
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy), e = imageSize(O0) - 1;
+    int step = int(texelFetch(I0, e, 0).x * 255.0 + 0.5);
+    ivec2 grid = gridOf(e + 1, S);
+    if (same(g, e)) imageStore(O0, g, vec4(float(step) / 255.0));
+    else if (all(lessThan(g, grid))) imageStore(O0, g, texelFetch(I1, g, 0));
+    if (same(g, e - ivec2(1, 0))) imageStore(O1, g, vec4(MARK_SEARCH));
+    ivec2 h = ivec2(g.x / 4, g.y % grid.y);
+    if (step != LAST - 1 || g.y >= 2 * grid.y || h.x >= grid.x) return;
+    if (g.y >= grid.y) {  // where the block here came from
+        vec2 v = unpackVector(texelFetch(I0, h, 0));
+        h = clamp(ivec2((vec2(h) + 0.5) - 2.0 * v / S), ivec2(0), grid - 1);
+    }
+    imageStore(O1, g, spread(texelFetch(I0, h, 0), g.x % 4));
+}

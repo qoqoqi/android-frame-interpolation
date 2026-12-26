@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstddef>
@@ -14,6 +15,25 @@ struct Latency {
     double delay = 0;
     int shown = 0;
     bool active = false;
+    // Entering and leaving changes the window, which shows. A game whose rate wavers would do it every few seconds: each
+    // return after a short stay takes a longer steady stretch, 10 s at first, then 20, up to 2 minutes.
+    int64_t since = 0, steadyFrom = 0, wait = 0;
+
+    void leave(int64_t stamp) {
+        if (active) wait = stamp - since < 60'000'000'000 && wait ? std::min<int64_t>(2*wait, 120'000'000'000) : 10'000'000'000;
+        steadyFrom = stamp;
+        active = false;
+    }
+
+    // Everything is measured anew, but how long to stay out is kept. After a pause (a menu) nothing speaks against coming back
+    // at once: the picture was hidden, and the rate did not waver.
+    void reset(int64_t stamp, bool paused = false) {
+        if (paused && active) active = false, steadyFrom = stamp - wait;
+        else leave(stamp);
+        const Latency old = *this;
+        *this = {};
+        wait = old.wait, steadyFrom = old.steadyFrom;
+    }
 
     // The next FIFO buffer had a refresh to reach the display. A gap after
     // a late submission (for example after a capture stall) is not a miss
@@ -26,7 +46,7 @@ struct Latency {
     void capture(int64_t stamp, int64_t r) {
         if (r < 8'160'000 || r > 8'500'000 ||
             (last && (stamp <= last || stamp - last > 12*r))) {
-            *this = {};
+            reset(stamp);
             return;
         }
         if (last && stamp - last >= 7*r/2) irregularUntil = stamp + 2'000'000'000;
@@ -40,11 +60,12 @@ struct Latency {
         const auto expected = int64_t(count - 1) * 2*r;
         const auto tolerance = (active ? 12 : 7) * r;
         if (elapsed + tolerance < expected || elapsed > expected + tolerance) {
-            active = false;
+            leave(stamp);
             delay = 0;
             shown = 0;
-        } else {
+        } else if (!active && stamp - steadyFrom >= wait) {
             active = true;
+            since = stamp;
         }
     }
 

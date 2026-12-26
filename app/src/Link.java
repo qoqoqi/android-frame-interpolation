@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 
 /** The app's settings and its connection to the broker. */
 final class Link {
+    static final String CHOICE = "e.";  // before the name of each choice of the engine: they come from outside and must not meet a setting of ours
     static SharedPreferences prefs;
     private static Context app;
     private static volatile IBinder broker;
@@ -45,13 +46,15 @@ final class Link {
         born = SystemClock.elapsedRealtime();
         handle = new Handle(app);
         prefs = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        if (!prefs.getBoolean("apart", false)) {  // the experiments have a switch each since 0.22
-            put(Options.since021(Link::chosen));
-            prefs.edit().putBoolean("apart", true).apply();
+        Packs.init(app);
+        SEND.execute(() -> Packs.load(app));  // the page names the engine before there is a connection
+        if (!prefs.getBoolean("own", false)) {  // since 0.24 the engine says what there is to choose; before, the app did
+            final SharedPreferences.Editor e = prefs.edit().putBoolean("own", true);
+            for (Map.Entry<String, String> x : Choices.since023(k -> prefs.contains(k) ? (Boolean) prefs.getBoolean(k, false) : null).entrySet()) e.putString(CHOICE + x.getKey(), x.getValue());
+            e.apply();
         }
-        // A switch since 0.22.2, on as it always was, but off for who had already chosen what it takes away. Decided once, here:
-        // from now on no other choice changes it.
-        if (!prefs.contains("ease")) put(Map.of("ease", !chosen("fine") && !chosen("hud")));
+        // This was the app's until engine 1, next to two others: one switch for all reasons to keep 120 Hz now.
+        if (prefs.contains("hold")) prefs.edit().putString(CHOICE + "hold", prefs.getBoolean("hold", false) ? "1" : "0").remove("hold").remove("pin").remove("oplus").apply();
     }
 
     static void connected(IBinder b) {
@@ -94,6 +97,7 @@ final class Link {
             }
             Starter.problem = "";  // whoever started it, also a PC
             Starter.tellConnected(app);
+            engine();
             send();
             tidy(app);
         } catch (RemoteException ignored) {  // already gone
@@ -165,60 +169,33 @@ final class Link {
         return prefs.getBoolean("auto", true);
     }
 
-    static boolean stable() {
-        return prefs.getBoolean("stable", false);
+    /** What the user chose, as it was kept, or null. */
+    static String kept(String key) {
+        return prefs.getString(CHOICE + key, null);
     }
 
-    static boolean lowLatency() {
-        return prefs.getBoolean("lowLatency", false);
-    }
-
-    /** What the user chose, whether or not it applies now. */
-    static boolean chosen(String key) {
-        return prefs.getBoolean(key, Options.initial(key));
-    }
-
-    /** What of it applies. */
-    static Options options() {
-        return new Options(stable() ? "3" : lowLatency() ? "low" : "auto", Link::chosen);
-    }
-
-    /** Everything that is still being tried, off. */
-    static void leaveLab() {
-        final SharedPreferences.Editor e = prefs.edit().remove("oplus");
-        for (String key : Options.LAB) e.remove(key);
-        e.apply();
-        send();
-    }
-
-    /** Turns an experiment on or off, and what cannot be with it. Says what else changed. */
-    static Map<String, Boolean> experiment(String key, boolean on) {
-        final Map<String, Boolean> change = Options.with(key, on, Link::chosen);
-        put(change);
-        send();
+    /** Changes a choice, and what cannot be with it or not without it. Says what else changed. */
+    static Map<String, String> choose(String key, String value) {
+        final Map<String, String> change = Packs.choices().with(key, value, Link::kept);
+        final SharedPreferences.Editor e = prefs.edit();
+        for (Map.Entry<String, String> x : change.entrySet()) e.putString(CHOICE + x.getKey(), x.getValue());
+        e.commit();  // some choices restart the screen, which ends this app as well
+        send(String.join(" ", change.keySet()));
         change.remove(key);
         return change;
     }
 
-    private static void put(Map<String, Boolean> change) {
+    /** Everything that is still being tried, off. */
+    static void leaveLab() {
         final SharedPreferences.Editor e = prefs.edit();
-        for (Map.Entry<String, Boolean> x : change.entrySet()) e.putBoolean(x.getKey(), x.getValue());
-        e.apply();
-    }
-
-    /** Keep 120 Hz when the device is hot. */
-    static boolean hold() {
-        return prefs.getBoolean("hold", true);
-    }
-
-    /** Keep a faster screen at 120 Hz for games of 60 fps or less (Pin). */
-    static boolean pin() {
-        return prefs.getBoolean("pin", true);
-    }
-
-    /** Ask ColorOS for 120 Hz, too (Oplus). Still being tried. */
-    static boolean oplus() {
-        return prefs.getBoolean("oplus", false);
+        final Choices c = Packs.choices();
+        final StringBuilder b = new StringBuilder();
+        for (Choices.Item i : c.items) if (i.page.equals("lab") && !i.heading()) {
+            if (!c.value(i.key, Link::kept).equals(i.first)) b.append(b.length() == 0 ? "" : " ").append(i.key);
+            e.remove(CHOICE + i.key);
+        }
+        e.commit();
+        send(b.toString());
     }
 
     static boolean fps() {
@@ -230,17 +207,18 @@ final class Link {
         return prefs.getBoolean("fpsSmall", false);
     }
 
-    static void set(String key, boolean v) {
-        SharedPreferences.Editor editor = prefs.edit().putBoolean(key, v);
-        if (v && key.equals("stable")) editor.putBoolean("lowLatency", false);
-        if (v && key.equals("lowLatency")) editor.putBoolean("stable", false);
-        editor.apply();
+    /** The frame rate window: 0 none, 1 with everything, 2 small. */
+    static int window() {
+        return !fps() ? 0 : fpsSmall() ? 2 : 1;
+    }
+
+    static void window(int kind) {
+        prefs.edit().putBoolean("fps", kind != 0).putBoolean("fpsSmall", kind == 2).apply();
         send();
     }
 
-    /** Steady, low latency, or neither: never both. */
-    static void pace(boolean stable, boolean low) {
-        prefs.edit().putBoolean("stable", stable).putBoolean("lowLatency", low && !stable).apply();
+    static void set(String key, boolean v) {
+        prefs.edit().putBoolean(key, v).apply();
         send();
     }
 
@@ -254,18 +232,58 @@ final class Link {
     }
 
     static void send() {
+        send("");
+    }
+
+    /** `touched`: the choices the user has just changed, with a space between them: some do something once then. */
+    private static void send(String touched) {
         Bundle b = new Bundle();
         b.putInt("mode", mode());
-        b.putString("lead", options().lead);
-        for (String key : Options.KEYS) b.putBoolean(key, chosen(key));
         b.putBoolean("fps", fps());
         b.putBoolean("fpsSmall", fpsSmall());
-        b.putBoolean("hold", hold());
-        b.putBoolean("pin", pin());
-        b.putBoolean("oplus", oplus());
+        b.putString("touched", touched);
         b.putBinder("handle", handle);
         b.putStringArrayList("games", new ArrayList<>(games()));
-        SEND.execute(() -> call(Broker.SET, b));
+        SEND.execute(() -> {
+            Packs.load(app);
+            b.putString("chosen", Packs.choices().words(Link::kept));
+            call(Broker.SET, b);
+        });
+    }
+
+    /** Hands the trial engine over, or tells the broker to go without one. In parts: a binder call takes less than a megabyte. */
+    static void engine() {
+        SEND.execute(() -> {
+            Packs.load(app);
+            final Pack p = Packs.pack;
+            final byte[] all = p == null ? new byte[0] : p.file;
+            int from = 0;
+            do {
+                final IBinder b = broker;
+                if (b == null) return;  // the next one gets it when it connects
+                final byte[] part = java.util.Arrays.copyOfRange(all, from, Math.min(all.length, from + 200000));
+                final Parcel d = Parcel.obtain(), r = Parcel.obtain();
+                try {
+                    d.writeInt(all.length);
+                    d.writeInt(from);
+                    d.writeByteArray(part);
+                    d.writeByteArray(p == null ? null : p.key);  // of a maker the user trusts
+                    if (!b.transact(Broker.ENGINE, d, r, 0)) return;
+                    r.readException();
+                    final String wrong = r.readString();
+                    if (wrong != null && !wrong.isEmpty()) {
+                        Packs.problem = wrong;
+                        return;
+                    }
+                } catch (RemoteException | RuntimeException e) {  // its end is dealt with elsewhere
+                    return;
+                } finally {
+                    d.recycle();
+                    r.recycle();
+                }
+                from += part.length;
+            } while (from < all.length);
+        });
     }
 
     /** The registration was taken back: remember that the permissions still have to go, even if no broker is running. */
@@ -337,6 +355,9 @@ final class Link {
         new Thread(() -> {
             tidy(app);
             final Bundle s = status();
+            final Pack p = Packs.pack;
+            if (s != null && p != null && p.id.equals(s.getString("engineFailed", "")))
+                Packs.drop(app, Lang.told(s.getString("engineWhy", "?")));
             synchronized (Link.class) {
                 if (mine != asked) return;  // from a broker that has been replaced meanwhile
                 lastStatus = s;

@@ -48,22 +48,23 @@ class Answer:
     def __init__(self, row):
         self.row, d = row, unpack(row[DIAG])
         self.good, self.public = row[RESULT] == '잘 됨', row[PUBLIC] == '예'
-        app, device, android = find(r'^프레임 보간 (\d[\d.]*)', d), find(r'^기기: (.+?) \((.*)\)$', d), find(r'^Android ([\w.]+)', d)
+        app, device, android = find(r'^프레임 보간 (?:베타 )?(\d[\d.]*)', d), find(r'^기기: (.+?) \((.*)\)$', d), find(r'^Android ([\w.]+)', d)
         self.known = bool(app and device and android)
         self.app, self.device, self.chip, self.android = (app[0], plain(device[0]), plain(device[1]), android[0]) if self.known else ('', plain(row[DEVICE]) or '모름', '', '')
+        self.beta = bool(find(r'^프레임 보간 (베타) ', d))  # an app of its own with its own numbers: says nothing about the ordinary one
         self.seconds = self.fps = None
         if m := find(r'^(?:지금|지난) 보간: (\d+)분 (\d+)초.*평균 (\d+) → (\d+)fps(?:.*쉰 시간 (\d+)초)?', d):  # app/src/Session.java
             self.seconds, self.fps = int(m[0]) * 60 + int(m[1]) - int(m[4] or 0), (float(m[2]), float(m[3]))
         elif m := find(r'^STAT rest=0 .*?\bin_fps=([\d.]+) .*?\bout_fps=([\d.]+)', d):  # five seconds of it, copied while it was at work
             self.fps = float(m[0]), float(m[1])
-        self.proven = bool(self.fps and self.fps[0] >= 15 and self.fps[1] >= TWICE * self.fps[0] and (self.seconds is None or self.seconds >= MINUTE))
+        self.proven = bool(not self.beta and not find(r'^(시험 엔진|직접 만든 엔진): ', d) and self.fps and self.fps[0] >= 15 and self.fps[1] >= TWICE * self.fps[0] and (self.seconds is None or self.seconds >= MINUTE))
         self.marks = {l.strip() for l in d.splitlines() if re.search(r'\(\d\d-\d\d \d\d:\d\d:\d\d\)$', l)} or {d}  # the dated lines of its log: two reports that share one are from one installation
 
     def text(self):
         r = self.row
         numbers = '숫자 없음' if not self.fps else f'{self.fps[0]:.0f} → {self.fps[1]:.0f}fps' + (f', {self.seconds // 60}분 {self.seconds % 60}초' if self.seconds is not None else ', 5초')
         said = ' / '.join(re.sub(r'\s+', ' ', x)[:300] for x in (r[WHAT], r[GAME], r[LONG], r[MORE]) if x)
-        return f'  - {r[RESULT]} · 앱 {self.app or "?"} · Android {self.android or "?"} · {numbers} · 공개 {"가능" if self.public else "안 함"}' + (f'\n    {said}' if said else '')
+        return f'  - {r[RESULT]} · 앱 {"베타 " * self.beta}{self.app or "?"} · Android {self.android or "?"} · {numbers} · 공개 {"가능" if self.public else "안 함"}' + (f'\n    {said}' if said else '')
 
 
 def installations(answers):
@@ -77,7 +78,7 @@ def installations(answers):
 def judge(answers):
     """The word for a device, and the answers that speak for it."""
     works = [a for a in answers if a.good and a.proven and a.known]
-    bad = [a for a in answers if not a.good]
+    bad = [a for a in answers if not a.good and not a.beta]
     if works and any(not b.app or version(b.app) >= min(version(a.app) for a in works) for b in bad):
         return '엇갈림', works
     if works:

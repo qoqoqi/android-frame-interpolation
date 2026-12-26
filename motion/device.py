@@ -61,7 +61,7 @@ if __name__ == '__main__':
         h, w = next(iter(cases.values()))['A'].shape[:2]
         with tempfile.TemporaryDirectory() as td:
             for n, kw in variants:
-                (Path(td) / n).write_bytes(encode(M.build(w, h, **json.loads(kw))))
+                (Path(td) / n).write_bytes(encode(M.fine(w, h, **json.loads(kw))))
                 adb('push', str(Path(td) / n), f'{D}/{n}')
             for c, im in cases.items():
                 adb('shell', f'mkdir {D}/{c}')

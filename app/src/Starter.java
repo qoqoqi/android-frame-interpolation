@@ -802,7 +802,7 @@ public class Starter extends JobService {
         final Bundle s = Link.status();
         final PowerManager power = c.getSystemService(PowerManager.class);
         final String log = Link.log();
-        return "프레임 보간 " + version
+        return "프레임 보간 " + (Which.BETA ? "베타 " : "") + version
                 + "\n기기: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL + ")"
                 + "\nAndroid " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
                 + "\n연결: " + (s != null ? "됨" : "안 됨") + ", 등록: " + (enrolled() ? "함" : "안 함") + ", 설정 변경 권한: " + (allowed(c) ? "있음" : "없음")
@@ -811,9 +811,11 @@ public class Starter extends JobService {
                 + "\n마지막 관찰된 끊김: " + dropped() + eventTransport("droppedTransport")
                 + "\n마지막 연결 시도 실패: " + lastRecoveryFailure() + eventTransport("recoveryFailedTransport")
                 + "\n화면: " + screens(c)
-                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto()) + on("120Hz 유지", Link.hold()) + on("60fps 이하 120Hz", Link.pin()) + on("가벼운 처리", Link.chosen("light")) + on("밀릴 때만 가벼운 처리", Link.chosen("ease"))
-                + on("간격 고르게", Link.chosen("even")) + on("안정 우선", Link.stable()) + on("저지연 모드", Link.lowLatency()) + on("표시창", Link.fps()) + on("간단 표기", Link.fpsSmall()) + on("제스처 바 숨기기", Link.chosen("bar"))
-                + "\n실험실: " + lab()
+                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto())
+                + ", 표시창 " + new String[]{"끔", "자세히", "간단히"}[Link.window()]
+                + "\n엔진 설정: " + chosen()
+                + "\n엔진 번호: " + Packs.number() + (Packs.pack == null ? ", 앱에 든 것" : (Packs.foreign() ? "\n직접 만든 엔진: " : Packs.trying() ? "\n시험 엔진: " : "\n받은 엔진: ") + Packs.pack.name + " (" + Packs.pack.id + ")" + (s != null && s.getString("engine", "").isEmpty() ? ", 쓰이지 않음" : ""))
+                + (Packs.problem.isEmpty() ? "" : "\n엔진 문제: " + Packs.problem)
                 + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
                 + ends(c)
                 + (problem.isEmpty() ? "" : "\n문제: " + problem)
@@ -853,15 +855,19 @@ public class Starter extends JobService {
         return state.isEmpty() ? "" : " [" + state + "]";
     }
 
-    /** The experiments: chosen, and whether each applies with the rest as it is. */
-    private static String lab() {
-        final Options o = Link.options();
-        final String[] names = {"새 보간 방식", "30fps를 120fps로", "HUD 보호", "해상도 줄여 처리"}, keys = {"fine", "more", "hud", "small"};
-        final boolean[] applies = {o.fine, o.more, o.hud, o.small};
+    /** What the engine is told, in its own words. */
+    private static String chosen() {
+        final Choices c = Packs.choices();
+        final java.util.Set<String> off = c.muted(Link::kept).keySet();
         final StringBuilder b = new StringBuilder();
-        for (int i = 0; i < keys.length; ++i) if (Link.chosen(keys[i])) b.append(b.length() == 0 ? "" : ", ").append(names[i]).append(applies[i] ? " 켬" : " 켬(지금은 적용 안 됨)");
-        if (Link.oplus()) b.append(b.length() == 0 ? "" : ", ").append("ColorOS에 120Hz 요청 켬");
-        return b.length() == 0 ? "모두 끔" : b.toString();
+        for (Choices.Item i : c.items) {
+            if (i.heading() || !c.offered(i)) continue;
+            final String v = c.value(i.key, Link::kept);
+            String said = v.equals("1") ? " 켬" : " 끔";
+            for (Choices.Item o : i.options) if (o.key.equals(v)) said = o.korean;
+            b.append(b.length() == 0 ? "" : ", ").append(i.korean).append(said).append(off.contains(i.key) && v.equals("1") ? "(지금은 적용 안 됨)" : "");
+        }
+        return b.toString();
     }
 
     private static String on(String name, boolean v) {

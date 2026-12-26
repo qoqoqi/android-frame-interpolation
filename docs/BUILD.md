@@ -54,10 +54,10 @@ python app/build_pc.py out/app/fgcontrol.apk <platform-tools> out/release
 
 빌드 산출물의 zip 시각은 고정됩니다. `SOURCE_DATE_EPOCH` 환경 변수(초 단위)를 주면 그 시각을 씁니다. 도구 버전이 같으면 같은 소스에서 같은 APK가 나오는 것을 목표로 합니다.
 
-앱 빌드는 `motion/mplan.py`와 `app/src/Plan.java`가 여러 화면 크기에서 같은 계획을 만드는지도 확인합니다.
+앱 빌드는 `motion/mplan.py`와 `live/java/Plan.java`가 여러 화면 크기에서 같은 계획을 만드는지도 확인합니다.
 
 ## 시험
-`live/*_test.cpp`는 간격 맞추기와 자동 조절의 판단을 확인하는 작은 프로그램입니다. `app/plans.py`는 `app/src/Plan.java`와 `motion/mplan.py`가 같은 계획을 만드는지 봅니다. 기기와 Android SDK 없이 한꺼번에 돌릴 수 있습니다.
+`live/*_test.cpp`는 간격 맞추기와 자동 조절의 판단을 확인하는 작은 프로그램입니다. `app/plans.py`는 `live/java/Plan.java`와 `motion/mplan.py`가 같은 계획을 만드는지 봅니다. 기기와 Android SDK 없이 한꺼번에 돌릴 수 있습니다.
 
 ```bash
 bash tools/test.sh
@@ -67,7 +67,6 @@ bash tools/test.sh
 셰이더가 만든 그림도 봅니다. 정답을 아는 합성 장면을 보간해 차이를 재고, 전에 잰 값보다 나빠지면 실패합니다. Vulkan이 되는 PC면 어디서든 돌릴 수 있고(`numpy`, `Pillow`, `vulkan`), GitHub에서는 CPU로 돕니다.
 ```
 python tools/pixel_test.py out/motion/spv      # 움직임, 장면 전환, 멈춘 화면, 고정된 표시. 10초쯤
-python tools/overlay_test.py out/motion/spv    # HUD 보호: 바뀌는 자막, 반투명 선. 1분쯤
 python tools/turn_test.py <glslang.exe> out/motion/spv    # 패널 방향으로 돌려 그린 그림. 30초쯤
 ```
 기준값은 GitHub의 CPU에서 잰 것이고, 그래픽카드에서는 조금 더 낮게 나옵니다. 실패하면 새로 잰 값의 표가 로그에 찍힙니다. 그림을 일부러 바꿨다면 GitHub 로그의 표로 기준값을 바꾸고, 값이 커졌다면 PR에 까닭을 적어 주세요. 합성 장면이라 실제 게임의 화질이나 기기에서만 생기는 문제는 잡지 못합니다.
@@ -75,9 +74,9 @@ python tools/turn_test.py <glslang.exe> out/motion/spv    # 패널 방향으로 
 기기에서 돌리려면:
 
 ```powershell
-<ndk>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe --target=aarch64-linux-android33 -std=c++17 -O1 -static-libstdc++ live/ease_test.cpp -o out/ease_test
-adb push out/ease_test /data/local/tmp/
-adb shell "chmod 755 /data/local/tmp/ease_test; /data/local/tmp/ease_test; rm /data/local/tmp/ease_test"
+<ndk>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang++.exe --target=aarch64-linux-android33 -std=c++17 -O1 -static-libstdc++ live/pace_test.cpp -o out/pace_test
+adb push out/pace_test /data/local/tmp/
+adb shell "chmod 755 /data/local/tmp/pace_test; /data/local/tmp/pace_test; rm /data/local/tmp/pace_test"
 ```
 
 ## 측정 기록 보기

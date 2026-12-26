@@ -46,19 +46,18 @@ struct Op { int32_t type, kernel, gx, gy, tex[4], out, barrier, ntex, pad, pc[32
 static_assert(sizeof(Op) == 176);
 struct Img { int32_t fmt, w, h; VkImage im = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; };
 // An imported buffer of the system. `pool`: where ds came from; `used`: when it was last imported (Engine::extClock).
-struct Ext { VkImage im; VkImageView view; VkDescriptorSet ds[4]; VkDeviceMemory mem; VkDescriptorPool pool; uint64_t used; };
+struct Ext { VkImage im; VkImageView view; VkDescriptorSet ds[2]; VkDeviceMemory mem; VkDescriptorPool pool; uint64_t used; };
 using Pic = std::shared_ptr<AImage>;  // a buffer of the system, given back when nobody reads it any more
 Pic own(AImage* i) { return Pic(i, AImage_delete); }
 using Fence = std::shared_ptr<VkFence_T>;  // shared by all that went to the GPU together, used again when nobody asks any more
 // cb: motion, render: the pass that draws into the window
 struct Frame { VkCommandBuffer cb, render; VkDescriptorSet ds; Fence fence; VkSemaphore acquired; Pic use[2]; bool timed, busy, again; };  // again: one more picture from the search of the frame before
 
-// A plan and what belongs to it. There can be two, to change from one to the other between two frames (../live).
+// The plan and what belongs to it.
 struct Work {
-    int id = 0;
     std::vector<Img> img;  // 0, 1 = input slots, 2 = result (not made: it is drawn straight into the window)
     const Op* synth = nullptr;
-    const Op* first[2]{};  // per slot: input -> brightness
+    const Op* first[2]{};  // per slot: input -> the matching picture (look)
     std::vector<Op> ops;
     std::vector<VkDescriptorSet> sets[2];
     std::vector<int> twin;  // image to use instead when the slots have changed roles
@@ -94,7 +93,7 @@ struct Engine : Work {
     VkImageView view[2]{};  // what the slots show
     Pic pic[2];             // the captured buffers behind them
     VkRenderPass pass, passOff;  // into the window, into an image to be copied
-    VkPipeline drawMid, drawReal, drawOwn = VK_NULL_HANDLE;  // drawOwn: for a plan whose last kernel is not synth
+    VkPipeline drawMid, drawReal;
     std::vector<VkFramebuffer> fb;
     int32_t W = 0, H = 0;
     VkQueryPool qp;
@@ -493,7 +492,7 @@ struct Engine : Work {
         sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         VK(vkCreateSampler(dev, &sci, nullptr, &smp));
         layouts(nullptr, NT, 128, dsl, pl);
-        // Sets come from: two plans x two parities x ops, the ring, and two per imported
+        // Sets come from: two parities x ops, the ring, and two per imported
         // YUV buffer (EXT_MAX of them). Sized well past that sum so adding plan ops
         // cannot exhaust the pool and abort in set(); the memory cost is trivial.
         const VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4096}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1024}};
@@ -509,8 +508,7 @@ struct Engine : Work {
 
         pass = renderPass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         passOff = renderPass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        drawMid = drawing("synth_frag.spv");
-        if (const std::string& k = kernels.at(size_t(synth->kernel)); k != "synth") drawOwn = drawing(k + "_frag.spv");  // hud_synth, mid
+        drawMid = drawing("mid_frag.spv");
         drawReal = drawing("show.spv");
         VkDescriptorSetAllocateInfo fa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         fa.descriptorPool = dp;
@@ -520,10 +518,8 @@ struct Engine : Work {
         LOG("ready: %s, plan %dx%d, %zu ops", pr.deviceName, W, H, ops.size());
     }
 
-    bool anyTime() const { return kernels[size_t(synth->kernel)] == "mid"; }
-
     void read(Work& to, const char* name) {
-        auto& [id, img, synth, first, ops, sets, twin, side, kept, pyramid, fresh] = to;
+        auto& [img, synth, first, ops, sets, twin, side, kept, pyramid, fresh] = to;
         const auto file = load(name);
         int32_t h[7];
         std::memcpy(h, file.data(), sizeof h);
@@ -1100,11 +1096,11 @@ struct Engine : Work {
         const VkViewport vp{float(sc2.offset.x), float(sc2.offset.y), float(sc2.extent.width), float(sc2.extent.height), 0, 1};
         vkCmdSetViewport(f.render, 0, 1, &vp);
         vkCmdSetScissor(f.render, 0, 1, &sc2);
-        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, f.timed ? (drawOwn && kernels[size_t(synth->kernel)] != "synth" ? drawOwn : drawMid) : drawReal);
+        vkCmdBindPipeline(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, f.timed ? drawMid : drawReal);
         vkCmdBindDescriptorSets(f.render, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &f.ds, 0, nullptr);
         int32_t pc[32];
         std::copy(synth->pc, synth->pc + 32, pc);
-        if (anyTime()) std::memcpy(pc + 20, &when, 4);
+        std::memcpy(pc + 20, &when, 4);
         vkCmdPushConstants(f.render, pl, STAGES, 0, 128, pc);
         vkCmdDraw(f.render, 3, 1, 0, uint32_t(t));
         if (bar) rect.push_back({turned({{32, 68}, {24, 8}}, full, t), 0, 1});

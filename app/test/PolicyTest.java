@@ -40,7 +40,7 @@ public class PolicyTest {
         for (int[] s : new int[][]{{1280, 720}, {1280, 960}, {1334, 750}, {1920, 1080}, {1920, 1152}, {1920, 1200}, {2400, 1080}, {2560, 1600}, {2800, 1752}, {2880, 1800}, {3040, 1904}, {3120, 1440}, {3200, 2000}, {1080, 1920}}) {
             final int[] z = Plan.smaller(s[0], s[1]);
             check(Math.abs(s[0] * (long) z[1] - s[1] * (long) z[0]) <= s[0] + s[1] && z[0] < s[0] && z[0] % 2 == 0 && z[1] % 2 == 0);
-            check(z[0] * z[1] <= 3000000 && Plan.build(z[0], z[1], false).length > 0);
+            check(z[0] * z[1] <= 3000000 && Plan.fine(z[0], z[1]).length > 0);
         }
         check(Arrays.equals(Plan.smaller(1920, 1080), new int[]{1440, 810}) && Arrays.equals(Plan.smaller(2880, 1800), new int[]{1920, 1200}));
         System.out.println("retry, expiry, code entry and working size ok");

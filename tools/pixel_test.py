@@ -13,24 +13,17 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'motion'), str(ROOT / 'tools/npu')]
+sys.path[:0] = [str(ROOT / 'motion'), str(ROOT / 'tools')]
 import mplan
 import oracle_vk
 
 PAIRS = 4
 SIZES = (1280, 720), (1207, 543)  # the second divides by nothing: grids and pictures must still line up
-PLANS = {'normal': {}, 'light': mplan.LIGHT, 'hud': {'hud': True}, 'fine': None}  # fine: the new method
 SCENES = {SIZES[0]: ('pan', 'objects', 'zoom', 'panel'), SIZES[1]: ('pan', 'panel')}
 # Mean differences from the truth, in the order of SCENES; the last one is of the fixed panel alone.
 MEASURED = {
-    (1280, 720, 'normal'): [0.26, 0.495, 0.846, 0.51, 0.028],
-    (1280, 720, 'light'): [0.63, 0.83, 1.146, 0.777, 0.117],
-    (1280, 720, 'hud'): [0.377, 0.495, 0.847, 0.62, 0.005],
-    (1280, 720, 'fine'): [0.349, 0.357, 0.614, 0.386, 0.041],
-    (1207, 543, 'normal'): [0.345, 0.654, 0.044],
-    (1207, 543, 'light'): [0.853, 1.073, 0.168],
-    (1207, 543, 'hud'): [0.427, 0.663, 0.013],
-    (1207, 543, 'fine'): [0.387, 0.388, 0.012],
+    (1280, 720): [0.349, 0.357, 0.614, 0.386, 0.041],
+    (1207, 543): [0.387, 0.388, 0.012],
 }
 
 # The same for the moments a quarter and three quarters of the way: pan, objects, panel; the worse of the two. From an RTX 5070 plus the
@@ -116,40 +109,39 @@ def main():
 
     for size in SIZES:
         scenes = Scenes(*size)
-        for name, options in PLANS.items():
-            host = oracle_vk.Host(spv)
-            try:
-                host.load(mplan.fine(*size) if options is None else mplan.build(*size, **options))
-                if size == SIZES[0] and name == 'normal': print(host.name)
+        host = oracle_vk.Host(spv)
+        try:
+            host.load(mplan.fine(*size))
+            if size == SIZES[0]: print(host.name)
 
-                def play(scene, last=None):
-                    host.reset()
-                    for k in range(PAIRS):
-                        a, b = scene(2 * k), scene(2 * k + 2)
-                        if last is not None and k == PAIRS - 1: b = last
-                        out = host.run(opaque(a), opaque(b))[..., :3].astype(np.float32)
-                    return out, a, b
+            def play(scene, last=None):
+                host.reset()
+                for k in range(PAIRS):
+                    a, b = scene(2 * k), scene(2 * k + 2)
+                    if last is not None and k == PAIRS - 1: b = last
+                    out = host.run(opaque(a), opaque(b))[..., :3].astype(np.float32)
+                return out, a, b
 
-                tag = f'{size[0]}x{size[1]} {name}'
-                was, now = MEASURED.get((*size, name), [0] * 9), []
-                for scene in SCENES[size]:
-                    out, a, b = play(getattr(scenes, scene))
-                    off = np.abs(out - getattr(scenes, scene)(2 * PAIRS - 1))
-                    judge(f'{tag} {scene}', float(off.mean()), limit(was[len(now)]))
-                    now.append(round(float(off.mean()), 3))
-                fixed = float(off[30:90, 40:360].mean())
-                judge(f'{tag} panel, itself', fixed, limit(was[len(now)]))
-                table[(*size, name)] = [*now, round(fixed, 3)]
-                out, a, _ = play(scenes.still)
-                judge(f'{tag} still, largest', float(np.abs(out - a).max()), 1)
-                # To a darker scene, and to an empty screen: one of the two pictures as it is, never a mixture. Scenes as bright and
-                # as rough as each other are not always told apart (cut.comp), so there is no such pair here.
-                for to, last in ('scene', (scenes.cut(scenes.other, 0, 0) * .45).astype(np.uint8)), ('empty', np.full((size[1], size[0], 3), 40, np.uint8)):
-                    out, a, b = play(scenes.pan, last)
-                    judge(f'{tag} cut to {to}', min(float(np.abs(out - v).mean()) for v in (a, b)), .1)
-            finally:
-                host.close()
-        # The finer plan can draw any moment between two frames (30 to 120 fps). The pictures move twice as far for that, so that
+            tag = f'{size[0]}x{size[1]}'
+            was, now = MEASURED.get(size, [0] * 9), []
+            for scene in SCENES[size]:
+                out, a, b = play(getattr(scenes, scene))
+                off = np.abs(out - getattr(scenes, scene)(2 * PAIRS - 1))
+                judge(f'{tag} {scene}', float(off.mean()), limit(was[len(now)]))
+                now.append(round(float(off.mean()), 3))
+            fixed = float(off[30:90, 40:360].mean())
+            judge(f'{tag} panel, itself', fixed, limit(was[len(now)]))
+            table[size] = [*now, round(fixed, 3)]
+            out, a, _ = play(scenes.still)
+            judge(f'{tag} still, largest', float(np.abs(out - a).max()), 1)
+            # To a darker scene, and to an empty screen: one of the two pictures as it is, never a mixture. Scenes as bright and
+            # as rough as each other are not always told apart (cut.comp), so there is no such pair here.
+            for to, last in ('scene', (scenes.cut(scenes.other, 0, 0) * .45).astype(np.uint8)), ('empty', np.full((size[1], size[0], 3), 40, np.uint8)):
+                out, a, b = play(scenes.pan, last)
+                judge(f'{tag} cut to {to}', min(float(np.abs(out - v).mean()) for v in (a, b)), .1)
+        finally:
+            host.close()
+        # Any moment between two frames can be drawn (30 to 120 fps). The pictures move twice as far for that, so that
         # a quarter and three quarters are whole pixels, too.
         for quarter in 1, 3:
             plan = mplan.fine(*size)
@@ -163,7 +155,7 @@ def main():
                     host.reset()
                     for at in range(0, 4 * PAIRS, 4):
                         out = host.run(opaque(draw(at)), opaque(draw(at + 4)))[..., :3].astype(np.float32)
-                    judge(f'{size[0]}x{size[1]} fine {scene} at {quarter}/4', float(np.abs(out - draw(at + quarter)).mean()), limit(MOMENTS[size][k]))
+                    judge(f'{size[0]}x{size[1]} {scene} at {quarter}/4', float(np.abs(out - draw(at + quarter)).mean()), limit(MOMENTS[size][k]))
             finally:
                 host.close()
     print(f'{time.time() - began:.0f} s')
