@@ -2,7 +2,7 @@
 # live/java says what they mean: Options.java for the picture, Features.java for the rest. In order of appearance; the pages are
 # "play" (on the home page), "picture" and "lab".
 # Raise the number with every engine that is given out: an app does not take one with a lower number than its own.
-number 1
+number 2
 # Whose it is: the app for AYN and Retroid has engines of its own.
 for ayn
 section play|화면 주사율|Refresh rate

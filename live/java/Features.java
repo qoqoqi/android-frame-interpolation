@@ -137,7 +137,7 @@ public final class Features implements Function<Bundle, Bundle> {
         final String s = tap.state();
         notes.putString("tap", s.equals("ready") ? games.isEmpty() ? "준비되었습니다. 홈의 '게임 고르기'에서 게임을 고르세요.|Ready. Pick games under 'Choose games' on the Home page." : "준비되었습니다. 고른 게임에서 씁니다.|Ready. Used in the chosen games."
                 : s.equals("loading") ? "켜는 중입니다. 화면이 다시 시작됩니다.|Turning on. The screen restarts."
-                : s.equals("later") ? "!기기가 최근 여러 번 다시 시작되어 지금은 켜지 않습니다. 다음에 기기를 켤 때 켜집니다. 그때까지는 원래 방식으로 보간합니다.|The device has restarted several times recently, so this waits until the device is started the next time. Until then the usual way is used."
+                : s.equals("later") ? "!기기가 최근 여러 번 다시 시작되어 지금은 켜지 않습니다. 다음에 기기를 켤 때 켜집니다. 안드로이드가 복구를 시도한 적이 있으면, 한 시간 넘게 켜 둔 다음 다시 켤 때 켜집니다. 그때까지는 원래 방식으로 보간합니다.|The device has restarted several times recently, so this waits until the device is started the next time. If Android has tried to repair the system, it waits until the device has been on for over an hour and is started again. Until then the usual way is used."
                 : "!켜지 못했습니다. 원래 방식으로 보간합니다. 다시 해 보려면 껐다가 켜세요." + (s.isEmpty() ? "" : " (" + s.replace('|', ' ') + ")") + "|Could not be turned on. The usual way is used. To try again, turn it off and on." + (s.isEmpty() ? "" : " (" + s.replace('|', ' ') + ")"));
         out.putBundle("notes", notes);
     }

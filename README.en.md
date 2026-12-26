@@ -148,4 +148,4 @@ The overall structure of the engine is informed by [MAKO FG](https://github.com/
 The code and shaders here are newly written. No code, shaders or models of MAKO or other frame generation products are included. This project is not affiliated with or endorsed by the author of MAKO.
 
 ## License
-[GPL-3.0-or-later](LICENSE). Other software used here is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+[GPL-3.0-or-later](LICENSE) with an [attribution exception](LICENSE-EXCEPTION.md). You may change it freely and ship it in a custom ROM. **Credit the project and say that you changed it**, and you need not publish your source (two files are left out of this; the exception names them). Other software used here is listed in [THIRD_PARTY.md](THIRD_PARTY.md).

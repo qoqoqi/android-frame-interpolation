@@ -157,4 +157,4 @@ GitHub 이슈는 누구나 볼 수 있으니 올리기 전에 내용을 확인�
 *The overall structure of the engine is informed by MAKO FG: its public documents, and the names and call order of functions and stages seen by decompiling its closed runtime. The code and shaders here are newly written; no code, shaders or models of MAKO or other products are included. Not affiliated with or endorsed by its author.*
 
 ## 라이선스
-[GPL-3.0-or-later](LICENSE). 함께 쓰는 다른 소프트웨어는 [THIRD_PARTY.md](THIRD_PARTY.md)에 있습니다.
+[GPL-3.0-or-later](LICENSE)에 [출처 표시 예외](LICENSE-EXCEPTION.md)를 더했습니다. 마음대로 고쳐 쓰고 커스텀 롬에도 넣을 수 있습니다. **출처와 고쳤다는 사실만 밝히면** 소스는 공개하지 않아도 됩니다(예외에서 빠지는 파일 두 개는 그 문서에 있습니다). 함께 쓰는 다른 소프트웨어는 [THIRD_PARTY.md](THIRD_PARTY.md)에 있습니다.

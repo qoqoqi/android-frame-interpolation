@@ -1,6 +1,6 @@
 # 함께 쓰는 소프트웨어
 
-이 저장소에는 아래 소프트웨어의 소스나 실행 파일이 들어 있지 않습니다. 빌드할 때 쓰거나 배포 `zip`에 함께 담깁니다. 이 파일과 `LICENSE`(GPL-3.0-or-later)는 배포 `zip`에도 함께 들어갑니다. 소스는 https://github.com/qoqoqi/android-frame-interpolation 에서 볼 수 있습니다.
+이 저장소에는 아래 소프트웨어의 소스나 실행 파일이 들어 있지 않습니다. 빌드할 때 쓰거나 배포 `zip`에 함께 담깁니다. 이 파일과 `LICENSE`(GPL-3.0-or-later), `LICENSE-EXCEPTION.md`(출처 표시 예외)는 배포 `zip`에도 함께 들어갑니다. 소스는 https://github.com/qoqoqi/android-frame-interpolation 에서 볼 수 있습니다.
 
 | 소프트웨어 | 쓰는 곳 | 라이선스 |
 |---|---|---|

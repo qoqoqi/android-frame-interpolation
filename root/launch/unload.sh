@@ -29,5 +29,9 @@ calm() {
     [ -n "$t" ] && [ $((up - t / 1000)) -gt 600 ] && n=0
     [ "${n:-0}" -le 1 ] && [ -z "$(prop max_rescue_level_attempted)" ] && ! left
 }
+# This restart is meant, not a crash, so Android shall not count it: back to 0, and the start that follows is number 1 like that of
+# any boot. calm() let us through, so nothing is lost but the count of this boot's own start; real crashes count as ever.
+planned() { for p in crashrecovery sys; do [ -z "$(getprop $p.rescue_boot_count)" ] || setprop $p.rescue_boot_count 0; done; }
 calm || { echo "Android has counted several restarts: reboot to finish"; exit 3; }
+planned
 setprop ctl.restart surfaceflinger
