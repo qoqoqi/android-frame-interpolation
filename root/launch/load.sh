@@ -10,12 +10,24 @@ ours() { awk -v t=$SF '$5==t {r=$4} END {exit r !~ /\/local\/tmp\/fg\/sfwrap$/}'
 # Android counts starts of its framework, and every restart of SurfaceFlinger is one. Five within ten minutes look like a broken
 # system to it (RescueParty): it resets settings, reboots, and at the last level offers to erase the device. Happened on an Odin3
 # after many tests (2026-12-26). So no restart when it already counts two, or did something since the last boot.
+# The steps Android took are kept in a file, across reboots and without an end. While one is left there, the second start of the
+# framework in a boot is enough for the next step, and our restart is that second start: one step per boot, up to erasing the device
+# (Odin3 Portal, 2026-12-26). Android 15 writes a Java map of numbers, 13 the bare number.
+KEPT=/metadata/watchdog/mitigation_count.txt
+left() {
+    [ -s $KEPT ] || return 1
+    case "$(od -An -v -tx1 $KEPT | tr '\n' ' ' | tr -s ' ')" in
+    " ac ed "*) od -An -v -tx1 $KEPT | tr '\n' ' ' | tr -s ' ' | grep -qE '(78 70|71 00 7e 00 ..) 00 00 00 (0[1-9]|[1-9a-f].)';;
+    *) [ "$(head -c 8 $KEPT)" != 0 ];;
+    esac
+}
 calm() {
     prop() { v=$(getprop crashrecovery.$1); [ -n "$v" ] || v=$(getprop sys.$1); echo "$v"; }
     n=$(prop rescue_boot_count); t=$(prop rescue_boot_start); up=$(cut -d. -f1 /proc/uptime)
     [ -n "$t" ] && [ $((up - t / 1000)) -gt 600 ] && n=0
-    [ "${n:-0}" -le 1 ] && [ -z "$(prop max_rescue_level_attempted)" ]
+    [ "${n:-0}" -le 1 ] && [ -z "$(prop max_rescue_level_attempted)" ] && ! left
 }
+[ "$1" = left ] && { left; exit $?; }
 calm || { echo "Android has counted several restarts: not now, reboot or wait"; exit 3; }
 [ "$1" = check ] && { echo "a restart is fine now"; exit 0; }
 rm -f $D/arm

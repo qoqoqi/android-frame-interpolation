@@ -37,3 +37,14 @@ say "tap there after the reboot: $was; loading: $(echo "$out" | tr '\n' ' ')"
 sleep 45
 rm -f $D/fails
 if grep -q libfgtap /proc/$(pidof surfaceflinger)/maps; then say "tap on"; else say "tap off (SurfaceFlinger runs without it)"; [ $r = 3 ] || last "failed: gone"; fi
+# Steps left from earlier boots (see left() in load.sh) would keep us away for good. Android forgets them after an hour without a
+# new one, but looks only when its framework starts. So do the same here: an hour up and no step in this boot.
+if sh $D/load.sh left; then
+    say "Android still counts earlier restarts: forgotten after an hour without trouble"
+    while [ "$(cut -d. -f1 /proc/uptime)" -lt 3900 ]; do sleep 300; done
+    if [ -z "$(getprop crashrecovery.max_rescue_level_attempted)$(getprop sys.max_rescue_level_attempted)" ]; then
+        rm -f /metadata/watchdog/mitigation_count.txt && say "forgotten"
+    else
+        say "Android took a step in this boot: kept"
+    fi
+fi
