@@ -155,7 +155,8 @@ public class Live {
             final int w = Math.max(1, Math.round(Integer.parseInt(s[3]) * across)), h = Math.max(1, Math.round(Integer.parseInt(s[4]) * down));
             hudX = Math.round(Float.parseFloat(s[1]) * across);
             hudY = Math.round(Float.parseFloat(s[2]) * down);
-            final boolean on = s.length > 8 && s[8].equals("on"), small = s.length > 9 && s[9].equals("small");
+            if (guarded) s[6] = s[7] = "–";  // what is counted then are pictures nobody sees
+            final boolean on = s.length > 8 && s[8].equals("on") && !guarded, small = s.length > 9 && s[9].equals("small");
             final String text = s[6] + " " + s[7] + " " + w + "x" + h + (on ? " on" : "") + (small ? " small" : "");
             final boolean fresh = !hudText.equals(text);
             if (fresh) paint(w, h, Float.parseFloat(s[5]) * across, s[6], s[7], on, small);
@@ -311,11 +312,64 @@ public class Live {
         return any && hud != null;
     }
 
+    // A window that may not be captured (a browser's secret mode, a banking app) is black in the mirror, and our picture would cover
+    // it with that. The system says so with every screenshot: a tiny one of the same layers is taken now and then, only for that
+    // answer. While there is one we stay out of the way. The protection itself is respected: no such window is interpolated.
+    static volatile boolean guarded;
+    static boolean overlayWanted = true, mirrorWanted = true;
+
+    static void guard() {
+        final long every = System.getenv("FG_GUARD") != null ? Long.parseLong(System.getenv("FG_GUARD")) : 400;
+        final SurfaceControl what = apps != null ? apps : copy;
+        if (every <= 0 || what == null) return;
+        final Thread t = new Thread(() -> {
+            try {
+                final Class<?> capture = android.os.Build.VERSION.SDK_INT >= 34 ? Class.forName("android.window.ScreenCapture") : SurfaceControl.class;
+                final Class<?> args = Class.forName(capture.getName() + "$LayerCaptureArgs"), builder = Class.forName(args.getName() + "$Builder");
+                final Object b = builder.getConstructor(SurfaceControl.class).newInstance(what);
+                builder.getMethod("setSourceCrop", Rect.class).invoke(b, new Rect(0, 0, screenW, screenH));
+                builder.getMethod("setFrameScale", float.class).invoke(b, 32f / screenW);
+                final Object ask = builder.getMethod("build").invoke(b);
+                final Method take = capture.getMethod("captureLayers", args);
+                for (int fails = 0; fails < 5 && !stopping; Thread.sleep(every)) {
+                    final Object shot = take.invoke(null, ask);
+                    if (shot == null) {  // also while the screen turns
+                        ++fails;
+                        continue;
+                    }
+                    fails = 0;
+                    final boolean now = (Boolean) shot.getClass().getMethod("containsSecureLayers").invoke(shot);
+                    ((android.hardware.HardwareBuffer) shot.getClass().getMethod("getHardwareBuffer").invoke(shot)).close();
+                    if (now != guarded) {
+                        synchronized (Live.class) {
+                            guarded = now;
+                            layers(overlayWanted, mirrorWanted);
+                        }
+                        System.out.println(now ? "protected window: out of the way" : "protected window gone");
+                    }
+                }
+                if (!stopping) throw new IllegalStateException("no answer");
+            } catch (Throwable e) {
+                System.out.println("protected windows are not noticed (" + (e.getCause() != null ? e.getCause() : e) + ")");
+                synchronized (Live.class) {
+                    if (guarded) {
+                        guarded = false;
+                        layers(overlayWanted, mirrorWanted);
+                    }
+                }
+            }
+        }, "fg-guard");
+        t.setDaemon(true);
+        t.start();
+    }
+
     // Called by run(): with nothing to interpolate the overlay goes away, and the mirror most of the time.
     static synchronized void layers(boolean overlay, boolean mirror) {
         if (stopping) return;  // finish() has put the screen back; the frames still in flight must not show it again
-        overlayShown = overlay;
-        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction().setVisibility(sc, overlay)) {
+        overlayWanted = overlay;
+        mirrorWanted = mirror;
+        overlayShown = overlay && !guarded;
+        try (SurfaceControl.Transaction t = new SurfaceControl.Transaction().setVisibility(sc, overlayShown)) {
             if (root != null) t.setVisibility(root, mirror);
             try {
                 if (!hudOff) hudLayer(t);
@@ -472,6 +526,7 @@ public class Live {
         Surface in = open(a[0], new Surface(sc), a[2].equals("auto") ? 1 : Integer.parseInt(a[2]), a[2].equals("auto") ? 3 : Integer.parseInt(a[2]), a[3].startsWith("bypass"), a[3].endsWith("-trace") || System.getenv("FG_TRACE") != null);
         mirror(in);
         hideBar();
+        guard();
         if (a[3].endsWith("-watch")) {
             Thread watch = new Thread(() -> {
                 java.util.Scanner lines = new java.util.Scanner(System.in, "UTF-8");

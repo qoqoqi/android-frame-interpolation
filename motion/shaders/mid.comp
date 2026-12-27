@@ -1,5 +1,6 @@
 // A picture between two frames, by the finer plan. T0 A, T1 B, T2 fine field, T3 mix.comp
 // i[0].xy = W, H;  f[0] = field uv scale (x, y), vector scale to uv (x, y);  f[1].x = its time, 0 at A, 1 at B. The field belongs to the middle
+// T2 is from near.comp: nothing may be darker or brighter by more than f[1].y than what both pictures show near by
 // With FRAG this is a fragment shader that draws straight into the window (../../engine/engine.hpp).
 #ifdef FRAG
 layout(location = 0) in highp vec2 uv;
@@ -9,11 +10,14 @@ layout(set = 0, binding = 4, rgba8) uniform writeonly mediump image2D O0;
 #endif
 
 #define T pc.f[1].x
+#define NEAR pc.f[1].y
 
 mediump float most(mediump vec3 v) { return max(max(v.r, v.g), v.b); }
 
 mediump vec3 synthesize(vec2 pos) {
-    vec2 fp = pos * pc.f[0].xy, d = textureLod(T2, fp, 0.0).xy * pc.f[0].zw, ua = pos - 2.0 * T * d, ub = pos + 2.0 * (1.0 - T) * d;
+    vec2 fp = pos * pc.f[0].xy;
+    vec4 at = textureLod(T2, fp, 0.0);
+    vec2 d = at.xy * pc.f[0].zw, ua = pos - 2.0 * T * d, ub = pos + 2.0 * (1.0 - T) * d;
     mediump vec4 how = textureLod(T3, fp, 0.0);
     if (how.w > 0.75) return textureLod(T0, pos, 0.0).rgb;
     mediump vec3 wa = textureLod(T0, ua, 0.0).rgb, wb = textureLod(T1, ub, 0.0).rgb;
@@ -33,6 +37,16 @@ mediump vec3 synthesize(vec2 pos) {
         // Fixed: pixels that changed less than the warp would change them. The rest is the moving picture around the text.
         c = mix(c, mean, how.y * (1.0 - smoothstep(1.0, 2.0, change / (most(abs(mean - c)) + 0.004))));
     }
+#ifdef NEAR
+    if (how.w < 0.2 && how.y < 0.5) {  // both warps can agree on a wrong place: the road seen through smoke. Toward the plain mean then
+        mediump float l = dot(c, LUMA), z = clamp(l, at.z - NEAR, at.w + NEAR);
+        if (z != l) {
+            mediump vec3 mean = mix(textureLod(T0, pos, 0.0).rgb, textureLod(T1, pos, 0.0).rgb, T);
+            mediump float room = dot(mean, LUMA) - l;
+            c = mix(c, mean, abs(room) < 0.004 ? 0.0 : clamp((z - l) / room, 0.0, 1.0));
+        }
+    }
+#endif
     return c;
 }
 

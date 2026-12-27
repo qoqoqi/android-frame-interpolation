@@ -91,10 +91,11 @@ public class PackTest {
         g.initialize(3072);
         final KeyPair k = g.generateKeyPair(), other = g.generateKeyPair();
         final String ok = "api " + Pack.API + "\nname 0.24-e1\nko 어두운 화면\nen dark screen\n" + new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(a[0])), "UTF-8") + "switch FG_NOTURN|lab|0|미리 돌리지 않기|Do not turn||\nswitch FG_LINEAR|lab|0|압축 끄기|No compression||\nlater something this app does not know\n";
+        final int number = Integer.parseInt(ok.replaceAll("(?s).*\nnumber (\\d+)\r?\n.*", "$1"));
         final String[] parts = {"classes.dex", "engine.txt", "liblive.so", "cut.spv"};
         final byte[] zip = zip(ok, parts), file = sign(zip, k, Pack.PURPOSE);
         final Pack p = Pack.open(file, k.getPublic());
-        if (!p.name.equals("0.24-e1") || p.number != 1 || !p.korean.equals("어두운 화면") || !p.english.equals("dark screen") || !p.choices.keys().containsAll(java.util.Set.of("small", "lead", "FG_NOTURN", "FG_LINEAR")) || p.id.length() != 16
+        if (!p.name.equals("0.24-e1") || p.number != number || !p.korean.equals("어두운 화면") || !p.english.equals("dark screen") || !p.choices.keys().containsAll(java.util.Set.of("small", "lead", "FG_NOTURN", "FG_LINEAR")) || p.id.length() != 16
                 || !p.files.keySet().toString().equals("[cut.spv, engine.zip, liblive.so]") || p.files.get(Pack.ENGINE).length != zip.length) throw new AssertionError("read wrong: " + p.files.keySet());
         no(file, other, "somebody else's signature");
         no(sign(zip, k, new byte[0]), k, "signed with the key, but not as an engine");
@@ -112,7 +113,7 @@ public class PackTest {
             some.remove(miss);
             no(sign(zip(ok, some.toArray(new String[0])), k, Pack.PURPOSE), k, "without " + parts[miss]);
         }
-        for (String[] r : new String[][]{{"api " + Pack.API, "api " + (Pack.API + 1)}, {"api " + Pack.API, "api " + (Pack.API - 1)}, {"api " + Pack.API, "api x"}, {"number 1\n", ""}, {"for " + Which.EDITION, "for somebody"}, {"for " + Which.EDITION, ""}, {"name 0.24-e1", "name a b"}, {"switch FG_NOTURN|", "switch FG-NOTURN|"}, {"|Do not turn", ""}, {"needs more even", "needs more nothing"}, {"|lab|0|미리", "|lab|2|미리"}, {"switch FG_LINEAR", "switch small"}})
+        for (String[] r : new String[][]{{"api " + Pack.API, "api " + (Pack.API + 1)}, {"api " + Pack.API, "api " + (Pack.API - 1)}, {"api " + Pack.API, "api x"}, {"number " + number + "\n", ""}, {"for " + Which.EDITION, "for somebody"}, {"for " + Which.EDITION, ""}, {"name 0.24-e1", "name a b"}, {"switch FG_NOTURN|", "switch FG-NOTURN|"}, {"|Do not turn", ""}, {"needs more even", "needs more nothing"}, {"|lab|0|미리", "|lab|2|미리"}, {"switch FG_LINEAR", "switch small"}})
             no(sign(zip(ok.replace(r[0], r[1]), parts), k, Pack.PURPOSE), k, r[1]);
         // an engine of somebody else: only through any(), with whose it is, and only if that is the key it is signed with
         final byte[] theirs = own(zip, other, other), changed = theirs.clone();

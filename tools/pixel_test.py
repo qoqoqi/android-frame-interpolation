@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'motion'), str(ROOT / 'tools')]
@@ -92,6 +92,22 @@ class Scenes:
             im[42:78, 56 + 38 * k:56 + 38 * k + (4 if k % 2 else 22)] = (240, 230, 210)
         return im
 
+    def logo(self):
+        """A sign on black, then a white plate at once, shrinking, with a dark sign of its own coming."""
+        W, H = self.W, self.H
+        x0, y0, first = self.x - W / 2, self.y - H / 2, np.zeros((H, W, 3), np.uint8)
+        first[(abs(y0) < .08 * H) & (abs(x0) < .28 * H) & (np.mod(x0, 46) < 30)] = 90
+        out = [first, first]
+        for k in range(20):
+            far = max(0, 1 - k / 12)
+            x, y, late = x0 / (H * (1 + far)), y0 / (H * (1 + far)), max(0, 12 - k) / 120
+            plate = (abs(x) < .16) & (abs(y) < .21)
+            im = np.zeros((H, W, 3), np.uint8)
+            im[plate] = 255
+            if k > 5: im[plate & (abs(x + .5 * y - late) < .05) & (abs(y + late) < .15)] = int(255 * (1 - min(1, (k - 5) / 8)))
+            out.append(im)
+        return out
+
 
 def opaque(im):
     return np.dstack([im, np.full(im.shape[:2], 255, np.uint8)])
@@ -158,6 +174,22 @@ def main():
                     judge(f'{size[0]}x{size[1]} {scene} at {quarter}/4', float(np.abs(out - draw(at + quarter)).mean()), limit(MOMENTS[size][k]))
             finally:
                 host.close()
+    size = SIZES[0]
+    scenes, host = Scenes(*size), oracle_vk.Host(spv)
+    try:
+        host.load(mplan.fine(*size))
+        # What came at once leaves vectors that point anywhere; the pairs after it must not go on from them. Share of the pixels far
+        # darker or brighter than all within 4 pixels in both pictures
+        logo, off = scenes.logo(), []
+        near = lambda im, f: np.asarray(Image.fromarray(im).filter(f(9))).astype(np.int16)
+        for a, b in zip(logo, logo[1:]):
+            out = host.run(opaque(a), opaque(b))[..., :3].astype(np.int16)
+            lo = np.minimum(near(a, ImageFilter.MinFilter), near(b, ImageFilter.MinFilter))
+            hi = np.maximum(near(a, ImageFilter.MaxFilter), near(b, ImageFilter.MaxFilter))
+            off.append(100 * float((np.maximum(lo - out, out - hi).max(-1) > 20).mean()))
+        judge(f'{size[0]}x{size[1]} logo, % outside', float(np.mean(off[2:])), 0.02)
+    finally:
+        host.close()
     print(f'{time.time() - began:.0f} s')
     if failed:
         for k, v in table.items():

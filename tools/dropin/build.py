@@ -30,7 +30,7 @@ def generate():
     """The engine's own drawing (mid.comp) with its inputs taken from the slot."""
     text = (MOTION / 'mid.comp').read_text('utf-8')
     text = text[text.index('mediump float most('):text.index('void main() {')]
-    text = once(text, ('vec2 fp = pos * pc.f[0].xy, d = textureLod(T2, fp, 0.0).xy * pc.f[0].zw,', 'vec4 m = fieldAt(pos);\n    vec2 d = m.xy * S / flow,'),
+    text = once(text, ('vec2 fp = pos * pc.f[0].xy;\n    vec4 at = textureLod(T2, fp, 0.0);\n    vec2 d = at.xy * pc.f[0].zw,', 'vec4 m = fieldAt(pos);\n    vec2 d = m.xy * S / flow,'),
                 ('textureLod(T3, fp, 0.0)', 'howAt(pos, ua, ub, m)'),
                 ('if (how.w > 0.75) return textureLod(T0, pos, 0.0).rgb;', 'if (how.w > 0.75) return T > 0.5 ? textureLod(T1, pos, 0.0).rgb : textureLod(T0, pos, 0.0).rgb;'))
     return '''#define T0 sampler2D(I0, S1)
