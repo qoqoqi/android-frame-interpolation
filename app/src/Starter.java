@@ -853,6 +853,7 @@ public class Starter extends JobService {
                 + "\n엔진 설정: " + chosen()
                 + "\n엔진 번호: " + Packs.number() + (Packs.pack == null ? ", 앱에 든 것" : (Packs.foreign() ? "\n직접 만든 엔진: " : Packs.trying() ? "\n시험 엔진: " : "\n받은 엔진: ") + Packs.pack.name + " (" + Packs.pack.id + ")" + (s != null && s.getString("engine", "").isEmpty() ? ", 쓰이지 않음" : ""))
                 + (Packs.problem.isEmpty() ? "" : "\n엔진 문제: " + Packs.problem)
+                + (Update.why.isEmpty() ? "" : "\n업데이트 확인 실패: " + Update.why)
                 + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
                 + ends(c)
                 + (problem.isEmpty() ? "" : "\n문제: " + problem)

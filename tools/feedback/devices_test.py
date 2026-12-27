@@ -52,6 +52,17 @@ class Test(unittest.TestCase):
         self.assertEqual(judge(*self.good, bad('0.20', '12-20 09:00:00')), '사용자 확인')  # mended since
         self.assertEqual(judge(bad('0.21', '12-26 09:00:00'), bad('0.21', '12-27 09:00:00')), '문제 있음')
 
+    def test_engine(self):
+        e = lambda n, stamp='12-24 10:00:00', **k: answer(report(app='0.24', stamp=stamp).replace('연결: 됨', f'연결: 됨\n엔진 번호: {n}, 앱에 든 것'), **k)
+        a = d.Answer(e(2))
+        self.assertEqual(a.engine, 2)
+        self.assertIn('앱 0.24 엔진 2 ·', a.text())
+        self.assertEqual(d.Answer(answer('', device='A B, Android 15, 앱 0.24, 엔진 3')).engine, 3)  # the diagnostics were taken out
+        self.assertEqual(d.Answer(self.good[0]).engine, 0)
+        works = e(2), e(2, '12-25 11:00:00')
+        self.assertEqual(judge(*works, e(1, '12-20 09:00:00', result='문제 있음')), '사용자 확인')  # mended by an engine alone
+        self.assertEqual(judge(*works, e(2, '12-26 09:00:00', result='문제 있음')), '엇갈림')
+
     def test_hostile(self):
         a = d.Answer(answer(report(model='[x](http://evil) | <b>', chip='a|b')))
         self.assertFalse(set('[]<>|:') & set(d.line([a]).replace(' | ', '').strip('| ')))

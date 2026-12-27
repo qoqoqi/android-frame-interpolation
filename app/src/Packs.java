@@ -136,6 +136,12 @@ final class Packs {
         return p == null ? number : p.number;
     }
 
+    /** For the first line of a report: which engine, without having to unpack the diagnostics. */
+    static String label() {
+        final Pack p = pack;
+        return Feedback.engine(number(), p == null ? "" : p.name, foreign(), trying());
+    }
+
     /** The one to go back to; "": the one in the app. */
     static String before() {
         final Pack p = before;

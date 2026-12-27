@@ -29,7 +29,7 @@ Skull RF: 게임을 종료한 뒤 설정 → 실험적 기능 → **프레임 �
 
 1. 소스를 받습니다.
    ```
-   git clone --branch v0.24 --depth 1 https://github.com/qoqoqi/android-frame-interpolation.git
+   git clone --branch v0.25 --depth 1 https://github.com/qoqoqi/android-frame-interpolation.git
    cd android-frame-interpolation
    ```
 2. glslang 압축을 풀고 `bin/glslang.exe`의 위치를 적어 만듭니다. 1분이 걸리지 않습니다.

@@ -7,8 +7,8 @@ body:
   - type: input
     id: device
     attributes:
-      label: 기기와 Android 버전
-      placeholder: "예: Retroid Pocket Duo, Android 16"
+      label: 기기와 버전 (Android, 앱, 엔진)
+      placeholder: "예: Retroid Pocket Duo, Android 16, 앱 0.24, 엔진 2"
     validations:
       required: true
   - type: input

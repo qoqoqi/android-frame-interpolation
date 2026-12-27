@@ -720,7 +720,7 @@ public class MainActivity extends Activity {
                             String said = "";
                             try {
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Feedback.address(Feedback.FORM, Feedback.DEVICE, Feedback.DIAG,
-                                        Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", 앱 " + Update.installed(this), r, r.indexOf(Starter.LAST) + Starter.LAST.length()))));
+                                        versions(), r, r.indexOf(Starter.LAST) + Starter.LAST.length()))));
                             } catch (ActivityNotFoundException e) {
                                 said = t("브라우저가 없습니다.", "No browser found.");
                             } catch (java.io.IOException e) {  // packing into memory: cannot happen
@@ -757,13 +757,18 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private static Uri form(String report) {
+    /** What the maker needs to know first. In Korean, as the whole report. */
+    private String versions() {
+        return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", 앱 " + (Which.EDITION.equals("general") ? "" : Which.EDITION.toUpperCase(java.util.Locale.ROOT) + " ") + Update.installed(this) + ", " + Packs.label();
+    }
+
+    private Uri form(String report) {
         final int log = report.indexOf(Starter.LAST) + Starter.LAST.length();
         final String head = report.substring(0, log);
         String tail = report.substring(log), cut = "";
         for (; ; ) {  // GitHub forgets a longer one while the user logs in: the oldest lines go first
             final Uri u = Uri.parse("https://github.com/qoqoqi/android-frame-interpolation/issues/new").buildUpon().appendQueryParameter("template", "problem.yml")
-                    .appendQueryParameter("title", Build.MODEL + ": ").appendQueryParameter("device", Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE)
+                    .appendQueryParameter("title", Build.MODEL + ": ").appendQueryParameter("device", versions())
                     .appendQueryParameter("diag", head + cut + tail).build();
             final int line = tail.indexOf('\n');
             if (u.toString().length() < 4500 || line < 0) return u;
@@ -916,7 +921,7 @@ public class MainActivity extends Activity {
         check.setEnabled(!Update.checking && !Update.busy);
         Ui.say(check, Update.checking ? t("확인하는 중", "Checking") : t("업데이트 확인", "Check for updates"));
         Ui.say(updNow, t("지금 쓰는 버전 ", "Installed version ") + Update.installed(this) + (Update.checking ? "" : Update.checked.equals("same") ? t(". 최신 버전입니다.", ". This is the newest version.")
-                : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결을 확인하세요.", ". Could not check. Please check the internet connection.") : Update.checked.equals("newer") ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : ""));
+                : Update.checked.equals("offline") ? t(". 확인하지 못했습니다. 인터넷 연결이나 광고 차단, VPN을 확인하세요. 까닭: ", ". Could not check. Please check the internet connection, ad blockers and VPN. Reason: ") + Update.why : Update.checked.equals("newer") && (Update.newest(this) != null || Packs.offer() != null) ? t(". 새 버전이 있습니다. 홈에서 업데이트하세요.", ". There is a new version. Update on the Home page.") : ""));
     }
 
     /** Not connected: the one thing to do next, first. */

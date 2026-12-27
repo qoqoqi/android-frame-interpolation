@@ -53,22 +53,30 @@ public class Update extends JobService {
             if (h != null) new Thread(h::disconnect).start();  // never block the job callback
         }
 
-        String fetch() {
+        /** `wait`: ms for each step. It answers in a fifth of a second or, now and then, not at all: seen once in ten on a tablet. */
+        String fetch(int wait) {
             if (cancelled) return null;
             try {
                 final HttpURLConnection h = open(LIST);
+                h.setConnectTimeout(wait);
+                h.setReadTimeout(wait);
                 connection = h;
                 try {
-                    if (cancelled || h.getResponseCode() != 200) return null;
+                    if (cancelled) return null;
+                    final int code = h.getResponseCode();
+                    if (code != 200) return failed(h, "HTTP " + code);
                     try (InputStream in = h.getInputStream()) {
                         final String s = new String(Pack.read(in, 1 << 20), java.nio.charset.StandardCharsets.UTF_8);
-                        return read(s) == null ? null : s;
+                        return read(s) == null ? failed(h, "not the list") : s;  // the page of a hotel's Wi-Fi, for one
                     }
+                } catch (IOException | RuntimeException e) {
+                    return failed(h, e.getClass().getSimpleName());
                 } finally {
                     connection = null;
                     h.disconnect();
                 }
-            } catch (IOException | RuntimeException e) {  // offline or disconnected by onStopJob
+            } catch (IOException | RuntimeException e) {
+                why = e.getClass().getSimpleName();
                 return null;
             }
         }
@@ -83,6 +91,15 @@ public class Update extends JobService {
     @Override
     public boolean onStopJob(JobParameters p) {
         return false;
+    }
+
+    /** Why the last look at GitHub failed, "" if it did not. For the screen and the diagnostics: no address but GitHub's own goes in. */
+    static volatile String why = "";
+
+    private static String failed(HttpURLConnection h, String what) {
+        final String at = h.getURL().getHost();  // after a redirect that of the file, which a filter may block on its own
+        why = what + ", " + (at.equals("github.com") || at.endsWith(".githubusercontent.com") ? at : "not GitHub");
+        return null;
     }
 
     /** What the last tap on "업데이트 확인" found: "" before the first, "same", "newer" or "offline". */
@@ -114,7 +131,14 @@ public class Update extends JobService {
         }
         final Context app = c.getApplicationContext();
         new Thread(() -> {
-            final String v = new Check().fetch();
+            why = "";
+            String got = new Check().fetch(5000);
+            if (got == null) {
+                android.os.SystemClock.sleep(1000);
+                got = new Check().fetch(10000);
+            }
+            if (got != null) why = "";
+            final String v = got;
             app.getMainExecutor().execute(() -> {
                 checking = false;
                 if (v == null) checked = "offline";

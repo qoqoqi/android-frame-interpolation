@@ -44,6 +44,11 @@ def version(s):
     return tuple(int(n) for n in re.findall(r'\d+', s))
 
 
+def age(a):
+    """The app, and the engine in it: a fix may come with either."""
+    return version(a.app), a.engine
+
+
 class Answer:
     def __init__(self, row):
         self.row, d = row, unpack(row[DIAG])
@@ -51,6 +56,7 @@ class Answer:
         app, device, android = find(r'^프레임 보간 (?:베타 )?(\d[\d.]*)', d), find(r'^기기: (.+?) \((.*)\)$', d), find(r'^Android ([\w.]+)', d)
         self.known = bool(app and device and android)
         self.app, self.device, self.chip, self.android = (app[0], plain(device[0]), plain(device[1]), android[0]) if self.known else ('', plain(row[DEVICE]) or '모름', '', '')
+        self.engine = int((find(r'^엔진 번호: (\d{1,6})', d) or find(r'엔진 (\d{1,6})', row[DEVICE]) or [0])[0])  # 0: before 0.24, which had none
         self.beta = bool(find(r'^프레임 보간 (베타|AYN) ', d))  # an app of its own with its own numbers: says nothing about the ordinary one
         self.seconds = self.fps = None
         if m := find(r'^(?:지금|지난) 보간: (\d+)분 (\d+)초.*평균 (\d+) → (\d+)fps(?:.*쉰 시간 (\d+)초)?', d):  # app/src/Session.java
@@ -64,7 +70,7 @@ class Answer:
         r = self.row
         numbers = '숫자 없음' if not self.fps else f'{self.fps[0]:.0f} → {self.fps[1]:.0f}fps' + (f', {self.seconds // 60}분 {self.seconds % 60}초' if self.seconds is not None else ', 5초')
         said = ' / '.join(re.sub(r'\s+', ' ', x)[:300] for x in (r[WHAT], r[GAME], r[LONG], r[MORE]) if x)
-        return f'  - {r[RESULT]} · 앱 {"베타 " * self.beta}{self.app or "?"} · Android {self.android or "?"} · {numbers} · 공개 {"가능" if self.public else "안 함"}' + (f'\n    {said}' if said else '')
+        return f'  - {r[RESULT]} · 앱 {"베타 " * self.beta}{self.app or "?"}{f" 엔진 {self.engine}" if self.engine else ""} · Android {self.android or "?"} · {numbers} · 공개 {"가능" if self.public else "안 함"}' + (f'\n    {said}' if said else '')
 
 
 def installations(answers):
@@ -79,7 +85,7 @@ def judge(answers):
     """The word for a device, and the answers that speak for it."""
     works = [a for a in answers if a.good and a.proven and a.known]
     bad = [a for a in answers if not a.good and not a.beta]
-    if works and any(not b.app or version(b.app) >= min(version(a.app) for a in works) for b in bad):
+    if works and any(not b.app or age(b) >= min(age(a) for a in works) for b in bad):
         return '엇갈림', works
     if works:
         return ('사용자 확인' if installations(works) >= 2 else '제보 1건'), works
@@ -87,7 +93,7 @@ def judge(answers):
 
 
 def line(works):
-    newest = max(works, key=lambda a: version(a.app))
+    newest = max(works, key=age)
     return f'| {newest.device} | {newest.chip or "모름"} | {", ".join(sorted({a.android for a in works}, key=version))} | {newest.app} | {installations(works)} |'
 
 
