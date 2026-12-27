@@ -57,5 +57,5 @@ if __name__ == '__main__':  # tools/test.sh
         assert java(kind) != java() and int(number(kind)[0]) > 0
         if kind != 'beta':
             log = (here.parent / f'CHANGELOG-{kind.upper()}.md').read_text('utf-8')
-            assert re.search(r'^## (\S+) ', log, re.M)[1] == number(kind)[1], f'app/{kind}.txt and CHANGELOG-{kind.upper()}.md'
+            assert re.search(r'^## (\d\S*) ', log, re.M)[1] == number(kind)[1], f'app/{kind}.txt and CHANGELOG-{kind.upper()}.md'
         print(kind, *number(kind), 'ok')

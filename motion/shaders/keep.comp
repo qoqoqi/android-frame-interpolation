@@ -1,4 +1,6 @@
 // History for the next frame pair. T0 final field; i[0] = grid w, h;  f[0].z = S
+// A vector further than f[0].x from those beside it (mean of the four, 16 at most each) is not remembered. After something
+// appeared at once they point anywhere, and the pairs after it would go on from there
 // xy = vector at this position, zw = vector of the block that will have moved here (full step = 2 v)
 layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
 void main() {
@@ -6,5 +8,12 @@ void main() {
     if (any(greaterThanEqual(g, pc.i[0].xy))) return;
     vec2 v = texelFetch(T0, g, 0).xy, c = (vec2(g) + 0.5) * pc.f[0].z;
     ivec2 p = clamp(ivec2((c - 2.0 * v) / pc.f[0].z), ivec2(0), pc.i[0].xy - 1);
-    imageStore(O0, g, vec4(v, texelFetch(T0, p, 0).xy));
+    vec4 kept = vec4(v, texelFetch(T0, p, 0).xy);
+    float apart = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 n = ivec2(k < 2 ? 2 * k - 1 : 0, k < 2 ? 0 : 2 * k - 5);
+        apart += min(length(texelFetch(T0, clamp(g + n, ivec2(0), pc.i[0].xy - 1), 0).xy - v), 16.0) * 0.25;
+    }
+    if (apart > pc.f[0].x) kept = vec4(0.0);
+    imageStore(O0, g, kept);
 }

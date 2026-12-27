@@ -11,8 +11,8 @@ import java.util.List;
  * compares the two byte by byte (../test/PlanTest.java).
  */
 final class Plan {
-    private static final String[] KERNELS = {"look", "half", "pack3", "search4", "search4p", "median", "cut", "pick1", "pick", "fixed", "mix", "mid", "keep"};
-    private static final int LOOK = 0, HALF = 1, PACK3 = 2, SEARCH4 = 3, SEARCH = 4, MEDIAN = 5, CUT = 6, PICK1 = 7, PICK = 8, FIXED = 9, MIX = 10, MID = 11, KEEP = 12;
+    private static final String[] KERNELS = {"look", "half", "pack3", "search4", "search4p", "median", "cut", "pick1", "pick", "fixed", "mix", "mid", "keep", "near"};
+    private static final int LOOK = 0, HALF = 1, PACK3 = 2, SEARCH4 = 3, SEARCH = 4, MEDIAN = 5, CUT = 6, PICK1 = 7, PICK = 8, FIXED = 9, MIX = 10, MID = 11, KEEP = 12, NEAR = 13;
     private static final int RGBA8 = 0, R16F = 1, RGBA16F = 2, LEVELS = 4, OP = 44;
 
     private final List<int[]> images = new ArrayList<>(), ops = new ArrayList<>();
@@ -110,16 +110,18 @@ final class Plan {
         final int[] cells = new int[5], jump = {8, 4, 2, 1};
         for (int k = 0; k < cells.length; ++k) cells[k] = image(RGBA16F, cw, ch);
         final int calm = image(RGBA16F, cw, ch), still = image(RGBA16F, cw, ch), how = image(RGBA8, cw, ch), last = cells[4];  // last: still that of the pair before when PICK1 reads it
-        run(PICK1, cw, ch, new int[]{look[0], look[1], v, last}, cells[0], true, new int[]{cw, ch, aw, ah, gw[0], gh[0]}, 4, 8, 2, .001);
+        run(PICK1, cw, ch, new int[]{look[0], look[1], v, last}, cells[0], true, new int[]{cw, ch, aw, ah, gw[0], gh[0]}, 4, 8, 2, .001, .5);
         for (int k = 0; k < jump.length; ++k) {
             if (jump[k] == 1) run(MEDIAN, cw, ch, new int[]{cells[k]}, calm, true, new int[]{cw, ch});
             run(PICK, cw, ch, new int[]{look[0], look[1], jump[k] == 1 ? calm : cells[k]}, cells[k + 1], true, new int[]{cw, ch, aw, ah, cw, ch, jump[k]}, 4, 4, 1, .002, .03);
         }
         run(FIXED, cw, ch, new int[]{look[0], look[1], last}, still, true, new int[]{cw, ch, aw, ah, 2}, 4, .03, .25, .45, .4, 1, 2.5, .3);
         run(MIX, cw, ch, new int[]{last, still, cut}, how, true, new int[]{cw, ch}, 4, .4, .4, 1e-3);
-        run(MID, W, H, new int[]{a, b, last, how}, out, true, new int[]{W, H}, aw / (4. * cw), ah / (4. * ch), 1. / aw, 1. / ah, .5);
+        final int near = image(RGBA16F, cw, ch);
+        run(NEAR, cw, ch, new int[]{look[0], look[1], last}, near, true, new int[]{cw, ch, aw, ah});
+        run(MID, W, H, new int[]{a, b, near, how}, out, true, new int[]{W, H}, aw / (4. * cw), ah / (4. * ch), 1. / aw, 1. / ah, .5, .05);
         mark("synthesis");
-        run(KEEP, gw[0], gh[0], new int[]{v}, history, true, new int[]{gw[0], gh[0]}, 0, 0, 4);
+        run(KEEP, gw[0], gh[0], new int[]{v}, history, true, new int[]{gw[0], gh[0]}, 2, 0, 4);
         mark("history");
         return bytes(W, H);
     }

@@ -8,21 +8,27 @@ An app that makes new frames between the frames on the screen of an Android devi
 
 ![First page of the app](app/guide/app.png)
 
-This is one person's project. The current version is **0.24**. It may not work on every device.
+This is one person's project. The current version is **0.24**, and the newest engine for it is **2**. It may not work on every device.
 
 The app and the installer are in English unless the system is set to Korean. The manual and most documents are in Korean. If this page and the [Korean README](README.md) differ, the Korean one is newer.
 
 > [!IMPORTANT]
 > **If you try it, please tell me how it went.** I only have four devices to test on. In the app, open **About** → **Send without signing in**, or use the [form](<https://docs.google.com/forms/d/e/1FAIpQLSfeIXsDC8ASa5yOdLksh405l2qR5708f8IS955q8WLQNR0YjQ/viewform>). The form is in Korean, but you can answer in English. A simple "it works" helps a lot.
 
-## What changed in 0.24
-Since 0.24 the **app** and the **engine** are separate. The app connects to the device and shows the settings. Everything that interpolates, and every feature, is in one engine file (`frame-interpolation.dll`).
+## Recent changes
+### Engine 2 (2026-12-27)
+In 0.24, press **Check for updates**. The app is not installed again.
 
-- **Lighter updates.** When quality or features change, only the engine is downloaded. There is no install window, and you can go back if you do not like it.
+- **Fewer dark spots.** They used to flicker behind smoke and fire in 30 fps games.
+- **Logos or parts of the screen that appear at once or fade** no longer break up into black.
+- **No more black screen in a browser's secret mode.** Such windows are not interpolated and are shown as they are. This does not work on Android 13.
+
+### App 0.24 (2026-12-26)
+- **The app and the engine are separate.** The app connects to the device and shows the settings. Everything that interpolates, and every feature, is in one engine file (`frame-interpolation.dll`). When quality or features change, only the engine is downloaded, and you can go back if you do not like it.
 - **One way of interpolating.** The new method from the Lab is now the only one, so there is less to choose.
 - **Engines of your own.** Change the source, build just the engine and put it in.
 
-An engine is already inside the app. **You do not need to download the DLL separately.** The settings that are gone and all details are in the [changes](CHANGELOG.md) (Korean).
+An engine is already inside the app. **You do not need to download the DLL separately.** All details are in the [changes](CHANGELOG.md) (Korean).
 
 ## Install
 > **AYN and Retroid devices:** there is a [separate edition, 0.3](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.3-ayn), that connects with one button, without a PC or registration. It is still a trial. The ordinary app below works on them too.
@@ -57,7 +63,8 @@ You can also use it without registering. Then you have to plug in USB and press 
 ### Updating
 | You have | What to do |
 |---|---|
-| 0.18 or newer | **Check for updates** → **Update now** in the app. Settings and registration are kept. |
+| 0.24 | **Check for updates** in the app offers the new engine. There is no install window. |
+| 0.18 to 0.23 | **Check for updates** → **Update now** in the app. Settings and registration are kept. Check once more afterwards to get the new engine. |
 | 0.17 or older | Download the new `zip` and press **Install** in its installer. Older installers cannot register. |
 | The beta app | 0.6 was the last beta. Install the ordinary app and remove the beta. Settings and registration do not carry over. |
 
@@ -77,17 +84,19 @@ Leave the settings as they are at first. These are the times to change something
 | The picture stutters now and then | Picture → **Stability** | A little more latency. |
 | You want a 30 fps game at 120 fps | Lab → **30 fps games to 120 fps** | Controls respond about 8 ms later. |
 | The device gets too hot | Home → **Keep 120 Hz** off | Lets the system go down to 60 Hz when hot. 60 fps games are not interpolated meanwhile. |
+| No interpolation in secret mode | Nothing | Windows that may not be captured cannot be interpolated, so they are shown as they are. On Android 13 they may be black: use an ordinary tab or turn interpolation off. |
 | The wallpaper is black after a game | Picture → **Hide the gesture bar** off | Reported now and then on the AYN Odin3 (#30). |
 
 ## Good to know
 - **It adds latency.** The app has to wait for the next frame, so the picture is about 30 to 40 ms late (measured with 0.17 on the Duo, 60→120 fps). It does not suit fighting or rhythm games.
-- **Some things smear or break up:** the edges of fast objects, very thin objects, and the same pattern repeating closely, such as wire mesh or tiles.
+- **Some things smear or break up:** the edges of fast objects, very thin objects, and the same pattern repeating closely, such as wire mesh or tiles. In 30 fps games the picture may look warped when the camera turns very fast.
+- **It helps less when a game uses nearly all of the GPU.** In a test with the GPU at 90 % and an uneven frame rate, the result was at times slower than the source. Turn on **Reduced size** or lower the graphics settings of the game.
 - **Battery use and heat may go up.** How much has not been measured.
 - **Better not use it in online games.** Depending on their rules you could be penalised.
 - Some banking apps and games may refuse to run while USB debugging is on.
 
 ## Devices tested
-Checked on 2026-12-26 while making 0.24. **This was done with moving test pictures and YouTube. Real games and long runs have not been checked yet.**
+Checked on 2026-12-26 while making 0.24. **This was done with moving test pictures and YouTube. Real games have not been checked enough yet.**
 
 | Device | Android | 60→120 fps | 30→60 fps |
 |---|---|---|---|
@@ -96,7 +105,12 @@ Checked on 2026-12-26 while making 0.24. **This was done with moving test pictur
 | AYN Odin3 | 15 | works | works |
 | Lenovo tablet TB324ZC | 16 | works | works |
 
-The Odin3 result comes from a test edition for AYN and Retroid, built from the same engine source. All four are Snapdragon (Adreno) devices. GPUs of other makers have not been tested. Devices confirmed by users are listed in the [Korean README](README.md#사용자가-확인한-기기).
+The Odin3 result comes from a test edition for AYN and Retroid, built from the same engine source.
+
+- **Engine 2** was checked on the Duo with a test clip (30→60 fps), and the logo fix on the Odin3 with the opening of a 30 fps game, in the edition for AYN and Retroid. It has not been checked on the Nova and the tablet.
+- **Long use:** two hours on the Nova with test pictures, with version 0.2 of that edition. It did not stop, and memory use did not keep growing.
+
+All four are Snapdragon (Adreno) devices. GPUs of other makers have not been tested. Devices confirmed by users are listed in the [Korean README](README.md#사용자가-확인한-기기).
 
 ## The engine and the DLL
 You normally do not need to know this.
