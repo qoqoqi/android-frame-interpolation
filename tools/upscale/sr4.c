@@ -140,6 +140,10 @@ static void score_reference(int frame) {
 #include "sr4_vk.h"
 #endif
 
+#ifndef SR_SINK
+#define SR_SINK(data) ((void)0)
+#endif
+
 int main(int argc, char **argv) {
     if (argc != 4) return fprintf(stderr,"sr4 model.bin input.rgb output.rgb\n"), 2;
     int paired = !strcmp(argv[2],"-") && !strcmp(argv[3],"paired");
@@ -242,6 +246,7 @@ int main(int argc, char **argv) {
                 t[0]=b-a; t[1]=c-b; t[2]=d-c; t[3]=d-a;
             }
         }
+        if(timing) printf("gpu,%d,%.3f,%.6f,%.6f\n",index,ms(),gpuMs[0],gpuMs[1]);
         double *v=times[1];
         printf("%d,%.6f,%.6f,%.6f,%.6f\n",index,v[0],v[1],v[2],v[3]);
         if (compare) {
@@ -270,6 +275,7 @@ int main(int argc, char **argv) {
         if (!live) {
             if (fwrite(rendered,1,sizeof result,output)!=sizeof result) return 2;
         } else {
+            SR_SINK(rendered);
             unsigned sum=0;
             for (int i=0; i<48*N; i+=47) sum+=rendered[i];
             printf("sample,%d,%u\n",index,sum);

@@ -44,6 +44,9 @@ static VkPipelineLayout pipelineLayout;
 static VkDescriptorPool descriptors;
 static VkDescriptorSet set;
 static VkFence fence;
+static VkQueryPool timing;
+static uint64_t timestampMask;
+static double tickMs, gpuMs[2];
 static Storage storage[4];
 
 static uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags required) {
@@ -168,7 +171,12 @@ static void record(int post, const char *path) {
     transfer(cb, 1 + post, 1);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines[post]);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, 1, &set, 0, NULL);
+    if (timing) {
+        vkCmdResetQueryPool(cb,timing,0,2);
+        vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timing,0);
+    }
     vkCmdDispatch(cb, post ? (W + 7) / 8 : (N + 255) / 256, post ? (HEIGHT + 7) / 8 : 1, 1);
+    if (timing) vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timing,1);
     transfer(cb, 1 + post, 0);
     if (post) {
         VkMemoryBarrier host = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -187,6 +195,11 @@ static void submit_wait(int post) {
     VK(vkResetFences(device, 1, &fence));
     VK(vkQueueSubmit(queue, 1, &info, fence));
     VK(vkWaitForFences(device, 1, &fence, VK_TRUE, 5000000000ULL));
+    if (timing) {
+        uint64_t stamp[2];
+        VK(vkGetQueryPoolResults(device,timing,0,2,sizeof stamp,stamp,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
+        gpuMs[post]=((stamp[1]-stamp[0]) & timestampMask)*tickMs;
+    }
 }
 
 static void vk_setup(const Table *api, H context, Tensor *in, Tensor *out) {
@@ -205,6 +218,10 @@ static void vk_setup(const Table *api, H context, Tensor *in, Tensor *out) {
     for (family = 0; family < count; ++family)
         if (families[family].queueFlags & VK_QUEUE_COMPUTE_BIT)
             break;
+    if (getenv("SR_TIMING")) {
+        CHECK(family<count && families[family].timestampValidBits>0);
+        timestampMask=UINT64_MAX >> (64-families[family].timestampValidBits);
+    }
     free(families);
     CHECK(family < count);
     float priority = 1;
@@ -221,6 +238,14 @@ static void vk_setup(const Table *api, H context, Tensor *in, Tensor *out) {
                              .ppEnabledExtensionNames = extensions};
     VK(vkCreateDevice(physical, &dc, NULL, &device));
     vkGetDeviceQueue(device, family, 0, &queue);
+    if (getenv("SR_TIMING")) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(physical,&props);
+        tickMs=props.limits.timestampPeriod/1e6;
+        VkQueryPoolCreateInfo qp={.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+            .queryType=VK_QUERY_TYPE_TIMESTAMP,.queryCount=2};
+        VK(vkCreateQueryPool(device,&qp,NULL,&timing));
+    }
     VkDescriptorSetLayoutBinding bindings[4];
     for (int i = 0; i < 4; i++)
         bindings[i] = (VkDescriptorSetLayoutBinding){i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
@@ -270,6 +295,7 @@ static void vk_setup(const Table *api, H context, Tensor *in, Tensor *out) {
 }
 
 static void vk_close(const Table *api) {
+    vkDestroyQueryPool(device,timing,NULL);
     vkDestroyFence(device, fence, NULL);
     vkDestroyCommandPool(device, pool, NULL);
     for (int i = 0; i < 2; i++)
