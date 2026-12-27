@@ -19,6 +19,7 @@ final class Lang {
             {"화면 정보를 읽지 못했습니다: ", "Could not read the display information: "},
             {"시작하지 못했습니다: ", "Could not start: "},
             {"보간이 계속 멈춰 중단했습니다: ", "Interpolation kept stopping, so it was turned off: "},
+            {"이 기기의 GPU에 보간에 필요한 기능이 없어 쓸 수 없습니다: ", "The GPU of this device lacks something interpolation needs, so it cannot be used: "},
             {"보간이 멈춰 다시 시작합니다: ", "Interpolation stopped and is starting again: "},
             {" (종료 코드 ", " (exit code "},
             {"연결 프로그램 종료 (무선 디버깅을 끈 직후)", "helper ended (right after wireless debugging was turned off)"},

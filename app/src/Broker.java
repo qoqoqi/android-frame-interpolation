@@ -741,7 +741,8 @@ public class Broker extends Binder {
             System.out.println(message);
             return;
         }
-        message = (gaveUp ? "보간이 계속 멈춰 중단했습니다: " : "보간이 멈춰 다시 시작합니다: ") + why;
+        final boolean lacking = why.startsWith("missing feature") || why.startsWith("missing device extension");  // engine.hpp: no try will change that
+        message = (gaveUp ? lacking ? "이 기기의 GPU에 보간에 필요한 기능이 없어 쓸 수 없습니다: " : "보간이 계속 멈춰 중단했습니다: " : "보간이 멈춰 다시 시작합니다: ") + why;
         System.out.println(message);
     }
 

@@ -8,7 +8,7 @@ An app that makes new frames between the frames on the screen of an Android devi
 
 ![First page of the app](app/guide/app.png)
 
-This is one person's project. The current version is **0.24**, and the newest engine for it is **2**. It may not work on every device.
+This is one person's project. The current version is **0.25**, with engine **2** in it. It may not work on every device.
 
 The app and the installer are in English unless the system is set to Korean. The manual and most documents are in Korean. If this page and the [Korean README](README.md) differ, the Korean one is newer.
 
@@ -16,8 +16,12 @@ The app and the installer are in English unless the system is set to Korean. The
 > **If you try it, please tell me how it went.** I only have four devices to test on. In the app, open **About** → **Send without signing in**, or use the [form](<https://docs.google.com/forms/d/e/1FAIpQLSfeIXsDC8ASa5yOdLksh405l2qR5708f8IS955q8WLQNR0YjQ/viewform>). The form is in Korean, but you can answer in English. A simple "it works" helps a lot.
 
 ## Recent changes
+### App 0.25 (2026-12-27)
+- **Check for updates** failed now and then. It now tries once more by itself when there is no answer, and says why if that fails, too.
+- Feedback now also says **which engine** you use.
+
 ### Engine 2 (2026-12-27)
-In 0.24, press **Check for updates**. The app is not installed again.
+It is inside 0.25. In 0.24, press **Check for updates**; the app is not installed again.
 
 - **Fewer dark spots.** They used to flicker behind smoke and fire in 30 fps games.
 - **Logos or parts of the screen that appear at once or fade** no longer break up into black.
@@ -31,7 +35,7 @@ In 0.24, press **Check for updates**. The app is not installed again.
 An engine is already inside the app. **You do not need to download the DLL separately.** All details are in the [changes](CHANGELOG.md) (Korean).
 
 ## Install
-> **AYN and Retroid devices:** there is a [separate edition, 0.3](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.3-ayn), that connects with one button, without a PC or registration. It is still a trial. The ordinary app below works on them too.
+> **AYN and Retroid devices:** there is a [separate edition, 0.4](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.4-ayn), that connects with one button, without a PC or registration. It is still a trial. The ordinary app below works on them too.
 
 ### What you need
 - A 64-bit ARM device with Android 12 or newer
@@ -63,8 +67,7 @@ You can also use it without registering. Then you have to plug in USB and press 
 ### Updating
 | You have | What to do |
 |---|---|
-| 0.24 | **Check for updates** in the app offers the new engine. There is no install window. |
-| 0.18 to 0.23 | **Check for updates** → **Update now** in the app. Settings and registration are kept. Check once more afterwards to get the new engine. |
+| 0.18 to 0.24 | **Check for updates** → **Update now** in the app. Settings and registration are kept. If 0.24 says "Could not check", press it once or twice more. |
 | 0.17 or older | Download the new `zip` and press **Install** in its installer. Older installers cannot register. |
 | The beta app | 0.6 was the last beta. Install the ordinary app and remove the beta. Settings and registration do not carry over. |
 
@@ -107,7 +110,7 @@ Checked on 2026-12-26 while making 0.24. **This was done with moving test pictur
 
 The Odin3 result comes from a test edition for AYN and Retroid, built from the same engine source.
 
-- **Engine 2** was checked on the Duo with a test clip (30→60 fps), and the logo fix on the Odin3 with the opening of a 30 fps game, in the edition for AYN and Retroid. It has not been checked on the Nova and the tablet.
+- **Engine 2** was checked on the Duo with a test clip (30→60 fps), and the logo fix on the Odin3 with the opening of a 30 fps game, in the edition for AYN and Retroid. On the Lenovo tablet it was downloaded as an update and started; it has not been checked on the Nova.
 - **Long use:** two hours on the Nova with test pictures, with version 0.2 of that edition. It did not stop, and memory use did not keep growing.
 
 All four are Snapdragon (Adreno) devices. GPUs of other makers have not been tested. Devices confirmed by users are listed in the [Korean README](README.md#사용자가-확인한-기기).

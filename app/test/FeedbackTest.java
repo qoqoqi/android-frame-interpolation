@@ -27,6 +27,8 @@ public class FeedbackTest {
         check(b.length() <= Feedback.LONGEST, "length " + b.length());
         check(out.startsWith(head + "(앞부분 생략)\n") && out.endsWith(newest), "the oldest lines go first");
         check(b.matches("[A-Za-z0-9:/?&=._%+*-]+"), "nothing left to escape");
+        check(Feedback.engine(2, "0.24-e2", false, false).equals("엔진 2") && Feedback.engine(3, "x", false, true).equals("엔진 3 (시험판 x)")
+                && Feedback.engine(3, "x", true, true).equals("엔진 3 (직접 만든 것 x)"), "engine");
         System.out.println("feedback address ok");
     }
 
