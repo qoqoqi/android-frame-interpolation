@@ -21,8 +21,10 @@ PAIRS = 4
 SIZES = (1280, 720), (1207, 543)  # the second divides by nothing: grids and pictures must still line up
 SCENES = {SIZES[0]: ('pan', 'objects', 'zoom', 'panel'), SIZES[1]: ('pan', 'panel')}
 # Mean differences from the truth, in the order of SCENES; the last one is of the fixed panel alone.
+# objects was 0.357 until near.comp: where the discs cover and uncover the random patches, what is unlike all near by is pulled to the mean of
+# both pictures. On footage of games the same rule scores equal or better and takes away 13 to 93 % of the dark spots (docs/QUALITY_SEARCH.md).
 MEASURED = {
-    (1280, 720): [0.349, 0.357, 0.614, 0.386, 0.041],
+    (1280, 720): [0.349, 0.448, 0.614, 0.386, 0.041],
     (1207, 543): [0.387, 0.388, 0.012],
 }
 
