@@ -1,0 +1,16 @@
+package,version,logical,main_buffer_wh,secondary_wh,mirror_wh,frames,green_range,condition
+org.skull.rf,1.0.170,1920x1080,240x426,320x240,1280x720,5,231,default
+org.skull.rf,1.0.170,1920x1080,240x426,320x240,426x240,5,227,default
+org.skull.rf,1.0.170,1920x1080,240x426,320x240,960x540,5,230,default
+org.skull.rf,1.0.170,1920x1080,240x426,320x240,426x240,5,227,default
+org.skull.melonds,1.0.81,1920x1080,1920x1080,1280x960,1280x720,5,252,default
+org.skull.melonds,1.0.81,1920x1080,1920x1080,1280x960,960x540,5,252,default
+org.skull.melonds,1.0.81,1280x720,1280x720,1280x960,1280x720,5,232,before_resume
+org.skull.melonds,1.0.81,1280x720,1280x720,1280x960,1280x720,5,232,before_resume
+org.skull.melonds,1.0.81,960x540,960x540,1280x960,960x540,5,208,before_launch
+org.skull.melonds,1.0.81,960x540,960x540,1280x960,960x540,5,152,before_launch
+me.magnum.melonds,2.0.1 GH,1920x1080,1080x1920,1280x960,1280x720,5,255,default
+me.magnum.melonds,2.0.1 GH,1920x1080,1080x1920,1280x960,960x540,5,121,default
+me.magnum.melonds,2.0.1 GH,1280x720,720x1280,1280x960,1280x720,5,250,while_running
+me.magnum.melonds,2.0.1 GH,960x540,540x960,1280x960,960x540,5,125,while_running
+me.magnum.melonds,2.0.1 GH,1920x1080,1080x1920,1280x960,1920x1080,5,114,restored
