@@ -20,10 +20,17 @@ public final class GameMirror {
         if (Live.apps == null) throw new IllegalStateException("No app container");
         int frames = 0, peak = 0;
         long previous = -1;
+        boolean paired = args.length == 2 && "paired".equals(args[1]);
+        boolean sr = paired || (args.length == 2 && "sr4".equals(args[1]));
+        if (sr && Live.H != (paired ? 960 : 240)) throw new IllegalArgumentException("Unexpected input height");
+        byte[] rgb = sr ? new byte[(paired ? 1704*960 : 426*240)*3] : null;
+        int limit = paired ? 24 : sr ? 120 : 5;
+        Process child = sr ? new ProcessBuilder("./sr4", "sr4.bin", "-", paired ? "paired" : "-")
+            .redirectOutput(ProcessBuilder.Redirect.INHERIT).redirectError(ProcessBuilder.Redirect.INHERIT).start() : null;
         try (ImageReader reader = ImageReader.newInstance(Live.W, Live.H, PixelFormat.RGBA_8888, 3)) {
             Live.mirror(reader.getSurface());
-            for (int i = 0; i < 80 && frames < 5; ++i) {
-                Thread.sleep(20);
+            for (int i = 0; i < limit*4+60 && frames < limit; ++i) {
+                Thread.sleep(sr ? 4 : 20);
                 try (Image image = reader.acquireLatestImage()) {
                     if (image == null || image.getTimestamp() == previous) continue;
                     previous = image.getTimestamp();
@@ -38,6 +45,16 @@ public final class GameMirror {
                             max = Math.max(green, max);
                         }
                     peak = Math.max(peak, max-min);
+                    if (sr) {
+                        if (max-min < 10) continue;
+                        int dst = 0;
+                        for (int y = 0; y < Live.H; ++y)
+                            for (int x = paired ? 1 : 0; x < Live.W-(paired ? 1 : 0); ++x) {
+                                int pos = y*plane.getRowStride()+x*plane.getPixelStride();
+                                for (int channel = 0; channel < 3; ++channel) rgb[dst++] = b.get(pos+channel);
+                            }
+                        child.getOutputStream().write(rgb);
+                    }
                     frames++;
                 }
             }
@@ -46,9 +63,13 @@ public final class GameMirror {
                 ? "destroyDisplay" : "destroyVirtualDisplay", android.os.IBinder.class).invoke(null, Live.token);
             if (Live.vd != null) Live.vd.release();
             Live.apps.release();
+            if (sr) {
+                child.getOutputStream().close();
+                if (child.waitFor() != 0) throw new IllegalStateException("HTP replay failed");
+            }
         }
         System.out.println("MIRROR " + Live.screenW + "x" + Live.screenH + " " + Live.W + "x" + Live.H
             + " " + frames + " " + peak);
-        System.exit(frames > 0 ? 0 : 1);
+        System.exit(frames == limit ? 0 : 1);
     }
 }
