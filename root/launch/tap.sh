@@ -23,7 +23,7 @@ case "$1" in
 on)
     install "$2" || { say "failed: files"; exit 1; }
     : > $D/keep
-    rm -f $D/fails
+    rm -f $D/fails $D/ended
     loaded && { say ready; exit 0; }
     mkdir $D/try-$(cat /proc/sys/kernel/random/boot_id) 2>/dev/null  # the restart says "boot done" again: not for boot.sh
     say loading
