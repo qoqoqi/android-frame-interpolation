@@ -23,7 +23,7 @@
 엔진은 앱 안에 이미 들어 있습니다. **DLL을 따로 받을 필요는 없습니다.** 없어진 설정과 자세한 내용은 [변경 내역](CHANGELOG.md)에 있습니다.
 
 ## 설치
-> **AYN·레트로이드 기기:** PC와 등록 없이 버튼 한 번으로 연결되는 [전용판 0.1](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.1-ayn)이 따로 있습니다. 아직 시험 단계입니다. 아래의 정식 앱도 그대로 쓸 수 있습니다.
+> **AYN·레트로이드 기기:** PC와 등록 없이 버튼 한 번으로 연결되는 [전용판 0.3](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.3-ayn)이 따로 있습니다. 아직 시험 단계입니다. 아래의 정식 앱도 그대로 쓸 수 있습니다.
 
 ### 필요한 것
 - Android 12 이상, 64비트 ARM 기기
@@ -73,6 +73,7 @@
 | 이럴 때 | 바꿀 것 | 알아 둘 점 |
 |---|---|---|
 | 조작이 늦게 느껴짐 | 화질 → **저지연 모드** | 120Hz 화면의 60fps 게임에만 효과가 있습니다. 가끔 덜 부드러울 수 있습니다. |
+| 비밀 모드에서 보간이 안 됨 | 없음 | 캡처가 금지된 창은 보간할 수 없어 원래 화면을 그대로 보여 줍니다. Android 13에서는 검게 보일 수 있으니 일반 탭을 쓰거나 보간을 끄세요. |
 | 프레임이 두 배로 늘지 않음 | 화질 → **해상도 줄여 처리** | 화면이 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. |
 | 화면이 가끔 걸림 | 화질 → **안정 우선** | 지연이 조금 늘어납니다. |
 | 30fps 게임을 120fps로 보고 싶음 | 실험실 → **30fps 게임을 120fps로** | 조작 반응이 약 8ms 늦어집니다. |
@@ -157,4 +158,4 @@ GitHub 이슈는 누구나 볼 수 있으니 올리기 전에 내용을 확인�
 *The overall structure of the engine is informed by MAKO FG: its public documents, and the names and call order of functions and stages seen by decompiling its closed runtime. The code and shaders here are newly written; no code, shaders or models of MAKO or other products are included. Not affiliated with or endorsed by its author.*
 
 ## 라이선스
-[GPL-3.0-or-later](LICENSE)에 [출처 표시 예외](LICENSE-EXCEPTION.md)를 더했습니다. 마음대로 고쳐 쓰고 커스텀 롬에도 넣을 수 있습니다. **출처와 고쳤다는 사실만 밝히면** 소스는 공개하지 않아도 됩니다(예외에서 빠지는 파일 두 개는 그 문서에 있습니다). 함께 쓰는 다른 소프트웨어는 [THIRD_PARTY.md](THIRD_PARTY.md)에 있습니다.
+[GPL-3.0-or-later](LICENSE)에 [출처 표시 예외](LICENSE-EXCEPTION.md)를 더했습니다. 마음대로 고쳐 쓰고 커스텀 롬에도 넣을 수 있습니다. **출처와 고쳤다는 사실만 밝히면** 소스는 공개하지 않아도 됩니다. 함께 쓰는 다른 소프트웨어는 [THIRD_PARTY.md](THIRD_PARTY.md)에 있습니다.

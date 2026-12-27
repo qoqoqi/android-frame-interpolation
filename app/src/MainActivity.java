@@ -677,6 +677,35 @@ public class MainActivity extends Activity {
         Ui.button(this, in, t("GitHub에 알리기", "Report on GitHub"), false).setOnClickListener(v -> tell(true));
         Ui.button(this, in, t("진단 정보 복사", "Copy diagnostics"), false).setOnClickListener(v -> tell(false));
         Ui.note(this, in, t("세 버튼 모두 기기, 화면, 앱 설정, 연결 상태, 마지막 보간의 상태와 최근 오류 기록을 담습니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 게임 이름은 들어가지 않습니다.", "All three contain the device, screen, app settings, connection state, the state of the last interpolation and recent errors, written in Korean. They do not contain Wi-Fi names or addresses, serial numbers, screen content or game names."), 8);
+        credits(in);
+    }
+
+    /** What this app is built on, inside the app too: whoever only has the APK should not have to look for it on GitHub. */
+    private void credits(LinearLayout in) {
+        Ui.section(this, in, t("출처와 라이선스", "Credits and licenses"));
+        Ui.note(this, in, t("프레임 보간: qoqoqi\n소스가 공개된 앱입니다. 라이선스는 GPL-3.0-or-later이고, 출처를 밝히면 소스를 공개하지 않고도 쓸 수 있는 예외가 있습니다. 보증은 없습니다.", "Frame interpolation by qoqoqi\nThe source is open. The license is GPL-3.0-or-later, with an exception for use without publishing the source if you name where it comes from. There is no warranty."), 0);
+        Ui.note(this, in, t("보간 코드와 셰이더는 직접 만들었습니다. 엔진의 큰 구조는 MAKO FG의 공개 문서와, 소스가 공개되지 않은 프로그램을 디컴파일해 본 함수와 단계의 이름, 호출 순서를 참고했습니다. 엔진 DLL의 번호와 연결 방식은 lsfg-vk Android(MIT)를 바탕으로 맞췄습니다. 두 프로젝트와 LSFG의 셰이더는 들어 있지 않습니다.", "The interpolation code and shaders are our own. The overall structure of the engine is informed by MAKO FG: its public documents, and the names and call order of functions and stages seen by decompiling its closed runtime. The numbers and bindings in the engine DLL follow lsfg-vk for Android (MIT). No shaders of either project, or of LSFG, are included."), 8);
+        Ui.button(this, in, t("전문 보기", "Read the full texts"), false).setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(t("출처와 라이선스", "Credits and licenses"))
+                .setItems(new String[]{t("출처 표시 예외", "Attribution exception"), t("함께 쓰는 소프트웨어", "Third-party software (in Korean)"), "GPL-3.0"},
+                        (d, i) -> legal(new String[]{"LICENSE-EXCEPTION.md", "THIRD_PARTY.md", "LICENSE"}[i]))
+                .setNegativeButton(t("닫기", "Close"), null).show());
+        Ui.button(this, in, t("소스 보기", "Open the source"), false).setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/qoqoqi/android-frame-interpolation")));
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(this, t("브라우저가 없습니다.", "No browser found."), Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void legal(String name) {
+        String s;
+        try (java.io.InputStream f = getAssets().open("legal/" + name)) {
+            s = new String(f.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            s = t("읽지 못했습니다: ", "Could not read it: ") + e.getMessage();
+        }
+        new AlertDialog.Builder(this).setTitle(name).setMessage(s).setPositiveButton(t("닫기", "Close"), null).show();
     }
 
     /** Shows what would go into the feedback form, then opens it filled in. Google gets it when the form opens, so this asks first. */

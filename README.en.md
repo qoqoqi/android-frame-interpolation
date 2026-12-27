@@ -25,7 +25,7 @@ Since 0.24 the **app** and the **engine** are separate. The app connects to the 
 An engine is already inside the app. **You do not need to download the DLL separately.** The settings that are gone and all details are in the [changes](CHANGELOG.md) (Korean).
 
 ## Install
-> **AYN and Retroid devices:** there is a [separate edition, 0.1](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.1-ayn), that connects with one button, without a PC or registration. It is still a trial. The ordinary app below works on them too.
+> **AYN and Retroid devices:** there is a [separate edition, 0.3](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.3-ayn), that connects with one button, without a PC or registration. It is still a trial. The ordinary app below works on them too.
 
 ### What you need
 - A 64-bit ARM device with Android 12 or newer
@@ -148,4 +148,4 @@ The overall structure of the engine is informed by [MAKO FG](https://github.com/
 The code and shaders here are newly written. No code, shaders or models of MAKO or other frame generation products are included. This project is not affiliated with or endorsed by the author of MAKO.
 
 ## License
-[GPL-3.0-or-later](LICENSE) with an [attribution exception](LICENSE-EXCEPTION.md). You may change it freely and ship it in a custom ROM. **Credit the project and say that you changed it**, and you need not publish your source (two files are left out of this; the exception names them). Other software used here is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+[GPL-3.0-or-later](LICENSE) with an [attribution exception](LICENSE-EXCEPTION.md). You may change it freely and ship it in a custom ROM. **Credit the project and say that you changed it**, and you need not publish your source. Other software used here is listed in [THIRD_PARTY.md](THIRD_PARTY.md).
