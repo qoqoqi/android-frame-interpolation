@@ -24,7 +24,7 @@ static void init_taps(void) {
     }
 }
 
-static void restore(void) {
+static void restore(const uint8_t *inputRgb) {
     float32x4_t weights[4];
     for (int k=0; k<4; ++k) {
         weights[k]=(float32x4_t){taps[2][k], taps[3][k], taps[0][k], taps[1][k]};
@@ -35,7 +35,7 @@ static void restore(void) {
             float32x4x3_t pixel;
             for (int c=0; c<3; ++c) pixel.val[c]=vdupq_n_f32(0);
             for (int k=0; k<4; ++k) {
-                const uint8_t *src=rgb+3*(y*W+clamp(i-1+k,W-1));
+                const uint8_t *src=inputRgb+3*(y*W+clamp(i-1+k,W-1));
                 for (int c=0; c<3; ++c)
                     pixel.val[c]=vfmaq_n_f32(pixel.val[c],weights[k],src[c]);
             }
@@ -129,12 +129,16 @@ static void score_reference(int frame) {
     long htp=0, cubic=0;
     for (int i=0; i<48*N; ++i) htp+=abs(result[i]-reference[i]);
     memset(residual,128,sizeof residual);
-    restore();
+    restore(rgb);
     for (int i=0; i<48*N; ++i) cubic+=abs(result[i]-reference[i]);
     printf("paired,%d,%.6f,%.6f\n",frame,cubic/(48.*N),htp/(48.*N));
 }
 
 #define CALL(expr) do { Err err = (expr); if (err) { fprintf(stderr, "%s: %llu\n", #expr, (unsigned long long)err); return 1; } } while (0)
+
+#ifdef SR_VK
+#include "sr4_vk.h"
+#endif
 
 int main(int argc, char **argv) {
     if (argc != 4) return fprintf(stderr,"sr4 model.bin input.rgb output.rgb\n"), 2;
@@ -198,16 +202,59 @@ int main(int argc, char **argv) {
     prev.v.buf.data=residual;
     prev.v.buf.size=sizeof residual;
     init_taps();
+#ifdef SR_VK
+    Tensor sharedIn=in, sharedOut=prev;
+    vk_setup(q,context,&sharedIn,&sharedOut);
+    const int compare = getenv("SR_COMPARE") != NULL;
+    uint8_t *source=storage[0].addr, *rendered=storage[3].addr;
+#else
+    uint8_t *source=rgb, *rendered=result;
+#endif
     FILE *output = live ? stdout : fopen(argv[3],"wb");
     if (!output) return 2;
     puts("frame,prepare_ms,execute_ms,restore_ms,total_ms");
     int index=0;
     for (;;) {
         size_t bytes=paired ? sizeof reference : sizeof rgb;
-        size_t n=fread(paired ? reference : rgb,1,bytes,input);
+        size_t n=fread(paired ? reference : source,1,bytes,input);
         if (!n && feof(input)) break;
         if (n!=bytes) return 2;
-        if (paired) reduce_reference();
+        if (paired) {
+            reduce_reference();
+            if (source!=rgb) memcpy(source,rgb,sizeof rgb);
+        }
+#ifdef SR_VK
+        double times[2][4]={{0}};
+        for (int pass=0; pass<=compare; ++pass) {
+            int gpu = !compare || ((index+pass)%2==0);
+            for (int warm=index?0:10; warm>=0; --warm) {
+                double a=ms();
+                if (gpu) submit_wait(0);
+                else for (int j=0;j<N;++j)
+                    luma[j]=(77*source[3*j]+150*source[3*j+1]+29*source[3*j+2]+128)>>8;
+                double b=ms();
+                CALL(q->graphExecute(graph,gpu?&sharedIn:&in,1,gpu?&sharedOut:&prev,1,NULL,NULL));
+                double c=ms();
+                if (gpu) submit_wait(1);
+                else restore(source);
+                double d=ms();
+                double *t=times[gpu];
+                t[0]=b-a; t[1]=c-b; t[2]=d-c; t[3]=d-a;
+            }
+        }
+        double *v=times[1];
+        printf("%d,%.6f,%.6f,%.6f,%.6f\n",index,v[0],v[1],v[2],v[3]);
+        if (compare) {
+            double *t=times[0];
+            unsigned sum=0,peak=0;
+            for (int i=0;i<48*N;i++) {
+                unsigned err=abs(rendered[i]-result[i]);
+                sum+=err;
+                if(err>peak) peak=err;
+            }
+            printf("compare,%d,%.6f,%.6f,%.6f,%.6f,%u,%u\n",index,t[0],t[1],t[2],t[3],sum,peak);
+        }
+#else
         for (int warm=index?0:10; warm>=0; --warm) {
             double a=ms();
             for (int j=0; j<N; j++)
@@ -215,18 +262,22 @@ int main(int argc, char **argv) {
             double b=ms();
             CALL(q->graphExecute(graph,&in,1,&prev,1,NULL,NULL));
             double c=ms();
-            restore();
+            restore(rgb);
             double d=ms();
             if (!warm) printf("%d,%.6f,%.6f,%.6f,%.6f\n",index,b-a,c-b,d-c,d-a);
         }
+#endif
         if (!live) {
-            if (fwrite(result,1,sizeof result,output)!=sizeof result) return 2;
+            if (fwrite(rendered,1,sizeof result,output)!=sizeof result) return 2;
         } else {
             unsigned sum=0;
-            for (int i=0; i<48*N; i+=47) sum+=result[i];
+            for (int i=0; i<48*N; i+=47) sum+=rendered[i];
             printf("sample,%d,%u\n",index,sum);
-            if (paired) score_reference(index);
-            else if (index%4==3) {
+            if (paired) {
+                if (rendered!=result) memcpy(result,rendered,sizeof result);
+                score_reference(index);
+            }
+            else if (rendered==result && index%4==3) {
                 proxy_input();
                 CALL(q->graphExecute(graph,&in,1,&prev,1,NULL,NULL));
                 proxy_score(index);
@@ -235,6 +286,9 @@ int main(int argc, char **argv) {
         index++;
     }
     if ((!live && fclose(output)) || !index) return 2;
+#ifdef SR_VK
+    vk_close(q);
+#endif
     CALL(q->contextFree(context,NULL));
     CALL(q->backendFree(backend));
     return 0;

@@ -76,6 +76,9 @@ typedef struct {
     void* g5;
     Err (*tensorCreateGraphTensor)(H graph, Tensor* t);
     Err (*logCreate)(void (*)(const char*, int, uint64_t, va_list), int, H*);
+    void *logAndProfile[9];
+    Err (*memRegister)(H, const void*, uint32_t, H*);
+    Err (*memDeRegister)(H*, uint32_t);
 } Table;
 typedef struct { uint32_t backendId; const char* providerName; uint32_t v[6]; Table t; } Iface;
 static Tensor mk(const char* name, int type, int dt, uint32_t rank, uint32_t* dims, float scale, int32_t offset, void* data, uint32_t size) {

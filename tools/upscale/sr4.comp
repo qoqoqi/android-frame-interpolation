@@ -1,0 +1,68 @@
+#version 450
+// One RGB triplet per input pixel, four pixels per three words (little endian).
+layout(binding=0, std430) readonly buffer Source { uint rgb[]; };
+layout(binding=1, std430) buffer InputTensor { uint luma[]; };
+layout(binding=2, std430) readonly buffer HtpOutput { uint delta[]; };
+layout(binding=3, std430) writeonly buffer Display { uint outRgb[]; };
+const int W=426, H=240;
+
+uvec3 color(int i) {
+    int offset = i*3;
+    uint a = rgb[offset>>2];
+    uint b = rgb[min((offset>>2)+1, W*H*3/4-1)];
+    uint bits = uint(offset&3)*8u;
+    uint v = (a>>bits) | ((b << (24u-bits)) << 8u);
+    return (uvec3(v) >> uvec3(0,8,16)) & 255u;
+}
+
+#ifdef prepare
+layout(local_size_x=64) in;
+void main() {
+    int p=int(gl_GlobalInvocationID.x);
+    if (p>=W*H/4) return;
+    uint word=0;
+    for (int i=0; i<4; i++) {
+        uvec3 c=color(p*4+i);
+        uint y=(77u*c.r+150u*c.g+29u*c.b+128u)>>8;
+        word |= y << (8*i);
+    }
+    luma[p]=word;
+}
+#else
+layout(local_size_x=8, local_size_y=8) in;
+// Cubic a=-0.75, aligned to pixel centres. Five taps cover four phases.
+const vec4 weights[4]=vec4[](
+    vec4(-135,873,1535,-225)/2048., vec4(-21,235,1981,-147)/2048.,
+    vec4(-147,1981,235,-21)/2048., vec4(-225,1535,873,-135)/2048.);
+
+void main() {
+    ivec2 p=ivec2(gl_GlobalInvocationID.xy);
+    if (p.x>=W || p.y>=H) return;
+    vec3 rows[20];
+    for (int j=0; j<5; ++j) {
+        int base=clamp(p.y+j-2,0,H-1)*W;
+        vec3 taps[5];
+        for (int k=0; k<5; k++) taps[k]=vec3(color(base+clamp(p.x+k-2,0,W-1)));
+        for (int x=0; x<4; x++) {
+            vec3 v=vec3(0);
+            for (int k=0; k<4; ++k) v=fma(vec3(weights[x][k]),taps[k+(x>>1)],v);
+            rows[j*4+x]=v;
+        }
+    }
+    for (int y=0; y<4; ++y) {
+        uint correction=delta[4*(p.y*W+p.x)+y];
+        uint pixel[4];
+        for (int x=0; x<4; ++x) {
+            vec3 v=vec3(0);
+            for (int k=0; k<4; k++) v=fma(vec3(weights[y][k]),rows[4*(k+(y>>1))+x],v);
+            int r=int((correction>>(8*x))&255u)-128;
+            uvec3 c=uvec3(clamp(ivec3(roundEven(v))+r,0,255));
+            pixel[x]=c.r | (c.g<<8) | (c.b<<16);
+        }
+        int offset=3*((p.y*4+y)*W+p.x);
+        outRgb[offset]=pixel[0] | (pixel[1]<<24);
+        outRgb[offset+1]=(pixel[1]>>8) | (pixel[2]<<16);
+        outRgb[offset+2]=(pixel[2]>>16) | (pixel[3]<<8);
+    }
+}
+#endif
