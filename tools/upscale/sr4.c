@@ -2,9 +2,19 @@
 #include "htp253.h"
 #include <arm_neon.h>
 
-enum { W = 426, HEIGHT = 240, N = W*HEIGHT, OW = 4*W };
+#ifdef SCENE_AA
+#ifndef SR_VK
+#error AA requires Vulkan
+#endif
+enum { W=426, HEIGHT=240, N=W*HEIGHT, OW=2*W, OH=2*HEIGHT };
+static uint8_t luma[4*N], residual[4*N], result[12*N];
+typedef uint8_t AAFrame[12*N];
+#else
+enum { W = 426, HEIGHT = 240, N = W*HEIGHT, OW = 4*W, OH=4*HEIGHT };
 static uint8_t luma[N], residual[16*N], rgb[3*N], result[48*N];
 static float horizontal[HEIGHT][OW*3], taps[4][4];
+
+#endif
 
 static double ms(void) {
     struct timespec t;
@@ -12,6 +22,7 @@ static double ms(void) {
     return t.tv_sec*1000. + t.tv_nsec/1e6;
 }
 
+#ifndef SCENE_AA
 static int clamp(int x, int top) { return x < 0 ? 0 : x > top ? top : x; }
 
 static void init_taps(void) {
@@ -134,6 +145,8 @@ static void score_reference(int frame) {
     printf("paired,%d,%.6f,%.6f\n",frame,cubic/(48.*N),htp/(48.*N));
 }
 
+#endif
+
 #define CALL(expr) do { Err err = (expr); if (err) { fprintf(stderr, "%s: %llu\n", #expr, (unsigned long long)err); return 1; } } while (0)
 
 #ifdef SR_VK
@@ -147,6 +160,9 @@ static void score_reference(int frame) {
 int main(int argc, char **argv) {
     if (argc != 4) return fprintf(stderr,"sr4 model.bin input.rgb output.rgb\n"), 2;
     int paired = !strcmp(argv[2],"-") && !strcmp(argv[3],"paired");
+#ifdef SCENE_AA
+    if (paired || getenv("SR_COMPARE")) return 2;
+#endif
     int live = paired || (!strcmp(argv[2],"-") && !strcmp(argv[3],"-"));
     FILE *model = fopen(argv[1],"rb"), *input = live ? stdin : fopen(argv[2],"rb");
     if (!model || !input) return 2;
@@ -172,7 +188,11 @@ int main(int argc, char **argv) {
     static uint8_t data[3][9*32*32];
     static int32_t bias[3][32];
     static char names[3][6][12];
+#ifdef SCENE_AA
+    int channels[]={4,16,16,4};
+#else
     int channels[]={1,32,32,16};
+#endif
     for (int i=0; i<4; ++i)
         memcpy(dims[i], (uint32_t[]){1,HEIGHT,W,channels[i]}, sizeof dims[i]);
     Tensor in = mk("input",0,UFIXED_8,4,dims[0],scale,0,NULL,0);
@@ -205,7 +225,9 @@ int main(int argc, char **argv) {
     in.v.buf.size=sizeof luma;
     prev.v.buf.data=residual;
     prev.v.buf.size=sizeof residual;
+#ifndef SCENE_AA
     init_taps();
+#endif
 #ifdef SR_VK
     Tensor sharedIn=in, sharedOut=prev;
     vk_setup(q,context,&sharedIn,&sharedOut);
@@ -219,6 +241,11 @@ int main(int argc, char **argv) {
     puts("frame,prepare_ms,execute_ms,restore_ms,total_ms");
     int index=0;
     for (;;) {
+#ifdef SCENE_AA
+        size_t n=fread(source,1,sizeof(AAFrame),input);
+        if (!n && feof(input)) break;
+        if (n!=sizeof(AAFrame)) return 2;
+#else
         size_t bytes=paired ? sizeof reference : sizeof rgb;
         size_t n=fread(paired ? reference : source,1,bytes,input);
         if (!n && feof(input)) break;
@@ -227,6 +254,7 @@ int main(int argc, char **argv) {
             reduce_reference();
             if (source!=rgb) memcpy(source,rgb,sizeof rgb);
         }
+#endif
 #ifdef SR_VK
         double times[2][4]={{0}};
         for (int pass=0; pass<=compare; ++pass) {
@@ -240,7 +268,9 @@ int main(int argc, char **argv) {
                 CALL(q->graphExecute(graph,gpu?&sharedIn:&in,1,gpu?&sharedOut:&prev,1,NULL,NULL));
                 double c=ms();
                 if (gpu) submit_wait(1);
+#ifndef SCENE_AA
                 else restore(source);
+#endif
                 double d=ms();
                 double *t=times[gpu];
                 t[0]=b-a; t[1]=c-b; t[2]=d-c; t[3]=d-a;
@@ -252,7 +282,7 @@ int main(int argc, char **argv) {
         if (compare) {
             double *t=times[0];
             unsigned sum=0,peak=0;
-            for (int i=0;i<48*N;i++) {
+            for (int i=0;i<(int)sizeof result;i++) {
                 unsigned err=abs(rendered[i]-result[i]);
                 sum+=err;
                 if(err>peak) peak=err;
@@ -277,8 +307,9 @@ int main(int argc, char **argv) {
         } else {
             SR_SINK(rendered);
             unsigned sum=0;
-            for (int i=0; i<48*N; i+=47) sum+=rendered[i];
+            for (int i=0; i<(int)sizeof result; i+=47) sum+=rendered[i];
             printf("sample,%d,%u\n",index,sum);
+#ifndef SCENE_AA
             if (paired) {
                 if (rendered!=result) memcpy(result,rendered,sizeof result);
                 score_reference(index);
@@ -288,6 +319,7 @@ int main(int argc, char **argv) {
                 CALL(q->graphExecute(graph,&in,1,&prev,1,NULL,NULL));
                 proxy_score(index);
             }
+#endif
         }
         index++;
     }

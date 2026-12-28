@@ -175,7 +175,11 @@ static void record(int post, const char *path) {
         vkCmdResetQueryPool(cb,timing,0,2);
         vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timing,0);
     }
+#ifdef SCENE_AA
+    vkCmdDispatch(cb, (N+63)/64, 1, 1);
+#else
     vkCmdDispatch(cb, post ? (W + 7) / 8 : (N + 255) / 256, post ? (HEIGHT + 7) / 8 : 1, 1);
+#endif
     if (timing) vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timing,1);
     transfer(cb, 1 + post, 0);
     if (post) {
@@ -269,7 +273,11 @@ static void vk_setup(const Table *api, H context, Tensor *in, Tensor *out) {
                                       .descriptorSetCount = 1,
                                       .pSetLayouts = &layout};
     VK(vkAllocateDescriptorSets(device, &ai, &set));
-    uint32_t bytes[] = {3 * N, N, 16 * N, 48 * N};
+#ifdef SCENE_AA
+    uint32_t bytes[] = {sizeof(AAFrame), sizeof luma, sizeof residual, sizeof result};
+#else
+    uint32_t bytes[] = {sizeof rgb, sizeof luma, sizeof residual, sizeof result};
+#endif
     for (int i = 0; i < 4; ++i) {
         allocate_buffer(&storage[i], bytes[i], i == 1 ? in : i == 2 ? out : NULL, api, context);
         VkDescriptorBufferInfo bi = {storage[i].buffer, 0, bytes[i]};

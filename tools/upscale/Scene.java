@@ -15,16 +15,16 @@ import java.util.concurrent.locks.LockSupport;
 public final class Scene {
     static native int display(Surface s, int fd);
 
-    static Surface show() throws Throwable {
+    static Surface show(int width, int height) throws Throwable {
         SurfaceControl.Builder b = new SurfaceControl.Builder().setName("SR4Demo")
-            .setBufferSize(1704,960).setFormat(PixelFormat.RGBA_8888).setOpaque(false);
+            .setBufferSize(width,height).setFormat(PixelFormat.RGBA_8888).setOpaque(false);
         SurfaceControl.Builder.class.getMethod("setCallsite",String.class).invoke(b,"Scene");
         Live.sc=b.build();
         try (SurfaceControl.Transaction t=new SurfaceControl.Transaction()) {
             Class<?> tc=SurfaceControl.Transaction.class;
             tc.getMethod("setLayerStack",SurfaceControl.class,int.class).invoke(t,Live.sc,0);
             tc.getMethod("setMatrix",SurfaceControl.class,float.class,float.class,float.class,float.class)
-                .invoke(t,Live.sc,1920f/1704,0f,0f,1080f/960);
+                .invoke(t,Live.sc,1920f/width,0f,0f,1080f/height);
             tc.getMethod("setRelativeLayer",SurfaceControl.class,SurfaceControl.class,int.class)
                 .invoke(t,Live.sc,Live.apps,1);
             t.setAlpha(Live.sc,0.999f).setVisibility(Live.sc,true).apply();
@@ -35,23 +35,25 @@ public final class Scene {
     public static void main(String[] args) throws Throwable {
         Looper.prepareMainLooper();
         boolean save = args[0].equals("save");
-        boolean show=args[0].equals("display");
+        boolean fast=args[0].equals("aa120");
+        boolean aa=fast || args[0].equals("aa");
+        boolean show=aa || args[0].equals("display");
         if (!show && !save && !args[0].equals("bench")) throw new IllegalArgumentException();
         Live.H = Integer.parseInt(args[1]);
         Live.W = Live.H == 480 ? 852 : Live.H*16/9;
-        if (Live.H != 240 && (!save || (Live.H != 480 && Live.H != 960))) throw new IllegalArgumentException();
+        if (aa ? Live.H != 480 : Live.H != 240 && (!save || (Live.H != 480 && Live.H != 960))) throw new IllegalArgumentException();
         Live.screenW = 1920;
         Live.screenH = 1080;
         Live.findApps();
         if (Live.apps == null) throw new IllegalStateException();
-        int rate = save ? (Live.H == 960 ? 4 : 25) : 60;
+        int rate = save ? (Live.H == 960 ? 4 : 25) : (fast ? 120 : 60);
         int seconds = save ? 10 : 21;
         byte[] rgb = new byte[Live.W*Live.H*3];
         byte[] row = new byte[Live.W*4];
         ParcelFileDescriptor[] pipe=show ? ParcelFileDescriptor.createPipe() : null;
-        Surface output=show ? show() : null;
+        Surface output=show ? show(aa ? 852 : 1704, aa ? 480 : 960) : null;
         Thread worker=show ? new Thread(() -> {
-            System.load(new java.io.File("scene.so").getAbsolutePath());
+            System.load(new java.io.File(aa ? "aa.so" : "scene.so").getAbsolutePath());
             if (display(output,pipe[0].detachFd())!=0) System.exit(3);
         }) : null;
         if (worker!=null) worker.start();

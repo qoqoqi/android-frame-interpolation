@@ -1,0 +1,45 @@
+#version 450
+// NHWC, four luma phases per 2x2 tile in row-major order.
+layout(binding=0, std430) readonly buffer Source { uint rgb[]; };
+layout(binding=1, std430) buffer InputTensor { uint luma[]; };
+layout(binding=2, std430) readonly buffer HtpOutput { uint delta[]; };
+layout(binding=3, std430) writeonly buffer Display { uint outRgb[]; };
+layout(local_size_x=64) in;
+const int W=852, H=480;
+
+uvec3 color(int p) {
+    int bytePos=p*3;
+    int j=bytePos>>2;
+    uint shift=uint(bytePos&3)*8u;
+    uint a=rgb[j], b=rgb[min(j+1,W*H*3/4-1)];
+    uint bits=(a>>shift)|((b<<(24u-shift))<<8u);
+    return (uvec3(bits)>>uvec3(0,8,16))&255u;
+}
+
+void main() {
+    int k=int(gl_GlobalInvocationID.x);
+    if (k>=W*H/4) return;
+#ifdef prepare
+    int base=(k/(W/2))*2*W+2*(k%(W/2));
+    uint word=0;
+    for(int i=0;i<4;i++) {
+        uvec3 c=color(base+(i/2)*W+i%2);
+        word|=((77u*c.r+150u*c.g+29u*c.b+128u)>>8)<<(8*i);
+    }
+    luma[k]=word;
+#else
+    // Four consecutive RGB triplets per invocation to avoid shared word writes.
+    uint v[4];
+    for(int i=0;i<4;i++) {
+        int p=k*4+i, x=p%W, y=p/W;
+        uint packed=delta[(y/2)*(W/2)+x/2];
+        int d=int((packed>>(8*((y%2)*2+x%2)))&255u)-128;
+        if (x<6 || x>=W-6 || y<6 || y>=H-6) d=0;
+        uvec3 c=uvec3(clamp(ivec3(color(p))+d,ivec3(0),ivec3(255)));
+        v[i]=c.r|(c.g<<8)|(c.b<<16);
+    }
+    outRgb[k*3]=v[0]|(v[1]<<24);
+    outRgb[k*3+1]=(v[1]>>8)|(v[2]<<16);
+    outRgb[k*3+2]=(v[2]>>16)|(v[3]<<8);
+#endif
+}
