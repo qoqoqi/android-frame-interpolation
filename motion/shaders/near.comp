@@ -1,18 +1,19 @@
-// The darkest and the brightest near each cell in both pictures, for mid.comp: what is made there may not lie outside. Written beside
-// the vector, so the drawing reads nothing more. T0, T1 look of A, B (brightness in x), T2 fine field;  i[0] = cells w, h, look w, h
+// The range of range.comp beside the vector, for mid.comp, so that the drawing reads nothing more. Let go where most around moves the same
+// way: when the camera turns, a thin bright thing passes where neither picture shows it. T0 range.comp, T1 fine field;  i[0] = cells w, h
 layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+const ivec2 AROUND[8] = ivec2[](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(1, 1), ivec2(-1, 1), ivec2(1, -1), ivec2(-1, -1));
+vec2 field(ivec2 g) { return texelFetch(T1, clamp(g, ivec2(0), pc.i[0].xy - 1), 0).xy; }
 void main() {
     ivec2 g = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(g, pc.i[0].xy))) return;
-    vec2 one = 1.0 / vec2(pc.i[0].zw);
-    mediump float lo = 1.0, hi = 0.0;
-    for (int y = 0; y < 3; ++y) for (int x = 0; x < 3; ++x) {  // the cell of 4x4 and one around it, four at a time
-        vec2 p = vec2(4 * g + 2 * ivec2(x, y)) * one;
-        mediump vec4 a = textureGather(T0, p, 0), b = textureGather(T1, p, 0), l = min(a, b), h = max(a, b);
-        l.xy = min(l.xy, l.zw);
-        h.xy = max(h.xy, h.zw);
-        lo = min(lo, min(l.x, l.y));
-        hi = max(hi, max(h.x, h.y));
+    mediump vec2 range = texelFetch(T0, g, 0).zw;
+    vec2 v = field(g);
+    if (dot(v, v) > 1.0) {
+        float t = 1.0 + 0.15 * length(v);
+        mediump float same = 0.0;  // of 16, on two rings
+        for (int k = 0; k < 8; ++k) same += step(length(field(g + 4 * AROUND[k]) - v), t) + step(length(field(g + 10 * AROUND[k]) - v), t);
+        same = smoothstep(8.0, 12.8, same);
+        range += vec2(-same, same);
     }
-    imageStore(O0, g, vec4(textureLod(T2, (vec2(g) + 0.5) / vec2(pc.i[0].xy), 0.0).xy, lo, hi));
+    imageStore(O0, g, vec4(v, range));
 }

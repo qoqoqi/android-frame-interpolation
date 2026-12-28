@@ -6,7 +6,7 @@ Images: (format, w, h). Image 0 = A, 1 = B, 2 = output.
 import math
 from dataclasses import dataclass, field
 
-KERNELS = ['look', 'half', 'pack3', 'search4', 'search4p', 'median', 'cut', 'pick1', 'pick', 'fixed', 'mix', 'mid', 'keep', 'near']
+KERNELS = ['look', 'half', 'pack3', 'search4', 'search4p', 'median', 'cut', 'pick1', 'pick', 'fixed', 'mix', 'mid', 'keep', 'near', 'range']
 # searchN, packN, pickN: N fixed at compile time (FIXED_N), p = reads packed luma
 RGBA8, R16F, RGBA16F = 0, 1, 2
 
@@ -53,8 +53,8 @@ def fine(W, H, lam=0.002, lam_parent=0.006, lam_hist=0.005, far=0.012, cap=2.0, 
     lam_parent). A camera that starts to turn is followed much farther then. Near first: looking far at once jumps to the next tile
     of a pattern. Something alike is found between two different scenes, too, so the ratio alone does not tell a cut.
 
-    Made pixels far darker or brighter than all near by in both pictures are pulled back (near.comp), and
-    vectors that differ from all around them are not remembered for the next pair (keep.comp)."""
+    Made pixels far darker or brighter than all near by in both pictures are pulled back (range.comp, near.comp),
+    and vectors that differ from all around them are not remembered for the next pair (keep.comp)."""
     n = analysis(W, H)
     aw, ah = int(round(W / n)), int(round(H / n))
     sizes = [(int(round(W * (1 / (2 * n)))), int(round(H * (1 / (2 * n)))))]
@@ -115,16 +115,18 @@ def fine(W, H, lam=0.002, lam_parent=0.006, lam_hist=0.005, far=0.012, cap=2.0, 
     calm = image(RGBA16F, w, h)
     still, how = image(RGBA16F, w, h), image(RGBA8, w, h)
     v = fields[-1]  # still holds the field of the pair before when pick1 reads it
-    run('pick1', w, h, [*look, V, v], fields[0], [w, h, aw, ah, gw, gh], [4, 8, 2.0, 0.001, 0.5])
+    seen = image(RGBA16F, w, h)
+    run('range', w, h, look, seen, [w, h, aw, ah], barrier=False)
+    run('pick1', w, h, [*look, V, v], fields[0], [w, h, aw, ah, gw, gh], [4, 8, 2.0, 0.001, 0.5, 0.008])
     for k, jump in enumerate((8, 4, 2, 1)):
         if jump == 1:  # single cells that differ from all around them tear flat places and thin lines
             run('median', w, h, [fields[k]], calm, [w, h])
-        run('pick', w, h, [*look, calm if jump == 1 else fields[k]], fields[k + 1], [w, h, aw, ah, w, h, jump], [4, 4, 1.0, 0.002, 0.03])
+        run('pick', w, h, [*look, calm if jump == 1 else fields[k], seen], fields[k + 1], [w, h, aw, ah, w, h, jump, int(k == 0)], [4, 4, 1.0, 0.002, 0.03, 0.008, 0.02])
     run('fixed', w, h, [*look, v], still, [w, h, aw, ah, 2], [4, 0.03, 0.25, 0.45, 0.4, 1.0, 2.5, 0.3])
-    run('mix', w, h, [v, still, cut], how, [w, h], [4, 0.4, 0.4, 1e-3])
+    run('mix', w, h, [v, still, cut], how, [w, h], [4, 0.4, 0.4, 1e-3, 6.0])
     near = image(RGBA16F, w, h)
-    run('near', w, h, [*look, v], near, [w, h, aw, ah])
-    run('mid', W, H, [A, B, near, how], OUT, [W, H], [aw / (4 * w), ah / (4 * h), 1 / aw, 1 / ah, 0.5, 0.05])
+    run('near', w, h, [seen, v], near, [w, h])
+    run('mid', W, H, [A, B, near, how], OUT, [W, H], [aw / (4 * w), ah / (4 * h), 1 / aw, 1 / ah, 0.5, 0.05, 6.0])
     ops.append(Mark('synthesis'))
     run('keep', gw, gh, [V], hist, [gw, gh], [2.0, 0.0, S])
     ops.append(Mark('history'))
