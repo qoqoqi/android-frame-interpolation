@@ -9,6 +9,8 @@ layer=$(dumpsys SurfaceFlinger | sed -n 's/.*Output Layer [^(]*(\([^ ]* SurfaceV
 test -n "$layer"
 log=$tag.txt
 case "$tag" in
+ g*) SR_TIMING=1 CLASSPATH="$PWD/live.dex" app_process / Direct 120 > "$tag.csv" & pid=$! ;;
+ h*) SR_TIMING=1 CLASSPATH="$PWD/live.dex" app_process / Direct 60 > "$tag.csv" & pid=$! ;;
  f*) SR_TIMING=1 CLASSPATH="$PWD/live.dex" app_process / Scene aa120 480 > "$tag.csv" & pid=$! ;;
  e*) SR_TIMING=1 CLASSPATH="$PWD/live.dex" app_process / Scene aa 480 > "$tag.csv" & pid=$! ;;
  d*) SR_TIMING=1 CLASSPATH="$PWD/live.dex" app_process / Scene display 240 > "$tag.csv" & pid=$! ;;
@@ -16,10 +18,10 @@ case "$tag" in
 esac
 sleep 3
 case "$tag" in
- [def]*) am start -n org.skull.rf/org.skull.nano.MainActivity; sleep 2 ;;
+ [defgh]*) am start -n org.skull.rf/org.skull.nano.MainActivity; sleep 2 ;;
 esac
 case "$tag" in
- [def]*) layer=$(dumpsys SurfaceFlinger --list | grep -o "\[BBQ\] SR4Demo#[0-9]*#[0-9]*" | head -1)
+ [defgh]*) layer=$(dumpsys SurfaceFlinger --list | grep -o "\[BBQ\] SR4Demo#[0-9]*#[0-9]*" | head -1)
      test -n "$layer" || { wait "$pid"; exit 1; } ;;
 esac
 gpu() { grep 'Host GPU' "$L" | tail -1; }

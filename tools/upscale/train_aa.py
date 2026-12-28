@@ -69,6 +69,10 @@ def train(path):
     with torch.no_grad():
         for im in (test, predict(net, test)):
             print('synthetic MAE', (im-ref)[:, :, 6:-6, 6:-6].abs().mean().item()*255)
+    export(net, path)
+
+
+def export(net, path):
     with Path(path).open('wb') as f:
         for layer in net:
             w = layer.weight.detach().cpu().numpy().transpose(2,3,1,0)

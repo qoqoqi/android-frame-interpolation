@@ -142,7 +142,11 @@ static void transfer(VkCommandBuffer cb, int slot, int acquire) {
                          0, NULL, 1, &barrier, 0, NULL);
 }
 
-static void record(int post, const char *path) {
+#ifdef DIRECT_AHB
+#include "direct_image.h"
+#endif
+
+static void make_pipeline(int post, const char *path) {
     FILE *file = fopen(path, "rb");
     CHECK(file && !fseek(file, 0, SEEK_END));
     long size = ftell(file);
@@ -165,9 +169,15 @@ static void record(int post, const char *path) {
         .layout = pipelineLayout};
     VK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pi, NULL, &pipelines[post]));
     vkDestroyShaderModule(device, module, NULL);
+}
+
+static void record(int post) {
     VkCommandBuffer cb = cmds[post];
     VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(vkBeginCommandBuffer(cb, &begin));
+#ifdef DIRECT_AHB
+    image_barriers(cb, post, true);
+#endif
     transfer(cb, 1 + post, 1);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines[post]);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, 1, &set, 0, NULL);
@@ -182,6 +192,9 @@ static void record(int post, const char *path) {
 #endif
     if (timing) vkCmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timing,1);
     transfer(cb, 1 + post, 0);
+#ifdef DIRECT_AHB
+    image_barriers(cb, post, false);
+#else
     if (post) {
         VkMemoryBarrier host = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                                 .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
@@ -189,6 +202,7 @@ static void record(int post, const char *path) {
         vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
                              &host, 0, NULL, 0, NULL);
     }
+#endif
     VK(vkEndCommandBuffer(cb));
 }
 
@@ -254,6 +268,10 @@ static void vk_setup(const Table *api, H context, Tensor *in, Tensor *out) {
     for (int i = 0; i < 4; i++)
         bindings[i] = (VkDescriptorSetLayoutBinding){i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
                                                      VK_SHADER_STAGE_COMPUTE_BIT, NULL};
+#ifdef DIRECT_AHB
+    bindings[0].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[3].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+#endif
     VkDescriptorSetLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                           .bindingCount = 4,
                                           .pBindings = bindings};
@@ -262,11 +280,15 @@ static void vk_setup(const Table *api, H context, Tensor *in, Tensor *out) {
                                      .setLayoutCount = 1,
                                      .pSetLayouts = &layout};
     VK(vkCreatePipelineLayout(device, &pl, NULL, &pipelineLayout));
-    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4};
+    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4},
+#ifdef DIRECT_AHB
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1},
+#endif
+    };
     VkDescriptorPoolCreateInfo poolInfo = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                            .maxSets = 1,
-                                           .poolSizeCount = 1,
-                                           .pPoolSizes = &size};
+                                           .poolSizeCount = sizeof sizes / sizeof sizes[0],
+                                           .pPoolSizes = sizes};
     VK(vkCreateDescriptorPool(device, &poolInfo, NULL, &descriptors));
     VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                       .descriptorPool = descriptors,
@@ -279,6 +301,9 @@ static void vk_setup(const Table *api, H context, Tensor *in, Tensor *out) {
     uint32_t bytes[] = {sizeof rgb, sizeof luma, sizeof residual, sizeof result};
 #endif
     for (int i = 0; i < 4; ++i) {
+#ifdef DIRECT_AHB
+        if (i == 0 || i == 3) continue;
+#endif
         allocate_buffer(&storage[i], bytes[i], i == 1 ? in : i == 2 ? out : NULL, api, context);
         VkDescriptorBufferInfo bi = {storage[i].buffer, 0, bytes[i]};
         VkWriteDescriptorSet write = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -298,8 +323,15 @@ static void vk_setup(const Table *api, H context, Tensor *in, Tensor *out) {
     VK(vkAllocateCommandBuffers(device, &ca, cmds));
     VkFenceCreateInfo fc = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VK(vkCreateFence(device, &fc, NULL, &fence));
-    record(0, "prepare.spv");
-    record(1, "restore.spv");
+#ifdef DIRECT_AHB
+    make_pipeline(0, "direct_in.spv");
+    make_pipeline(1, "direct_out.spv");
+#else
+    make_pipeline(0, "prepare.spv");
+    make_pipeline(1, "restore.spv");
+    record(0);
+    record(1);
+#endif
 }
 
 static void vk_close(const Table *api) {
@@ -313,6 +345,7 @@ static void vk_close(const Table *api) {
     vkDestroyDescriptorSetLayout(device, layout, NULL);
     for (int i = 0; i < 4; i++) {
         Storage *s = &storage[i];
+        if (!s->buffer) continue;
         if (s->handle)
             CHECK(api->memDeRegister(&s->handle, 1) == 0);
         else

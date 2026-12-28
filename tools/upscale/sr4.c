@@ -151,6 +151,9 @@ static void score_reference(int frame) {
 
 #ifdef SR_VK
 #include "sr4_vk.h"
+#ifdef DIRECT_AHB
+static void direct_loop(const Table *, H, Tensor *, Tensor *);
+#endif
 #endif
 
 #ifndef SR_SINK
@@ -231,11 +234,17 @@ int main(int argc, char **argv) {
 #ifdef SR_VK
     Tensor sharedIn=in, sharedOut=prev;
     vk_setup(q,context,&sharedIn,&sharedOut);
+#ifdef DIRECT_AHB
+    CHECK(live);
+    direct_loop(q,graph,&sharedIn,&sharedOut);
+#else
     const int compare = getenv("SR_COMPARE") != NULL;
     uint8_t *source=storage[0].addr, *rendered=storage[3].addr;
+#endif
 #else
     uint8_t *source=rgb, *rendered=result;
 #endif
+#ifndef DIRECT_AHB
     FILE *output = live ? stdout : fopen(argv[3],"wb");
     if (!output) return 2;
     puts("frame,prepare_ms,execute_ms,restore_ms,total_ms");
@@ -324,6 +333,7 @@ int main(int argc, char **argv) {
         index++;
     }
     if ((!live && fclose(output)) || !index) return 2;
+#endif
 #ifdef SR_VK
     vk_close(q);
 #endif
