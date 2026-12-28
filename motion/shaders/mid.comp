@@ -1,6 +1,7 @@
 // A picture between two frames, by the finer plan. T0 A, T1 B, T2 fine field, T3 mix.comp
 // i[0].xy = W, H;  f[0] = field uv scale (x, y), vector scale to uv (x, y);  f[1].x = its time, 0 at A, 1 at B. The field belongs to the middle
 // T2 is from near.comp: nothing may be darker or brighter by more than f[1].y than what both pictures show near by
+// f[1].z = vectors this far apart are not mixed: a vector in between belongs to neither side and draws thin outlines. The pictures are, then
 // With FRAG this is a fragment shader that draws straight into the window (../../engine/engine.hpp).
 #ifdef FRAG
 layout(location = 0) in highp vec2 uv;
@@ -11,6 +12,7 @@ layout(set = 0, binding = 4, rgba8) uniform writeonly mediump image2D O0;
 
 #define T pc.f[1].x
 #define NEAR pc.f[1].y
+#define APART pc.f[1].z
 
 mediump float most(mediump vec3 v) { return max(max(v.r, v.g), v.b); }
 
@@ -20,7 +22,42 @@ mediump vec3 synthesize(vec2 pos) {
     vec2 d = at.xy * pc.f[0].zw, ua = pos - 2.0 * T * d, ub = pos + 2.0 * (1.0 - T) * d;
     mediump vec4 how = textureLod(T3, fp, 0.0);
     if (how.w > 0.75) return textureLod(T0, pos, 0.0).rgb;
-    mediump vec3 wa = textureLod(T0, ua, 0.0).rgb, wb = textureLod(T1, ub, 0.0).rgb;
+    mediump vec3 wa = vec3(0.0), wb = vec3(0.0);
+#ifdef APART
+    bool border = how.w > 0.05;  // mix.comp: worth a look
+    vec4 gx, gy;
+    if (border) {
+        gx = textureGather(T2, fp, 0);
+        gy = textureGather(T2, fp, 1);
+        vec4 e = vec4(min(gx.xy, gx.zw), min(gy.xy, gy.zw)), f = vec4(max(gx.xy, gx.zw), max(gy.xy, gy.zw));
+        border = max(f.x, f.y) - min(e.x, e.y) + max(f.z, f.w) - min(e.z, e.w) > APART;
+    }
+    if (border) {
+        mediump vec2 r = fract(fp * vec2(textureSize(T2, 0)) - 0.5);
+        mediump float w;
+        vec2 h;
+        h = vec2(gx.w, gy.w) * pc.f[0].zw;
+        w = (1.0 - r.x) * (1.0 - r.y);
+        wa += w * textureLod(T0, pos - 2.0 * T * h, 0.0).rgb;
+        wb += w * textureLod(T1, pos + 2.0 * (1.0 - T) * h, 0.0).rgb;
+        h = vec2(gx.z, gy.z) * pc.f[0].zw;
+        w = r.x * (1.0 - r.y);
+        wa += w * textureLod(T0, pos - 2.0 * T * h, 0.0).rgb;
+        wb += w * textureLod(T1, pos + 2.0 * (1.0 - T) * h, 0.0).rgb;
+        h = vec2(gx.x, gy.x) * pc.f[0].zw;
+        w = (1.0 - r.x) * r.y;
+        wa += w * textureLod(T0, pos - 2.0 * T * h, 0.0).rgb;
+        wb += w * textureLod(T1, pos + 2.0 * (1.0 - T) * h, 0.0).rgb;
+        h = vec2(gx.y, gy.y) * pc.f[0].zw;
+        w = r.x * r.y;
+        wa += w * textureLod(T0, pos - 2.0 * T * h, 0.0).rgb;
+        wb += w * textureLod(T1, pos + 2.0 * (1.0 - T) * h, 0.0).rgb;
+    } else
+#endif
+    {
+        wa = textureLod(T0, ua, 0.0).rgb;
+        wb = textureLod(T1, ub, 0.0).rgb;
+    }
     // CLAMP_TO_EDGE repeats the border pixel where one frame has no picture (the warp leaves it): use the other frame there.
     bool outA = any(greaterThan(abs(ua - 0.5), vec2(0.5))), outB = any(greaterThan(abs(ub - 0.5), vec2(0.5)));
     mediump float older = how.z * (1.0 - T), newer = (1.0 - how.z) * T;  // the nearer frame counts more

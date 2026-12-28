@@ -1,11 +1,13 @@
 """python updates.py <updates.txt> app <frame-interpolation-N.apk>
 python updates.py <updates.txt> engine <frame-interpolation.dll> final|trial
 python updates.py <updates.txt> final <edition> <number>
+python updates.py <updates.txt> again <the apk in the release> <the same version with the new engine in it>
 python updates.py <updates.txt> check
 
 Keeps the list the apps look at (docs/ENGINE_PACK.md, src/News.java): the newest app of each kind and every engine. Start from the
 one that is on GitHub, never from an old copy. The numbers come out of the files themselves, and it says what to upload where:
-the files first, then `check`, and the list last. It uploads nothing itself."""
+the files first, then `check`, and the list last. `check` also looks into the files of the newest app: whoever installs it has to
+get the newest engine with it. It uploads nothing itself."""
 import io, re, sys, urllib.error, urllib.request, zipfile
 from pathlib import Path
 HEAD = 'frame-interpolation updates 1'
@@ -79,6 +81,56 @@ def settle(lines, edition, number):
     return out, 'nothing else to upload'
 
 
+def newest(lines, edition):
+    """The number of the engine everyone gets, for the newest kind of app; 0 before the first."""
+    all_ = [(api, n) for e, api, n, how in engines(lines) if e == edition and how == 'final']
+    return max(all_)[1] if all_ else 0
+
+
+def holds(apk):
+    with zipfile.ZipFile(io.BytesIO(apk)) as z:
+        return int(words(z.read('assets/engine.txt').decode('utf-8'))['number'])
+
+
+def refill(lines, old, new):
+    """The app of a release with another engine in it, and nothing else: same version, same code, same key."""
+    old, new = Path(old), Path(new)
+    assert old.name == new.name, 'the name stays the same'
+    app = re.fullmatch(r'frame-interpolation-([\d.]+)(?:-(ayn))?\.apk', new.name)
+    assert app, 'the name the release gives it: frame-interpolation-N.apk, -ayn at the end for that edition'
+    version, kind = app[1], app[2] or 'general'
+    assert f'app {kind} {version}' in lines, f'{version} is not the app in the list'
+    rest = []
+    for f in (old, new):
+        with zipfile.ZipFile(f) as z:
+            rest.append({n: z.read(n) for n in z.namelist() if not n.startswith(('META-INF/', 'assets/live/', 'assets/legal/')) and n != 'assets/engine.txt'})
+    other = sorted(n for n in rest[0].keys() | rest[1].keys() if rest[0].get(n) != rest[1].get(n))
+    assert not other, f'more than the engine differs, so it needs a version of its own: {", ".join(other)}'
+    number, want = holds(new.read_bytes()), newest(lines, kind)
+    assert number == want, f'it holds engine {number}, the newest for everyone is {want}'
+    return lines, f'{new} -> release {app_at(kind, version)[0]}, in place of the one there' + ('; the .zip (build_pc.py) and frame-interpolation.dll there, too' if kind == 'general' else '')
+
+
+def stale(lines, get):
+    """What a new user would get an old engine from."""
+    for l in lines:
+        w = l.split()
+        if w[:1] != ['app']:
+            continue
+        t, f = app_at(w[1], w[2])
+        want, apk = newest(lines, w[1]), get(f'{t}/{f}')
+        if holds(apk) < want:
+            yield f'{t}/{f} holds engine {holds(apk)}, not {want}'
+        if w[1] != 'general':
+            continue
+        with zipfile.ZipFile(io.BytesIO(get(f'{t}/{f[:-4]}.zip'))) as z:
+            if not any(apk in z.read(n) for n in z.namelist() if n.endswith('.exe')):
+                yield f'{t}/{f[:-4]}.zip has another app in it'
+        n = int(inside(get(f'{t}/frame-interpolation.dll'))['number'])
+        if n < want:
+            yield f'{t}/frame-interpolation.dll is engine {n}, not {want}'
+
+
 def places(lines):
     for l in lines:
         w = l.split()
@@ -90,19 +142,32 @@ def places(lines):
 
 def main(at, what, *more):
     at = Path(at)
+    ask = lambda p, how: urllib.request.urlopen(urllib.request.Request(FROM + p, method=how, headers={'User-Agent': 'frame-interpolation'}), timeout=30)
     lines = at.read_text('utf-8').splitlines() if at.exists() else [HEAD]
     assert lines[0] == HEAD, f'{at} is not the list'
     if what == 'check':
         bad = []
         for p in places(lines):
             try:
-                urllib.request.urlopen(urllib.request.Request(FROM + p, method='HEAD', headers={'User-Agent': 'frame-interpolation'}), timeout=20).close()
+                ask(p, 'HEAD').close()
             except urllib.error.HTTPError as e:
                 bad.append(f'{p}: {e.code}')
-        sys.exit('not there: ' + ', '.join(bad) if bad else print('every file in the list is there: upload the list'))
-    lines, then = {'app': add_app, 'engine': add_engine, 'final': settle}[what](lines, *more)
+        if bad:
+            sys.exit('not there: ' + ', '.join(bad))
+
+        def get(p):
+            with ask(p, 'GET') as r:
+                return r.read()
+        try:
+            bad = list(stale(lines, get))
+        except urllib.error.HTTPError as e:
+            bad = [f'{e.url}: {e.code}']
+        sys.exit('old engine in a release: ' + '; '.join(bad) if bad else print('every file in the list is there, and the newest app has the newest engine: upload the list'))
+    lines, then = {'app': add_app, 'engine': add_engine, 'final': settle, 'again': refill}[what](lines, *more)
     at.write_text('\n'.join(lines) + '\n', 'utf-8', newline='\n')
-    print(lines[-1] if what != 'final' else '', then, f'then: updates.py {at} check', f'last: {at} -> release updates, a pre-release, named updates.txt', sep='\n')
+    if what == 'final' or what == 'engine' and more[1] == 'final':
+        then += '\nthe newest app, built again with this engine in it -> its release (updates.py ... again)'
+    print(lines[-1] if what in ('app', 'engine') else '', then, f'then: updates.py {at} check', f'last: {at} -> release updates, a pre-release, named updates.txt', sep='\n')
 
 
 if __name__ == '__main__':
