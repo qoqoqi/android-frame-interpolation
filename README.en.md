@@ -2,6 +2,16 @@
 
 [한국어](README.md) | **English**
 
+> [!IMPORTANT]
+> **If something does not work, please report it from inside the app.**
+> **About** → **Send feedback** → **Send without signing in** opens a form with your device details and the log filled in. It is best sent right after the problem. The form is in Korean, but you can answer in English.
+>
+> <img src="app/guide/about.png" width="640" alt="The About page in Korean. The button Send without signing in is under Send feedback.">
+>
+> **With only a comment and no such report, a problem can most likely not be solved, as there is no log.** If the app does not open, use the [form](<https://docs.google.com/forms/d/e/1FAIpQLSfeIXsDC8ASa5yOdLksh405l2qR5708f8IS955q8WLQNR0YjQ/viewform>) and give the name of your device and the Android version.
+>
+> A simple "it works" helps a lot, too. I only have four devices to test on.
+
 An app that makes new frames between the frames on the screen of an Android device. A 30 fps game is shown at 60 fps, a 60 fps game at 120 fps. It also works for video, such as YouTube. No root needed.
 
 [**Download**](../../releases/latest) · [Install](#install) · [Use](#use) · [Problems](#feedback-and-problems) · [Changes](CHANGELOG.md) (Korean)
@@ -11,9 +21,6 @@ An app that makes new frames between the frames on the screen of an Android devi
 This is one person's project. The current version is **0.25**, with engine **2** in it. It may not work on every device.
 
 The app and the installer are in English unless the system is set to Korean. The manual and most documents are in Korean. If this page and the [Korean README](README.md) differ, the Korean one is newer.
-
-> [!IMPORTANT]
-> **If you try it, please tell me how it went.** I only have four devices to test on. In the app, open **About** → **Send without signing in**, or use the [form](<https://docs.google.com/forms/d/e/1FAIpQLSfeIXsDC8ASa5yOdLksh405l2qR5708f8IS955q8WLQNR0YjQ/viewform>). The form is in Korean, but you can answer in English. A simple "it works" helps a lot.
 
 ## Recent changes
 ### App 0.25 (2026-12-27)
