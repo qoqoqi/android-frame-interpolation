@@ -27,6 +27,7 @@ final class Tap {
     private final Map<String, String> sizes = new HashMap<>();
     private long since, next;
     private int fails;
+    private boolean resized;  // one free size correction before the normal retry limit
 
     // ---- loading ----
 
@@ -77,6 +78,7 @@ final class Tap {
     void fresh() {
         fails = 0;
         next = 0;
+        resized = false;
     }
 
     boolean due(String front, Collection<String> games, long now) {
@@ -105,8 +107,15 @@ final class Tap {
     String ended(int exit, long now) {
         final String was = app;
         app = "";
-        if (exit == OTHER_SIZE && seen.matches("[1-9][0-9]{1,4}x[1-9][0-9]{1,4}") && !seen.equals(sizes.put(was, seen))) return "again with pictures of " + seen;
-        if (now - since > 60000) fails = 0;
+        if (now - since > 60000) fresh();
+        if (exit == OTHER_SIZE && seen.matches("[1-9][0-9]{1,4}x[1-9][0-9]{1,4}")) {
+            final boolean changed = !seen.equals(sizes.put(was, seen));
+            if (changed && !resized) {
+                resized = true;
+                return "again with pictures of " + seen;
+            }
+            // Alternating buffer sizes must also use the failure backoff, even if every new size differs.
+        }
         next = now + (20000L << 2 * fails++);
         return fails < TRIES ? "copying the screen for now" : "copying the screen";
     }
