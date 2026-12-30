@@ -1,10 +1,15 @@
 """Host checks for the frame probe. No device or SDK required."""
+from argparse import Namespace
 import json
+import os
+import struct
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 
-from frame_probe import analyse, report
+from frame_probe import analyse, build, capture, report, select_engine
 
 
 TRACE = """DISPLAY 1920 1080 120
@@ -16,6 +21,124 @@ M 50000000 72000000 68000000
 R 50000000 80000000 78000000
 R 123
 """
+
+
+class TestCapture(unittest.TestCase):
+    # ADB is not available on the host; verify the shell protocol and engine
+    # staging independently of Vulkan, using the same capture() entry point.
+    remote = '/data/local/tmp/fg_probe.AbCd1234'
+
+    def simulate(self, package, *, trial=False, mismatch=False, busy=False, scene='check', servers=False):
+        calls = []
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            def response(out):
+                return SimpleNamespace(stdout=out)
+            if cmd[1] == 'push':
+                return response('')
+            sh = cmd[2]
+            if sh.startswith('pidof '):
+                return response('123' if busy or '_broker' in sh else '')
+            if sh.startswith('dumpsys power'):
+                return response('mWakefulness=Awake')
+            if sh.startswith('pm path '):
+                return response('package:/data/app/abc/base.apk' if sh.split()[2] == package else '')
+            if sh.startswith('test -d '):
+                return response('yes' if trial else '')
+            if sh.startswith('test -r '):
+                return response('yes')
+            if sh.startswith('mktemp '):
+                return response(self.remote)
+            if sh.startswith(('cp ', 'rm ')):
+                return response('')
+            if sh.startswith('cd '):
+                return response('different' if mismatch and self.remote not in sh else 'checksum')
+            if sh == 'getprop ro.build.version.sdk':
+                return response('35')
+            if sh.startswith('CLASSPATH='):
+                if 'ServerJars' in sh:
+                    return response('system display library loads\nFG_SERVERS_OK' if servers else 'failed')
+                return response('DISPLAY 1920 1080 120\nSTATE 2')
+            if sh == 'getprop ro.product.model':
+                return response('Test')
+            if sh.startswith('dumpsys package '):
+                return response('versionName=0.25')
+            if sh.startswith('dumpsys thermalservice '):
+                return response('Thermal Status: 0')
+            raise AssertionError(sh)
+        args = Namespace(adb='adb', serial=None, scene=scene, edition='auto', engine='auto',
+                         seconds=20, mode='interp', low_latency=False)
+        with patch('frame_probe.subprocess.run', side_effect=run), patch('frame_probe.build', side_effect=lambda d: d/'classes.dex'):
+            if mismatch or busy:
+                with self.assertRaises(SystemExit):
+                    capture(args)
+            else:
+                trace = capture(args)
+                self.assertIn('STATE 2', trace)
+                self.assertIn(package, trace)
+                self.assertIn('engine-files-sha256=', trace)
+        return [c[2] for c in calls if c[1] == 'shell']
+
+    def test_editions_and_trial(self):
+        for package, directory in [('local.fg.control', 'fg_control'),
+                                   ('local.fg.control.ayn', 'fg_control_ayn'),
+                                   ('local.fg.control.beta', 'fg_control_beta')]:
+            for trial in (False, True):
+                calls = self.simulate(package, trial=trial)
+                path = '/data/local/tmp/' + directory + ('/trial' if trial else '')
+                self.assertTrue(any(f'cp {path}/*.spv {path}/liblive.so {path}/engine.zip ' in c for c in calls))
+                start = next(c for c in calls if c.startswith('CLASSPATH='))
+                self.assertTrue(start.startswith(f'CLASSPATH={self.remote}/probe.dex:{self.remote}/engine.zip '))
+                self.assertNotIn('base.apk', start)
+                self.assertIn(f'pidof fg_live fg_beta_live fg_ayn_live fg_probe || true', calls)
+                self.assertTrue(calls[-1].startswith(f'rm -f {self.remote}/*'))
+
+    def test_explicit_edition(self):
+        def shell(cmd):
+            if cmd.startswith('pm path '):
+                return 'package:/data/app/abc/base.apk'
+            if cmd.startswith('pidof '):
+                return '123'
+            if cmd.startswith('test -r '):
+                return 'yes'
+            raise AssertionError(cmd)
+        with self.assertRaisesRegex(SystemExit, 'More than one'):
+            select_engine(shell, 'auto', 'bundled')
+        self.assertEqual(select_engine(shell, 'ayn', 'bundled'), ('local.fg.control.ayn', '/data/local/tmp/fg_control_ayn'))
+        self.assertEqual(select_engine(shell, 'ayn', 'trial'), ('local.fg.control.ayn', '/data/local/tmp/fg_control_ayn/trial'))
+        with self.assertRaisesRegex(SystemExit, 'Engine files unavailable'):
+            select_engine(lambda cmd: 'package:/data/app/base.apk' if cmd.startswith('pm path ') else '123' if cmd.startswith('pidof ') else '', 'general', 'bundled')
+
+    def test_changed_engine_does_not_start(self):
+        calls = self.simulate('local.fg.control', mismatch=True)
+        self.assertFalse(any(c.startswith('CLASSPATH=') for c in calls))
+        self.assertTrue(calls[-1].startswith(f'rm -f {self.remote}/*'))
+        self.assertEqual(len(self.simulate('local.fg.control.ayn', busy=True)), 1)
+
+    def test_server_library_trial(self):
+        for ok in (True, False):
+            calls = self.simulate('local.fg.control.ayn', scene='game', servers=ok)
+            trial, start = [c for c in calls if c.startswith('CLASSPATH=')]
+            self.assertIn(f'CLASSPATH={self.remote}/engine.zip timeout 10', trial)
+            self.assertEqual('FG_NO_SERVERS=1' in start, not ok)
+
+    @unittest.skipUnless(os.environ.get('FRAME_PROBE_BUILD') == '1', 'requires Android SDK')
+    def test_real_dex_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dex = build(Path(tmp)).read_bytes()
+            self.assertEqual(dex[:4], b'dex\n')
+            # Read class definitions (not just references in the DEX string pool).
+            get = lambda offset: struct.unpack_from('<I', dex, offset)[0]
+            string_ids, type_ids, classes = get(60), get(68), get(100)
+            defined = []
+            for i in range(get(96)):
+                offset = get(string_ids + get(type_ids + 4 * get(classes + 32*i)) * 4)
+                while dex[offset] & 0x80:  # string length, unsigned LEB128
+                    offset += 1
+                offset += 1
+                defined.append(dex[offset:dex.index(0, offset)])
+            self.assertIn(b'LFrameProbe;', defined)
+            self.assertTrue(all(name.startswith(b'LFrameProbe') for name in defined), defined)
 
 
 class TestProbe(unittest.TestCase):
