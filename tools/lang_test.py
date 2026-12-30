@@ -7,7 +7,7 @@ PAIR = re.compile(r'\b[tT]\(\s*' + LIT + r',\s*' + LIT + r'\)')
 KEEP = re.compile(r'Starter\.note\(.*|^\s*(//|/?\*).*|\{\{"홈".*|", 앱 "|"\(앞부분 생략\)\\n"|AssemblyTitle.*|"맑은 고딕"|Combine\(Here, "사용설명서.html"|broker running\|시작 실패')  # the diagnostics stay Korean, see app/src/Lang.java
 bad, n = [], 0
 for f in [*(root / 'app/src').glob('*.java'), root / 'app/pc/Setup.cs']:
-    if f.stem in ('Broker', 'Session', 'Adb', 'Feedback', 'Lang', 'RecoveryStep', 'PairFinder'):
+    if f.stem in ('Broker', 'Session', 'Adb', 'Feedback', 'ConnectionDiagnostics', 'DiagnosticText', 'Lang', 'RecoveryStep', 'PairFinder'):
         continue
     text = f.read_text('utf-8-sig')
     for ko, en in PAIR.findall(text):
