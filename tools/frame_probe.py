@@ -3,6 +3,7 @@ import argparse
 import csv
 from datetime import datetime
 from html import escape
+import hashlib
 import json
 import math
 import os
@@ -21,12 +22,48 @@ def build(directory):
     d8 = sdk / 'build-tools/35.0.0/lib/d8.jar'
     if not jar.exists() or not d8.exists():
         raise SystemExit('Set ANDROID_HOME with platforms/android-35 and build-tools/35.0.0')
+    sources = [ROOT / 'tools/FrameProbe.java', ROOT / 'live/Live.java',
+               ROOT / 'live/java/ServerJars.java']
+    if (ROOT / 'live/Spot.java').exists():  # AYN/Retroid edition
+        sources.append(ROOT / 'live/Spot.java')
     subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '11', '-cp', jar, '-d', directory,
-                    ROOT / 'tools/FrameProbe.java', ROOT / 'live/Live.java'], check=True)
-    # Live and Plan at runtime come from the installed APK.
+                    *sources], check=True)
+    # Compile against Live, but use the classes from the selected engine at runtime.
     subprocess.run(['java', '-cp', d8, 'com.android.tools.r8.D8', '--release', '--min-api', '31',
                     '--lib', jar, '--output', directory, directory / 'FrameProbe.class'], check=True)
     return directory / 'classes.dex'
+
+
+EDITIONS = {
+    'general': ('local.fg.control', '/data/local/tmp/fg_control'),
+    'ayn': ('local.fg.control.ayn', '/data/local/tmp/fg_control_ayn'),
+    'beta': ('local.fg.control.beta', '/data/local/tmp/fg_control_beta'),
+}
+
+
+def select_engine(shell, edition, engine):
+    installed = []
+    for name, (package, directory) in EDITIONS.items():
+        if edition != 'auto' and name != edition:
+            continue
+        apk = shell(f'pm path {package} || true').splitlines()
+        if any(re.fullmatch(r'package:/[a-zA-Z0-9_./=+~-]+', line) for line in apk):
+            installed.append((package, directory))
+    if not installed:
+        raise SystemExit('Install and start Frame Interpolation 0.24 or later (or the AYN edition).')
+    if len(installed) != 1:
+        raise SystemExit('More than one edition is installed. Specify --edition general, ayn or beta.')
+    package, directory = installed[0]
+    broker = 'fg' + package.removeprefix('local.fg.control').replace('.', '_') + '_broker'
+    if not shell(f'pidof {broker} || true'):
+        raise SystemExit('Connect the selected app before measuring; old engine files can remain after its broker stops.')
+    # The broker puts a selected replacement in trial/. Never combine a
+    # replacement engine's classes with the bundled native library or shaders.
+    if engine == 'trial' or (engine == 'auto' and shell(f'test -d {directory}/trial && echo yes || true') == 'yes'):
+        directory += '/trial'
+    if shell(f'test -r {directory}/engine.zip && test -r {directory}/liblive.so && echo yes || true') != 'yes':
+        raise SystemExit('Engine files unavailable. Connect the app first (engine-pack builds only), and select an installed engine.')
+    return package, directory
 
 
 def capture(args):
@@ -44,30 +81,43 @@ def capture(args):
         fields = re.findall(r'^ *(Thermal Status|temperature|level): *(-?\d+)', raw, re.M)
         return ' '.join(f'{k}={v}' for k, v in fields) or 'unavailable'
 
-    if shell('pidof fg_live || pidof fg_probe || true'):
+    if shell('pidof fg_live fg_beta_live fg_ayn_live fg_probe || true'):
         raise SystemExit('Turn off interpolation in the app before running the probe.')
     if args.scene != 'check' and 'mWakefulness=Awake' not in shell('dumpsys power | grep mWakefulness='):
         raise SystemExit('Wake and unlock the device before running the probe.')
-    apk = shell('pm path local.fg.control').splitlines()
-    if not apk or not re.fullmatch(r'package:/[a-zA-Z0-9_./=+~-]+', apk[0]):
-        raise SystemExit('Install and start Frame Interpolation 0.15.0 or later.')
+    package, directory = select_engine(shell, args.edition, args.engine)
     remote = shell('mktemp -d /data/local/tmp/fg_probe.XXXXXXXX')
     if not re.fullmatch(r'/data/local/tmp/fg_probe\.[a-zA-Z0-9]{8}', remote):
         raise SystemExit('Unexpected temporary path')
     try:
         with tempfile.TemporaryDirectory() as tmp:
             run('push', str(build(Path(tmp))), remote + '/probe.dex')
-        shell(f'chmod 444 {remote}/probe.dex && cp /data/local/tmp/fg_control/*.spv '
-              f'/data/local/tmp/fg_control/liblive.so {remote}/')
+        shell(f'cp {directory}/*.spv {directory}/liblive.so {directory}/engine.zip {remote}/ && '
+              f'chmod 444 {remote}/probe.dex {remote}/engine.zip')
+        checksum = 'sha256sum engine.zip liblive.so *.spv'
+        staged = shell(f'cd {remote} && {checksum}')
+        if staged != shell(f'cd {directory} && {checksum}'):
+            raise SystemExit('Engine changed during setup. Reconnect and repeat measurement.')
+        digest = hashlib.sha256(staged.encode('ascii')).hexdigest()
         flags = '' if args.scene == 'game' else 'FG_NOREST=1'
         if args.low_latency:
             flags += ' FG_LOW_LATENCY=1'
-        cmd = (f'CLASSPATH={remote}/probe.dex:{apk[0][8:]} FG_FPS=1 {flags} '
+        # Like the broker, isolate the Android 14+ system-display-library trial.
+        # Its loader can terminate the process on OEMs whose extra jars are absent.
+        if args.scene == 'game' and int(shell('getprop ro.build.version.sdk')) >= 34:
+            answer = shell(f'CLASSPATH={remote}/engine.zip timeout 10 app_process / --nice-name=fg_probe '
+                           'local.fg.control.ServerJars 2>&1 && echo FG_SERVERS_OK || true')
+            if 'system display library loads' not in answer or 'FG_SERVERS_OK' not in answer.splitlines():
+                flags += ' FG_NO_SERVERS=1'
+        if shell('pidof fg_live fg_beta_live fg_ayn_live fg_probe || true'):
+            raise SystemExit('Turn off interpolation in all editions before running the probe.')
+        cmd = (f'CLASSPATH={remote}/probe.dex:{remote}/engine.zip FG_FPS=1 {flags} '
                f'timeout {args.seconds + 10} app_process / --nice-name=fg_probe FrameProbe '
                f'{remote} {args.scene} {args.seconds} {args.mode}')
         model = shell('getprop ro.product.model')
-        version = shell('dumpsys package local.fg.control | grep versionName')
-        meta = f'PROBE {model} {version} {args.scene} {args.mode} {args.seconds}'
+        version = shell(f'dumpsys package {package} | grep versionName || true').splitlines()
+        version = version[0].strip() if version else 'versionName=unknown'
+        meta = f'PROBE {model} {package} {version} engine={directory} engine-files-sha256={digest} {args.scene} {args.mode} {args.seconds}'
         print(meta, flush=True)
         before = thermal()
         result = run('shell', cmd, timeout=args.seconds + 20)
@@ -214,6 +264,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb', default='adb')
     parser.add_argument('-s', '--serial')
+    parser.add_argument('--edition', choices=['auto', *EDITIONS], default='auto')
+    parser.add_argument('--engine', choices=['auto', 'bundled', 'trial'], default='auto')
     parser.add_argument('--scene', choices=['check', '30', 'jitter30', '40', '60', 'stall60', '65', '70', 'sweep', 'game'], default='30')
     parser.add_argument('--mode', choices=['interp', 'bypass'], default='interp')
     parser.add_argument('--low-latency', action='store_true', help='enable the optional 60-to-120 low-latency path')
