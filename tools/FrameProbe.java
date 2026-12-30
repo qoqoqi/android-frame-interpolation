@@ -84,6 +84,8 @@ public class FrameProbe implements Choreographer.FrameCallback {
         Live.H = type.getField("logicalHeight").getInt(info);
         float hz = (float) type.getMethod("getRefreshRate").invoke(info);
         System.out.println("DISPLAY " + Live.W + " " + Live.H + " " + hz);
+        Method build = Class.forName("local.fg.control.Plan").getDeclaredMethod("fine", int.class, int.class);
+        build.setAccessible(true);
         if (a[1].equals("check")) {
             System.out.println("STATE " + type.getField("state").getInt(info));
             System.exit(0);
@@ -95,8 +97,6 @@ public class FrameProbe implements Choreographer.FrameCallback {
         boolean jitter = a[1].equals("jitter30");
         if (jitter && Math.abs(hz - 60) > 1 && Math.abs(hz - 120) > 1)
             throw new IllegalArgumentException("jitter30 requires a 60 or 120 Hz display");
-        Method build = Class.forName("local.fg.control.Plan").getDeclaredMethod("fine", int.class, int.class);
-        build.setAccessible(true);
         Files.write(Paths.get(a[0], "plan.bin"), (byte[]) build.invoke(null, Live.W, Live.H));
         if (a[1].equals("game")) {
             Live.main(new String[]{a[0], a[2], "auto", a[3] + "-trace"});

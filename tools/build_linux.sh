@@ -29,6 +29,8 @@ get https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.
     sha256sum ee144a7353953a92ab4f80847d352697fb5124b0b103a912ea6b005083f7d1ef '' glslang
 
 bash tools/test.sh
+# Compile the diagnostic probe against the same pinned Android SDK, without a device.
+ANDROID_HOME="$T/sdk" FRAME_PROBE_BUILD=1 python3 tools/frame_probe_test.py
 python3 motion/android/build.py "$T/ndk" "$T/glslang/bin/glslang" out/motion
 python3 app/build.py "$T/sdk" "$T/ndk" "$T/glslang/bin/glslang" out/motion/spv out/app out/throwaway.jks out/throwaway.txt
 echo "built out/app/fgcontrol.apk"
