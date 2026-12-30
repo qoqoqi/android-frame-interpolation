@@ -151,6 +151,32 @@ for name, body in stubs.items():
 PY
 javac -encoding UTF-8 --release 11 -d out/test/rate17-classes $(find out/test/rate17-stubs -name '*.java') live/java/DisplayOverride.java live/java/Rate.java app/test/stand-ins/Rate17Test.java
 java -cp out/test/rate17-classes local.fg.control.Rate17Test
+echo "== vendor root service discovery"
+# Use a local Binder stand-in; never call the device service or execute any command.
+rm -rf out/test/root-classes out/test/root-stubs
+python3 - <<'PYROOT'
+from pathlib import Path
+stubs = {
+    'Build.java': 'package android.os; public class Build { public static String MANUFACTURER = "other"; }',
+    'IBinder.java': 'package android.os; public interface IBinder { boolean isBinderAlive(); boolean transact(int n, Parcel d, Parcel r, int flags); }',
+    'Parcel.java': 'package android.os; public class Parcel { public static Parcel obtain() { return new Parcel(); } public void writeStringArray(String[] s) {} public void recycle() {} }',
+    'ServiceManager.java': '''package android.os;
+public class ServiceManager {
+    public static IBinder found;
+    public static int calls;
+    public static IBinder getService(String name) { if (!name.equals("PServerBinder")) throw new AssertionError(name); calls++; return found; }
+}''',
+}
+for name, body in stubs.items():
+    p = Path('out/test/root-stubs/android/os') / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(body + '\n')
+PYROOT
+javac -encoding UTF-8 --release 11 -d out/test/root-classes $(find out/test/root-stubs -name '*.java') root/Root.java app/test/stand-ins/RootTest.java live/java/Tap.java app/test/TapTest.java
+java -cp out/test/root-classes local.fg.control.RootTest other
+java -cp out/test/root-classes local.fg.control.RootTest
+java -cp out/test/root-classes local.fg.control.TapTest
+
 echo "== update"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/News.java app/test/NewsTest.java
 java -cp out/test/classes local.fg.control.NewsTest

@@ -13,7 +13,7 @@ import java.util.Locale;
  */
 final class Root {
     static final String SERVICE = "PServerBinder";
-    private static volatile Boolean there;
+    private static volatile IBinder known;
 
     /** The two makers, by the name their systems give. Moorechip is the company behind Retroid. */
     static boolean maker(String name) {
@@ -23,9 +23,13 @@ final class Root {
 
     /** One of their devices, with the service in place. An app cannot put a service there, so the name is not somebody else's. */
     static boolean there() {
-        Boolean b = there;
-        if (b == null) there = b = maker(Build.MANUFACTURER) && service() != null;
-        return b;
+        if (!maker(Build.MANUFACTURER)) return false;
+        IBinder b = known;
+        if (b != null && b.isBinderAlive()) return true;
+        // The service may not have started at LOCKED_BOOT_COMPLETED. Do not save a negative answer.
+        // A later boot broadcast or manual connection can try again without restarting the app.
+        known = b = service();
+        return b != null && b.isBinderAlive();
     }
 
     private static IBinder service() {
