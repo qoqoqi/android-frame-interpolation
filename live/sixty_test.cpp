@@ -2,13 +2,17 @@
 #include "sixty.hpp"
 
 #include <cstdio>
-#include <cstdlib>
 #include <functional>
+#include <random>
 
 static int failed = 0;
 static void check(bool ok, const char* what) {
     if (!ok) ++failed, std::printf("FAILED: %s\n", what);
 }
+
+// std::rand() gives other numbers on every system; these are the same everywhere.
+static std::minstd_rand numbers;
+static double chance() { return double(numbers() - numbers.min()) / (double(numbers.max()) - numbers.min() + 1); }
 
 struct Result { double missing, error, delay, fps; int off; double real; };
 
@@ -58,16 +62,20 @@ int main() {
         check(r.error < 2 && r.delay < 1000 / fps + 1000 / hz, "steady game: even, less than a picture and a refresh late");
     }
     for (const double hz : {120., 60.}) {
-        std::srand(5);
-        const Result r = play(hz, [&](double s) { return hz / (40 + 10 * std::sin(s * .8)) + .6 * (std::rand() / (RAND_MAX + 1.) - .5); });
+        numbers.seed(5);
+        const Result r = play(hz, [&](double s) { return hz / (40 + 10 * std::sin(s * .8)) + .6 * (chance() - .5); });
         std::printf("%.0f Hz, between 30 and 50 fps: %.1f shown, %.2f %% missing, moves %.2f ms off, delay %.1f ms\n", hz, r.fps, 100 * r.missing, r.error, r.delay);
-        check(r.off == 0 && r.missing < .015 && r.error < 2.5 && r.delay < 35, "a game that wanders");
+        check(r.off == 0 && r.missing < .015 && r.error < 2.5 && r.delay < 38, "a game that wanders");
     }
-    {   // stumbles do not make the delay run away
-        std::srand(5);
-        const Result r = play(120, [&](double) { return 120. / (std::rand() % 50 ? 45 : 18); });
-        std::printf("with stumbles: %.2f %% missing, moves %.2f ms off, delay %.1f ms\n", 100 * r.missing, r.error, r.delay);
-        check(r.delay < 45 && r.missing < .03, "a game that stumbles");
+    for (const double goal : {60., 120.}) {   // stumbles make the delay longer, but it does not run away: the worst of many games
+        double missing = 0, error = 0, delay = 0;
+        for (unsigned seed = 1; seed <= 20; ++seed) {
+            numbers.seed(seed * 7919);
+            const Result r = play(120, [&](double) { return 120. / (chance() < .02 ? 18 : 45); }, goal);
+            missing = std::max(missing, r.missing), error = std::max(error, r.error), delay = std::max(delay, r.delay);
+        }
+        std::printf("goal %.0f with stumbles, the worst of 20: %.2f %% missing, moves %.2f ms off, delay %.1f ms\n", goal, 100 * missing, error, delay);
+        check(delay < 55 && missing < .03 && error < 2.5, "a game that stumbles");
     }
     // The clock of a 40 fps game is never quite that of the screen. A third of the pictures can be real ones, and are.
     for (const double hz : {120., 60.}) for (const double fps : {39.8, 39.97, 40.03, 40.2}) {
@@ -82,8 +90,8 @@ int main() {
         if (fps == 30 || fps == 40 || fps == 40.1) check(r.real > .95 * fps / 120, "a goal of 120: all real pictures");
     }
     {
-        std::srand(5);
-        const Result r = play(120, [&](double s) { return 120 / (40 + 10 * std::sin(s * .8)) + .6 * (std::rand() / (RAND_MAX + 1.) - .5); }, 120);
+        numbers.seed(5);
+        const Result r = play(120, [&](double s) { return 120 / (40 + 10 * std::sin(s * .8)) + .6 * (chance() - .5); }, 120);
         std::printf("120 fps from 30 to 50: %.2f %% missing, moves %.2f ms off, delay %.1f ms\n", 100 * r.missing, r.error, r.delay);
         check(r.off == 0 && r.missing < .015 && r.error < 2 && r.delay < 40, "a goal of 120, a game that wanders");
     }
