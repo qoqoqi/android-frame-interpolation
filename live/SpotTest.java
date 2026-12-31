@@ -23,6 +23,17 @@ public class SpotTest {
         throw new AssertionError(what);
     }
 
+    static void unknown(String windows, String pkg) {
+        try {
+            Spot.noSecureWindow(windows, pkg);
+        } catch (Spot.Gone e) {
+            throw new AssertionError("unreadable output is not an app departure", e);
+        } catch (IllegalStateException e) {
+            return;
+        }
+        throw new AssertionError("unreadable output was accepted");
+    }
+
     public static void main(String[] a) {
         Spot s = Spot.find(OLD, "a.game");
         check(s.x == 10 && s.y == 24 && s.across == 1 && s.down == 1 && s.buffer == 0 && s.layer == (1280 << 16 | 912), "Android 13");
@@ -34,11 +45,50 @@ public class SpotTest {
         refused(() -> Spot.find(NEW.replace("buffer=129832566390792", "nothing"), "a.game"), "only the other screen");
         check(Spot.noSecureWindow(WINDOWS, "a.game"), "the secure window of another app does not count");
         check(!Spot.noSecureWindow(WINDOWS.replace("fl=KEEP", "fl=SECURE KEEP"), "a.game"), "secure");
-        refused(() -> Spot.noSecureWindow("", "a.game"), "no list");
+        final String head = "WINDOW MANAGER WINDOWS (dumpsys window windows)\n";
+        final String tail = " mTopFocusedDisplayId=0\n";
+        final String other = "  Window #2 Window{3 u0 Launcher}:\n      fl=KEEP_SCREEN_ON\n";
+        final String partial = "  Window #3 Window{4 u0 a.game/a.game.Dialog}:\n      attrs not available\n";
+        check(Spot.noSecureWindow(WINDOWS + other, "a.game"), "another window after the game");
+        unknown("", "a.game");
+        unknown("Permission Denial: cannot dump WindowManager", "a.game");
+        unknown(partial, "a.game");
+        unknown(partial + other, "a.game");
+        unknown(WINDOWS + partial, "a.game");  // every matching window needs its flags
+        unknown(WINDOWS.replace("fl=KEEP_SCREEN_ON FULLSCREEN", "fl="), "a.game");
+        check(!Spot.noSecureWindow(partial + WINDOWS.replace("fl=KEEP", "fl=SECURE KEEP"), "a.game"), "known secure beats unknown");
+        final String noMatch = "Bad window command, or no windows match: a.game\nUse -h for help.\n";
+        for (String missing : new String[]{head + other, noMatch}) {
+            try {
+                Spot.noSecureWindow(missing, "a.game");
+                check(false, "gone");
+            } catch (Spot.Gone e) {  // possible departure: confirm with the full list
+            }
+        }
+        check(Spot.confirmedGone(head + other + tail, "a.game"), "unfiltered list confirms departure");
+        check(!Spot.confirmedGone(head + other, "a.game"), "window list ended before the completion marker");
+        check(!Spot.confirmedGone("", "a.game"), "missing confirmation");
+        check(!Spot.confirmedGone(noMatch, "a.game"), "unsupported named query is not confirmation");
+        check(!Spot.confirmedGone(head + WINDOWS + tail, "a.game"), "game still present in the full list");
+        check(!Spot.confirmedGone(head + partial + other + tail, "a.game"), "game has a window without readable flags");
+        check(!Spot.confirmedGone(head + WINDOWS.replace("fl=KEEP", "fl=SECURE KEEP") + tail, "a.game"), "secure is not departure");
+        check(!Spot.confirmedGone(other, "a.game"), "no unfiltered header");
+        check(!Spot.confirmedGone(head, "a.game"), "header without readable windows");
+        check(!Spot.confirmedGone(head + other + tail + "*** SERVICE 'window' DUMP TIMEOUT (1000ms) EXPIRED ***", "a.game"), "timed out full dump");
+        // This is the confirmation path Live uses after the watcher's fourth failure.
         try {
-            Spot.noSecureWindow(WINDOWS, "a.gone");
-            check(false, "gone");
-        } catch (Spot.Gone e) {  // told apart from a list that cannot be read
+            Spot.noSecureWindow(noMatch, "a.game");
+            check(false, "no match is only a possible departure");
+        } catch (Spot.Gone e) {
+            check(Spot.confirmedGone(e, "a.game", () -> head + other + tail), "confirmed close");
+            check(!Spot.confirmedGone(e, "a.game", () -> head + WINDOWS + tail), "named dump missed a still-present window");
+            check(!Spot.confirmedGone(e, "a.game", () -> { throw new java.io.IOException("window service failed"); }), "confirmation read error");
+        }
+        try {
+            Spot.noSecureWindow(partial, "a.game");
+            check(false, "partial dump is not safe");
+        } catch (IllegalStateException e) {
+            check(!Spot.confirmedGone(e, "a.game", () -> { throw new AssertionError("unexpected full dump"); }), "unknown does not get a free retry");
         }
         check(s.samePlace(Spot.find(NEW, "a.game")) && !s.samePlace(Spot.find(OLD, "a.game")), "place");
         System.out.println("spot ok");

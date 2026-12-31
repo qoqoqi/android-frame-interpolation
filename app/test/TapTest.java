@@ -102,7 +102,23 @@ public class TapTest {
         check(changing.ended(Tap.OTHER_SIZE, 164501).startsWith("again"));
         check(start(changing, 164501).get("FG_TAP_SIZE").equals("1920x1080"));
 
-        final Tap closed = new Tap();  // closing the game, however often, is no failure
+        // The secure-window watcher ends with 6 when a partial/missing named dump cannot prove departure.
+        // The game is still in front and the start check may succeed every time: these must use the real backoff.
+        final Tap uncertain = new Tap();
+        uncertain.wanted(true);
+        check(start(uncertain, 0).containsKey("FG_TAP"));
+        check(uncertain.ended(6, 3000).equals("copying the screen for now"));
+        check(start(uncertain, 22999).isEmpty());
+        check(start(uncertain, 23000).containsKey("FG_TAP"));
+        check(uncertain.ended(6, 26000).equals("copying the screen for now"));
+        check(start(uncertain, 105999).isEmpty());
+        check(start(uncertain, 106000).containsKey("FG_TAP"));
+        check(uncertain.ended(6, 109000).equals("copying the screen"));
+        check(!uncertain.due("game", List.of("game"), Long.MAX_VALUE));
+        uncertain.fresh();
+        check(start(uncertain, 110000).containsKey("FG_TAP"));  // another game, as before
+
+        final Tap closed = new Tap();  // confirmed closing the game, however often, is no failure
         closed.wanted(true);
         for (int k = 0; k < 5; ++k) {
             check(start(closed, 1000 * k).containsKey("FG_TAP"));
