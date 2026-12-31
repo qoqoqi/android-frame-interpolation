@@ -5,8 +5,9 @@
 // A wrong long vector often joins background to background past the thing in front, and fits a hair better. So a long one has to fit
 // better the more, the better standing still fits, and one that shows what neither picture has near by (range.comp) is judged worse,
 // unless the picture moves the same way where its ends lie: a camera that turns.
-// pick: a long vector that wins is looked at once more, as in search.comp (OVER): if it joins the background past a thing that both
-// pictures show here, the cell keeps what it had or stands still. Only the winner, as charging every candidate took 0.2 ms.
+// pick: charge the long vector for joining background past a thing that both pictures show here (as in search.comp, OVER).
+// Test the current vector and, if different, the winning neighbour; charging every candidate took 0.2 ms. Keep raw costs between
+// passes so the same penalty cannot accumulate. Only the last pass writes the adjusted cost for mix.comp.
 // T0, T1 look.comp of both frames, T2 field to take from, T3 (pick1) the final field of the pair before, (pick) range.comp. Out: vector, its cost,
 // cost of standing still
 // i[0] = grid w, h, level w, h;  i[1] = grid of T2 w, h, distance of the neighbours, the first pass (pick)
@@ -78,28 +79,32 @@ void main() {
     range = texelFetch(T3, g, 0).zw;
     vec4 m = texelFetch(T2, g, 0);
     if (pc.i[1].w == 1) m.z = raw(m.xy);  // pick1 did not look at the range
-    if (m.z < pc.f[1].x && (pc.i[1].w == 0 || dot(m.xy, m.xy) < 144.0)) {  // the first pass looks at every long one
+    bool last = pc.i[1].z == 1;  // jump 1 is the final pass
+    float ownMore = over(m.xy);
+    // Even a small new penalty can make the incumbent lose to standing still; do not let the fast path hide that.
+    if (m.z + ownMore < pc.f[1].x && (ownMore <= 0.0 || m.z + ownMore + longer(m.xy, m.w) <= m.w)
+            && (pc.i[1].w == 0 || dot(m.xy, m.xy) < 144.0)) {  // the first pass looks at every long one
+        if (last) m.z += ownMore;
         imageStore(O0, g, m);
         return;
     }
     vec2 v = m.xy;
-    float cost = m.z, still = m.w, best = cost + longer(v, still);
+    float cost = m.z, still = m.w, own = cost + longer(v, still) + ownMore, best = own;
     if (still < best) { best = still; cost = still; v = vec2(0.0); }
     for (int k = 0; k < 4; ++k) {
         vec2 q = texelFetch(T2, clamp(g + SIDE[k] * pc.i[1].z, ivec2(0), size - 1), 0).xy;
-        if (q == v) continue;
+        if (q == v || q == m.xy) continue;  // own was already scored, including its penalty
         float r = raw(q), t = r + pc.f[0].w + longer(q, still);
         if (t < best) { best = t; cost = r; v = q; }
     }
-    float more = v == vec2(0.0) ? 0.0 : over(v);
-    if (more > 0.0) {
-        float own = v == m.xy ? 1e9 : m.z + longer(m.xy, still);
-        if (min(own, still) < best + more) {
-            bool keep = own < still;
-            v = keep ? m.xy : vec2(0.0);
-            cost = keep ? m.z : still;
-        } else cost += more;
+    float more = v == m.xy ? ownMore : over(v);
+    if (v != m.xy && min(own, still) < best + more) {
+        bool keep = own < still;
+        v = keep ? m.xy : vec2(0.0);
+        cost = keep ? m.z : still;
+        more = keep ? ownMore : 0.0;
     }
+    if (last) cost += more;
 #endif
     imageStore(O0, g, vec4(v, cost, still));
 }
