@@ -113,7 +113,7 @@ public class PackTest {
             some.remove(miss);
             no(sign(zip(ok, some.toArray(new String[0])), k, Pack.PURPOSE), k, "without " + parts[miss]);
         }
-        for (String[] r : new String[][]{{"api " + Pack.API, "api " + (Pack.API + 1)}, {"api " + Pack.API, "api " + (Pack.API - 1)}, {"api " + Pack.API, "api x"}, {"number " + number + "\n", ""}, {"for " + Which.EDITION, "for somebody"}, {"for " + Which.EDITION, ""}, {"name 0.24-e1", "name a b"}, {"switch FG_NOTURN|", "switch FG-NOTURN|"}, {"|Do not turn", ""}, {"needs more even", "needs more nothing"}, {"|lab|0|미리", "|lab|2|미리"}, {"switch FG_LINEAR", "switch small"}})
+        for (String[] r : new String[][]{{"api " + Pack.API, "api " + (Pack.API + 1)}, {"api " + Pack.API, "api " + (Pack.API - 1)}, {"api " + Pack.API, "api x"}, {"number " + number + "\n", ""}, {"for " + Which.EDITION, "for somebody"}, {"for " + Which.EDITION, ""}, {"name 0.24-e1", "name a b"}, {"switch FG_NOTURN|", "switch FG-NOTURN|"}, {"|Do not turn", ""}, {"mutes lead=low more", "mutes lead=low nothing"}, {"|lab|0|미리", "|lab|2|미리"}, {"switch FG_LINEAR", "switch small"}})
             no(sign(zip(ok.replace(r[0], r[1]), parts), k, Pack.PURPOSE), k, r[1]);
         // an engine of somebody else: only through any(), with whose it is, and only if that is the key it is signed with
         final byte[] theirs = own(zip, other, other), changed = theirs.clone();

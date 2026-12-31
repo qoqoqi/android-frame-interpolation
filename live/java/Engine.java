@@ -20,12 +20,13 @@ public final class Engine {
         final File dir = new File(a[0]);
         final String chosen = System.getenv("FG_CHOSEN");
         final Set<String> on = new HashSet<>(Arrays.asList((chosen == null ? "" : chosen).split(" ")));
-        String lead = "auto";
+        String lead = "auto", more = "0";
         for (String w : on) {
             if (w.startsWith("lead=")) lead = w.substring(5);
+            else if (w.startsWith("more=")) more = w.substring(5);
             else if (w.matches("FG_[A-Z0-9_]+")) Os.setenv(w, "1", true);  // a switch of a trial engine that Live reads itself (docs/FLAGS.md)
         }
-        final Options o = new Options(lead, on::contains);
+        final Options o = new Options(lead, more, on::contains);
         int[] at = o.size(Integer.parseInt(a[1]), Integer.parseInt(a[2]));
         if (System.getenv("FG_TAP") != null) {  // the app's own pictures: always at their size, which the broker knows from a try before
             final String s = System.getenv("FG_TAP_SIZE");
