@@ -35,7 +35,7 @@ class Host:
         getattr(vk, 'vkBind' + kind + 'Memory')(dev, obj, mem, 0)
         return obj, mem
 
-    def load(self, plan):
+    def load(self, plan, inputs=(0, 1), output=2):
         app = vk.VkApplicationInfo(apiVersion=vk.VK_MAKE_VERSION(1, 1, 0))
         instance = vk.vkCreateInstance(vk.VkInstanceCreateInfo(pApplicationInfo=app), None)
         self.resources.callback(vk.vkDestroyInstance, instance, None)
@@ -62,12 +62,25 @@ class Host:
         edge = vk.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
         sampler = self.make('Sampler', minFilter=vk.VK_FILTER_LINEAR, magFilter=vk.VK_FILTER_LINEAR,
                             addressModeU=edge, addressModeV=edge, addressModeW=edge)
-        self.shape = (plan.H, plan.W, 4)
-        nbytes = plan.H * plan.W * 4
+        # Also allow tests of intermediate passes, whose inputs and output can have smaller grids or float formats.
+        slots, offsets, nbytes = (*inputs, output), [], 0
+        dtypes = (np.uint8, np.float16, np.float16)
+        channels = (4, 1, 4)
+        shapes = []
+        for image in slots:
+            fmt, w, h = plan.images[image]
+            nbytes = (nbytes + 7) & ~7
+            shape = (h, w, channels[fmt])
+            dtype = np.dtype(dtypes[fmt])
+            shapes.append((shape, dtype))
+            offsets.append(nbytes)
+            nbytes += h * w * channels[fmt] * dtype.itemsize
         staging, mem = self.allocate('Buffer', vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                     vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, size=nbytes*3,
+                                     vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, size=nbytes,
                                      usage=vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT | vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
-        self.host = np.frombuffer(vk.vkMapMemory(dev, mem, 0, 3*nbytes, 0), np.uint8).reshape(3, *self.shape)
+        mapped = vk.vkMapMemory(dev, mem, 0, nbytes, 0)
+        self.host = [np.ndarray(shape, dtype, buffer=mapped, offset=offset)
+                     for (shape, dtype), offset in zip(shapes, offsets)]
         self.resources.callback(vk.vkUnmapMemory, dev, mem)
         images, views = [], []
         rng = vk.VkImageSubresourceRange(vk.VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1)
@@ -107,15 +120,16 @@ class Host:
         barrier(self.clear)
         vk.vkEndCommandBuffer(self.clear)
 
-        def region(i):
-            return [vk.VkBufferImageCopy(bufferOffset=i*nbytes,
+        def region(slot):
+            _, w, h = plan.images[slots[slot]]
+            return [vk.VkBufferImageCopy(bufferOffset=offsets[slot],
                     imageSubresource=vk.VkImageSubresourceLayers(vk.VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1),
-                    imageExtent=vk.VkExtent3D(plan.W, plan.H, 1))]
+                    imageExtent=vk.VkExtent3D(w, h, 1))]
 
         cb = self.render
         vk.vkBeginCommandBuffer(cb, vk.VkCommandBufferBeginInfo())
-        for i in range(2):
-            vk.vkCmdCopyBufferToImage(cb, staging, images[i], general, 1, region(i))
+        for slot, image in enumerate(inputs):
+            vk.vkCmdCopyBufferToImage(cb, staging, images[image], general, 1, region(slot))
         barrier(cb)
         pipelines = {}
         point = vk.VK_PIPELINE_BIND_POINT_COMPUTE
@@ -141,7 +155,7 @@ class Host:
             vk.vkCmdPushConstants(cb, layout, cs, 0, 128, vk.ffi.new('char[]', data))
             vk.vkCmdDispatch(cb, (op.w+7)//8, (op.h+7)//8, 1)
             barrier(cb)
-        vk.vkCmdCopyImageToBuffer(cb, images[2], general, staging, 1, region(2))
+        vk.vkCmdCopyImageToBuffer(cb, images[output], general, staging, 1, region(len(inputs)))
         barrier(cb)
         vk.vkEndCommandBuffer(cb)
 
@@ -152,7 +166,9 @@ class Host:
     def reset(self):
         self.submit(self.clear)
 
-    def run(self, a, b):
-        self.host[0], self.host[1] = a, b
+    def run(self, *inputs):
+        assert len(inputs) == len(self.host) - 1
+        for dst, src in zip(self.host, inputs):
+            dst[...] = src
         self.submit(self.render)
-        return self.host[2].copy()
+        return self.host[-1].copy()
