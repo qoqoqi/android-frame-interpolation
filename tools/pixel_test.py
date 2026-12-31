@@ -115,10 +115,57 @@ def opaque(im):
     return np.dstack([im, np.full(im.shape[:2], 255, np.uint8)])
 
 
+
+def pick_cost(spv):
+    """The same long vector must not pay OVER again just because refinement has more passes."""
+    W, H, X = 160, 32, 20
+    gw, gh = W // 4, H // 4
+    # Only luma differs. The two matching endpoints have luma 100, while the centre is brighter in BOTH frames.
+    # The end cells do not move with the long vector. Matching costs at the centre are raw=0 and still=(b-128)/255.
+    A = np.full((H, W, 4), 128, np.uint8)
+    A[..., 0] = 100
+    seen = np.zeros((gh, gw, 4), np.float16)
+    seen[..., 3] = 1
+    # b=154: one OVER charge=.03137; three such charges incorrectly make standing still win.
+    # A 20px vector: the charge is below .03, so later passes take the early-return path. Keep the last charge for mix.comp.
+    # The last case reaches the final pass with a small new charge, enough to make standing still win despite fitting < .03.
+    for a, b, length, camera, reject in ((128, 154, 24, False, False), (128, 154, 20, False, False),
+                                         (128, 154, 24, True, False), (128, 140, 24, False, True),
+                                         (103, 104, 20, False, True)):
+        A[:, 4 * X - 7:4 * X + 12, 0] = a
+        B = A.copy()
+        B[:, 4 * X - 7:4 * X + 12, 0] = b
+        field = np.zeros_like(seen)
+        field[:, X - 1:X + 2, 0] = length
+        field[..., 3] = (b - a) / 255
+        if camera: field[..., 0] = length
+        # A coherent camera field is tested directly on the last pass; the synthetic frames are not a true pan,
+        # so a full sequence would legitimately change the endpoint vectors.
+        for jump in ((1,) if camera or a == 103 else (8, 4, 2, 1)):
+            i = [gw, gh, W, H, gw, gh, jump, int(jump == 8)]
+            plan = mplan.Plan(W, H, [(0, W, H)] * 2 + [(2, gw, gh)] * 3, [
+                mplan.Dispatch('pick', gw, gh, [0, 1, 3, 4], 2, i, [4, 4, 1, .002, .03, .008, .02])])
+            host = oracle_vk.Host(spv)
+            try:
+                host.load(plan, inputs=(0, 1, 3, 4))
+                host.reset()
+                field = host.run(A, B, field, seen)
+                got = field[gh // 2, X]
+                print(f'pick cost: a={a} b={b} length={length} camera={camera} jump={jump} {got.tolist()}', flush=True)
+                assert got[0] == (0 if reject else length) and got[1] == 0, got
+                far = (length - 12) / 12
+                far = far * far * (3 - 2 * far)
+                expected = ((b - a) / 255 if reject else
+                            (0.8 * 5 * (a - 100 - (b - a)) / 255 * far if jump == 1 and not camera else 0))
+                assert abs(float(got[2]) - expected) < .0005, (got, expected)
+            finally:
+                host.close()
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     spv, failed, began, table = Path(sys.argv[1]), [], time.time(), {}
+    pick_cost(spv)
 
     def judge(what, value, most):
         ok = value <= most
