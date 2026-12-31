@@ -15,7 +15,7 @@ for f in out.iterdir():  # nothing from an older build may ride along into the A
 size = [*map(int, sys.argv[6:8])] if len(sys.argv) > 6 else [1920, 1080]
 plan = mplan.fine(*size)
 (out / 'plan.bin').write_bytes(device.encode(plan))
-for k in {o.kernel for o in plan.ops if isinstance(o, mplan.Dispatch)} - {'look', 'mid'} | {'mid_frag'}:
+for k in {o.kernel for o in plan.ops if isinstance(o, mplan.Dispatch)} - {'look', 'mid'} | {'mid_frag', 'mid_sharp_frag'}:
     shutil.copy(spv / f'{k}.spv', out)
 for f, t, *d in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('live/hud.frag', 'hud'), ('live/take.comp', 'take'), ('live/take.comp', 'take_plain', '-DPLAIN'):
     run(glslang, '-V', '--target-env', 'vulkan1.1', '-Os', *d, '-o', out / f'{t}.spv', here.parent / f)
@@ -26,6 +26,6 @@ cls = out.parent / (out.name + '-classes')
 shutil.rmtree(cls, ignore_errors=True)
 cls.mkdir()
 run('javac', '-encoding', 'UTF-8', '--release', '11', '-cp', jar, '-d', cls, here / 'Live.java', here / 'Spot.java', here / 'java/ServerJars.java')
-run('java', '-cp', sdk / 'build-tools/35.0.0/lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '30', '--lib', jar, '--output', cls, cls / 'Live.class', cls / 'Spot.class', cls / 'local/fg/control/ServerJars.class')
+run('java', '-cp', sdk / 'build-tools/35.0.0/lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '30', '--lib', jar, '--output', cls, cls / 'Live.class', cls / 'Spot.class', cls / 'Spot$Gone.class', cls / 'local/fg/control/ServerJars.class')
 shutil.copy(cls / 'classes.dex', out / 'live.dex')
 print('built', sorted(p.name for p in out.iterdir()))

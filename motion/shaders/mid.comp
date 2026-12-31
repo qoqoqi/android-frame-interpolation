@@ -2,6 +2,7 @@
 // i[0].xy = W, H;  f[0] = field uv scale (x, y), vector scale to uv (x, y);  f[1].x = its time, 0 at A, 1 at B. The field belongs to the middle
 // T2 is from near.comp: nothing may be darker or brighter by more than f[1].y than what both pictures show near by
 // f[1].z = vectors this far apart are not mixed: a vector in between belongs to neither side and draws thin outlines. The pictures are, then
+// SHARP: a moved picture gets back the fine detail that is lost where it is read between pixels. Not beside a border
 // With FRAG this is a fragment shader that draws straight into the window (../../engine/engine.hpp).
 #ifdef FRAG
 layout(location = 0) in highp vec2 uv;
@@ -15,6 +16,17 @@ layout(set = 0, binding = 4, rgba8) uniform writeonly mediump image2D O0;
 #define APART pc.f[1].z
 
 mediump float most(mediump vec3 v) { return max(max(v.r, v.g), v.b); }
+
+#ifdef SHARP
+// Between two pixels the mixed value is softer, most in the middle (g). So much of what sets it apart from its neighbours is added again.
+// One diagonal for each picture. Catmull-Rom in five reads looks the same and took twice as long on the device.
+mediump vec3 sharp(sampler2D t, vec2 uv, float side) {
+    vec2 size = vec2(textureSize(t, 0)), o = vec2(1.0, side) / size;
+    mediump vec2 f = fract(uv * size - 0.5), g = f * (1.0 - f);
+    mediump vec3 c = textureLod(t, uv, 0.0).rgb;
+    return clamp(c + 0.3 * (g.x + g.y) * (2.0 * c - textureLod(t, uv - o, 0.0).rgb - textureLod(t, uv + o, 0.0).rgb), 0.0, 1.0);
+}
+#endif
 
 mediump vec3 synthesize(vec2 pos) {
     vec2 fp = pos * pc.f[0].xy;
@@ -55,8 +67,13 @@ mediump vec3 synthesize(vec2 pos) {
     } else
 #endif
     {
+#ifdef SHARP
+        wa = sharp(T0, ua, 1.0);
+        wb = sharp(T1, ub, -1.0);
+#else
         wa = textureLod(T0, ua, 0.0).rgb;
         wb = textureLod(T1, ub, 0.0).rgb;
+#endif
     }
     // CLAMP_TO_EDGE repeats the border pixel where one frame has no picture (the warp leaves it): use the other frame there.
     bool outA = any(greaterThan(abs(ua - 0.5), vec2(0.5))), outB = any(greaterThan(abs(ub - 0.5), vec2(0.5)));

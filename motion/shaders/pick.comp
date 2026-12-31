@@ -5,6 +5,8 @@
 // A wrong long vector often joins background to background past the thing in front, and fits a hair better. So a long one has to fit
 // better the more, the better standing still fits, and one that shows what neither picture has near by (range.comp) is judged worse,
 // unless the picture moves the same way where its ends lie: a camera that turns.
+// pick: a long vector that wins is looked at once more, as in search.comp (OVER): if it joins the background past a thing that both
+// pictures show here, the cell keeps what it had or stands still. Only the winner, as charging every candidate took 0.2 ms.
 // T0, T1 look.comp of both frames, T2 field to take from, T3 (pick1) the final field of the pair before, (pick) range.comp. Out: vector, its cost,
 // cost of standing still
 // i[0] = grid w, h, level w, h;  i[1] = grid of T2 w, h, distance of the neighbours, the first pass (pick)
@@ -36,6 +38,25 @@ float raw(vec2 v) {
     return s / 5.0;
 }
 
+#ifndef FIXED_N
+float over(vec2 v) {
+    float far = smoothstep(12.0, 24.0, length(v)), er = 0.0, d = 0.0;
+    if (far <= 0.0) return 0.0;
+    float other = smoothstep(3.0, 6.0, min(length(field(centre - v) - v), length(field(centre + v) - v)));
+    if (other <= 0.0) return 0.0;
+    const vec4 W = vec4(1.0, 2.0, 2.0, 2.0);
+    for (int k = 0; k < 5; ++k) {
+        vec2 q = centre + AT[k];
+        vec4 a = textureLod(T0, (q - v) * inv, 0.0), b = textureLod(T1, (q + v) * inv, 0.0),
+             za = textureLod(T0, q * inv, 0.0), zb = textureLod(T1, q * inv, 0.0), m = 0.5 * (a + b);
+        er += dot(max(min(abs(za - m), abs(zb - m)) - abs(za - zb) - abs(a - b), vec4(0.0)), W);
+        d += dot(abs(a - textureLod(T0, (q + v) * inv, 0.0)) + abs(textureLod(T1, (q - v) * inv, 0.0) - b), W);
+    }
+    er *= far;
+    return er > 0.02 ? 0.8 * other * max(er - 0.25 * d, 0.0) : 0.0;
+}
+#endif
+
 float longer(vec2 v, float still) { return pc.f[1].y * still * length(v); }
 
 void main() {
@@ -57,7 +78,7 @@ void main() {
     range = texelFetch(T3, g, 0).zw;
     vec4 m = texelFetch(T2, g, 0);
     if (pc.i[1].w == 1) m.z = raw(m.xy);  // pick1 did not look at the range
-    if (m.z < pc.f[1].x) {
+    if (m.z < pc.f[1].x && (pc.i[1].w == 0 || dot(m.xy, m.xy) < 144.0)) {  // the first pass looks at every long one
         imageStore(O0, g, m);
         return;
     }
@@ -69,6 +90,15 @@ void main() {
         if (q == v) continue;
         float r = raw(q), t = r + pc.f[0].w + longer(q, still);
         if (t < best) { best = t; cost = r; v = q; }
+    }
+    float more = v == vec2(0.0) ? 0.0 : over(v);
+    if (more > 0.0) {
+        float own = v == m.xy ? 1e9 : m.z + longer(m.xy, still);
+        if (min(own, still) < best + more) {
+            bool keep = own < still;
+            v = keep ? m.xy : vec2(0.0);
+            cost = keep ? m.z : still;
+        } else cost += more;
     }
 #endif
     imageStore(O0, g, vec4(v, cost, still));

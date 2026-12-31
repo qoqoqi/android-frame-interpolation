@@ -685,8 +685,12 @@ struct Live : Engine {
     static constexpr int TAP_OTHER_SIZE = 5;  // exit code: the buffers are not of the planned size ("tell buffers WxH" says which)
     // An app can have several layers of the same size (Skull on the Duo: one per screen). The one on the main screen is
     // found by the id of the buffer SurfaceFlinger showed there (Live.java); until then the tap sends all of them.
-    uint64_t tapBuffer = 0;
-    uint32_t tapLayer = 0;
+    // While an app opens, its buffers are replaced as soon as the system bars are gone, and those from before never come again.
+    // So Live.java looks several times (tapShown), and any of the last few it saw will do.
+    std::atomic<uint64_t> tapBuffers[8] = {};
+    std::atomic<uint32_t> tapLayer{0};
+    bool tapFits = false;     // a picture of the planned size came
+    int64_t tapOther = 0;     // before that: since when they have another size
     int64_t tapSince = 0;
     int (*bufferId)(const AHardwareBuffer*, uint64_t*) = nullptr;  // AHardwareBuffer_getId, Android 12 and later
     tap::Receiver<AHardwareBuffer*> rx;
@@ -705,7 +709,8 @@ struct Live : Engine {
 
     // The tap connects to us (it tries once a second) and is told which app to follow.
     bool tapListenOn(uint32_t uid, bool checked, uint64_t buffer) {
-        tapUid = uid, tapChecked = checked, tapBuffer = buffer;
+        tapUid = uid, tapChecked = checked;
+        tapShown(buffer);
         if (void* nw = dlopen("libnativewindow.so", RTLD_NOW | RTLD_NOLOAD))
             bufferId = reinterpret_cast<int (*)(const AHardwareBuffer*, uint64_t*)>(dlsym(nw, "AHardwareBuffer_getId"));
         if (!bufferId) {
@@ -741,7 +746,7 @@ struct Live : Engine {
         }
         const timeval tv{0, 100000};  // a message cut in two by a stalled sender does not hold us longer
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        if (!want(s, tapLayer ? tapLayer : tap::ALL_LAYERS)) {
+        if (!want(s, tapLayer ? tapLayer.load() : tap::ALL_LAYERS)) {
             close(s);
             return;
         }
@@ -749,6 +754,21 @@ struct Live : Engine {
         tapSince = now();
         std::printf("tap: connected, following uid %u\n", tapUid);
         std::fflush(stdout);
+    }
+
+    // From a thread of Live.java: the main screen shows this buffer now. True once its layer is known.
+    bool tapShown(uint64_t buffer) {
+        bool known = !buffer;
+        for (auto& b : tapBuffers) known |= b == buffer;
+        if (!known) tapBuffers[tapNext++ % std::size(tapBuffers)] = buffer;
+        return tapLayer != 0;
+    }
+    uint32_t tapNext = 0;  // tapShown only
+
+    bool wasShown(uint64_t buffer) const {
+        for (const auto& b : tapBuffers)
+            if (buffer && b == buffer) return true;
+        return false;
     }
 
     bool want(int s, uint32_t layer) {
@@ -780,13 +800,13 @@ struct Live : Engine {
             }
             if (!tapLayer) {  // FRAME: usage is the layer
                 uint64_t id = 0;
-                if (bufferId(rx.slot[x.slot], &id) == 0 && id == tapBuffer && want(tapSock, uint32_t(x.usage))) {
+                if (bufferId(rx.slot[x.slot], &id) == 0 && wasShown(id) && want(tapSock, uint32_t(x.usage))) {
                     tapLayer = uint32_t(x.usage);
-                    std::printf("tap: the main screen shows layer %u\n", tapLayer);
+                    std::printf("tap: the main screen shows layer %u\n", tapLayer.load());
                     std::fflush(stdout);
                 } else {
                     if (f >= 0) close(f);
-                    if (now() - tapSince > 3 * Pace::SEC) DIE("tap: no frame with buffer %llu came in 3 s", static_cast<unsigned long long>(tapBuffer));
+                    if (now() - tapSince > 3 * Pace::SEC) DIE("tap: no frame with a buffer the main screen showed came in 3 s");
                     continue;
                 }
             }
@@ -796,10 +816,15 @@ struct Live : Engine {
             }
             if (int(x.width) != W || int(x.height) != H) {  // the plan is made for one size: whoever started us makes another
                 if (f >= 0) close(f);
+                if (!tapFits) {  // an app that is just opening may still grow to the planned size
+                    if (!tapOther) tapOther = now();
+                    if (now() - tapOther < Pace::SEC) continue;
+                }
                 std::printf("tell buffers %ux%u\n", x.width, x.height);
                 std::fflush(stdout);
                 _exit(TAP_OTHER_SIZE);
             }
+            tapFits = true;
             if (*hb) AHardwareBuffer_release(*hb);
             if (*fd >= 0) close(*fd);
             *hb = rx.slot[x.slot];
@@ -1128,6 +1153,10 @@ struct ScreenWatch {
         }).detach();
     }
 };
+
+extern "C" JNIEXPORT jboolean JNICALL Java_Live_tapShown(JNIEnv*, jclass, jlong buffer) {
+    return live.tapShown(uint64_t(buffer));
+}
 
 extern "C" JNIEXPORT void JNICALL Java_Live_refresh(JNIEnv*, jclass, jdouble hz) {
     if (hz >= 20 && hz <= 500) live.cycleNow = int64_t(1e9 / hz);

@@ -73,6 +73,14 @@ public class TapTest {
         // Stable for more than a minute: this is a new resize, not a continuation of the old loop.
         check(changing.ended(Tap.OTHER_SIZE, 163501).startsWith("again"));
         check(start(changing, 163501).get("FG_TAP_SIZE").equals("1600x900"));
+
+        final Tap closed = new Tap();  // closing the game, however often, is no failure
+        closed.wanted(true);
+        for (int k = 0; k < 5; ++k) {
+            check(start(closed, 1000 * k).containsKey("FG_TAP"));
+            closed.ended(Tap.GONE, 1000 * k + 500);
+            check(closed.app.isEmpty());
+        }
         System.out.println("low-latency mode: when it is used ok");
     }
 }

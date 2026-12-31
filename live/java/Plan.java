@@ -11,15 +11,20 @@ import java.util.List;
  * compares the two byte by byte (../test/PlanTest.java).
  */
 final class Plan {
-    private static final String[] KERNELS = {"look", "half", "pack3", "search4", "search4p", "median", "cut", "pick1", "pick", "fixed", "mix", "mid", "keep", "near", "range"};
-    private static final int LOOK = 0, HALF = 1, PACK3 = 2, SEARCH4 = 3, SEARCH = 4, MEDIAN = 5, CUT = 6, PICK1 = 7, PICK = 8, FIXED = 9, MIX = 10, MID = 11, KEEP = 12, NEAR = 13, RANGE = 14;
+    private static final String[] KERNELS = {"look", "half", "pack3", "search4", "search4p", "search4o", "median", "cut", "pick1", "pick", "fixed", "mix", "mid", "keep", "near", "range"};
+    private static final int LOOK = 0, HALF = 1, PACK3 = 2, SEARCH4 = 3, SEARCH = 4, LAST = 5, MEDIAN = 6, CUT = 7, PICK1 = 8, PICK = 9, FIXED = 10, MIX = 11, MID = 12, KEEP = 13, NEAR = 14, RANGE = 15;
     private static final int RGBA8 = 0, R16F = 1, RGBA16F = 2, LEVELS = 4, OP = 44;
 
     private final List<int[]> images = new ArrayList<>(), ops = new ArrayList<>();
 
     static byte[] fine(int w, int h) {
+        return fine(w, h, false);
+    }
+
+    /** `dense`: small pictures are matched as large as those of 1080p. */
+    static byte[] fine(int w, int h, boolean dense) {
         // the pictures are matched at 640x360 for 1080p; larger screens get about the same, not more
-        return new Plan().encode(w, h, w * h > 3000000 ? 4 : 3);
+        return new Plan().encode(w, h, w * h > 3000000 ? 4 : dense && w * h <= 1100000 ? 2 : 3);
     }
 
     /** The size to work at instead of a screen of w x h: the display hardware draws the result larger. About 1080p for a tablet, 3/4 of a smaller screen. */
@@ -98,7 +103,7 @@ final class Plan {
             final boolean fine = phase == 2, coarsest = l == LEVELS - 1, far = coarsest && phase == 0, has = !coarsest || far, own = fine || coarsest;
             final double ratio = fine || far ? 1 : .5, up = 1 << l;
             final int o = has ? v + 1 : v;
-            run(coarsest ? SEARCH4 : SEARCH, gw[l], gh[l], new int[]{packed[0][l], packed[1][l], has ? v : packed[0][l], fine || far ? packed[0][l] : history}, o, true,
+            run(coarsest ? SEARCH4 : l == 0 && !fine ? LAST : SEARCH, gw[l], gh[l], new int[]{packed[0][l], packed[1][l], has ? v : packed[0][l], fine || far ? packed[0][l] : history}, o, true,
                     new int[]{gw[l], gh[l], w[l], h[l], own ? gw[l] : gw[l + 1], own ? gh[l] : gh[l + 1], has ? 1 : 0, fine ? 0 : 1, 4, own ? 0 : 4, far ? 3 : 2, fine || far ? 0 : 1},
                     4, ratio, 1 / ratio, l < 2 ? 3 : 4, -1, 1, fine ? 0 : .002, fine ? 0 : far ? .012 : .006, fine ? .5 : far ? 4 : 1, 1 / up, up / (4 * gw[0]), up / (4 * gh[0]), 2, .005, fine ? 0 : 15, fine ? 0 : .25);
             v = o;

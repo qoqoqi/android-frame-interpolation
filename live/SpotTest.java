@@ -35,6 +35,12 @@ public class SpotTest {
         check(Spot.noSecureWindow(WINDOWS, "a.game"), "the secure window of another app does not count");
         check(!Spot.noSecureWindow(WINDOWS.replace("fl=KEEP", "fl=SECURE KEEP"), "a.game"), "secure");
         refused(() -> Spot.noSecureWindow("", "a.game"), "no list");
+        try {
+            Spot.noSecureWindow(WINDOWS, "a.gone");
+            check(false, "gone");
+        } catch (Spot.Gone e) {  // told apart from a list that cannot be read
+        }
+        check(s.samePlace(Spot.find(NEW, "a.game")) && !s.samePlace(Spot.find(OLD, "a.game")), "place");
         System.out.println("spot ok");
     }
 }
