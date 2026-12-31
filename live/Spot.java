@@ -18,18 +18,63 @@ final class Spot {
         return x == o.x && y == o.y && across == o.across && down == o.down;
     }
 
-    /** False with a secure window of the app. The tap may send only without one. Throws where the list is not understood. */
+    /** False with a secure window of the app. Throws if a window's flags cannot be verified.
+     * A missing app is distinct from an unreadable or partial answer. */
     static boolean noSecureWindow(String windows, String pkg) {
-        boolean mine = false, seen = false;
+        boolean window = false, mine = false, flags = false, own = false, incomplete = false, other = false;
         for (String l : windows.split("\n")) {
-            if (l.startsWith("  Window #")) mine = l.contains(" " + pkg + "/") || l.contains(" " + pkg + "}");
-            else if (mine && l.trim().startsWith("fl=")) {
-                seen = true;
-                if ((" " + l.trim().substring(3) + " ").contains(" SECURE ")) return false;
+            if (l.startsWith("  Window #")) {
+                incomplete |= mine && !flags;
+                window = true;
+                mine = l.contains(" " + pkg + "/") || l.contains(" " + pkg + "}");
+                own |= mine;
+                flags = false;
+            } else if (window && l.trim().startsWith("fl=")) {
+                final String value = l.trim().substring(3).trim();
+                if (value.isEmpty()) continue;
+                flags = true;
+                if (mine && (" " + value + " ").contains(" SECURE ")) return false;
+                if (!mine) other = true;
             }
         }
-        if (!seen) throw new Gone(pkg);
-        return true;
+        if (own) {
+            if (incomplete || (mine && !flags)) throw new IllegalStateException("cannot read window flags of " + pkg);
+            return true;
+        }
+        // AOSP's named-window dump prints this when none match (or the command is not supported).
+        // The watcher confirms it against an unfiltered list before letting an exit skip the retry budget.
+        if (other || windows.trim().equals("Bad window command, or no windows match: " + pkg + "\nUse -h for help."))
+            throw new Gone(pkg);
+        throw new IllegalStateException("cannot read windows of " + pkg);
+    }
+
+    /** Only a possible departure is worth another dump. Failed confirmation counts against the retry budget. */
+    static boolean confirmedGone(Exception cause, String pkg, java.util.concurrent.Callable<String> all) {
+        if (!(cause instanceof Gone)) return false;
+        final String windows;
+        try {
+            windows = all.call();
+        } catch (Exception e) {
+            return false;
+        }
+        return confirmedGone(windows, pkg);
+    }
+
+    /** Only an actual, unfiltered window list can confirm that a game's window has gone. */
+    static boolean confirmedGone(String windows, String pkg) {
+        // This field comes after the window list. A timeout may print a partial list even with exit code 0.
+        if (!windows.contains("WINDOW MANAGER WINDOWS (dumpsys window windows)") || windows.contains("DUMP TIMEOUT")) return false;
+        boolean complete = false;
+        for (String l : windows.split("\n")) if (l.trim().startsWith("mTopFocusedDisplayId=")) complete = true;
+        if (!complete) return false;
+        try {
+            noSecureWindow(windows, pkg);
+        } catch (Gone e) {
+            return true;
+        } catch (IllegalStateException e) {
+            return false;
+        }
+        return false;
     }
 
     /** `list`: dumpsys SurfaceFlinger. Only a shift and a scale are understood. */

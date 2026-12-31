@@ -116,7 +116,10 @@ public class Live {
                     }
                 } catch (Exception e) {  // no answer, or the app is just changing its window: if it stays so, the same as a secure one
                     if (++unsure < 4) continue;
-                    if (e instanceof Spot.Gone) {
+                    // The named dump may say no match even when the game still has a window. Only skip the
+                    // retry budget for a departure confirmed by an ordinary window list. Ask once, with a short
+                    // dumpsys deadline; an error, a partial list or a still-present window means fall back.
+                    if (Spot.confirmedGone(e, pkg, () -> sh("dumpsys", "-t", "1", "window", "windows"))) {
                         System.out.println("tap: " + e.getMessage());
                         System.exit(7);
                     }
