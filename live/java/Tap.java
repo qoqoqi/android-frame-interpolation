@@ -28,7 +28,11 @@ final class Tap {
     private final Map<String, String> sizes = new HashMap<>();
     private long since, next;
     private int fails;
-    private boolean resized;  // one free size correction before the normal retry limit
+    // Free size corrections before the normal retry limit: the first ever, and a game opened again shows pictures without the system
+    // bars' room first, then full ones. Forgotten after a minute, as the same game opened again is no other app in front.
+    private static final int RESIZES = 3;
+    private int resized;
+    private long resizedAt;
 
     // ---- loading ----
 
@@ -79,7 +83,7 @@ final class Tap {
     void fresh() {
         fails = 0;
         next = 0;
-        resized = false;
+        resized = 0;
     }
 
     boolean due(String front, Collection<String> games, long now) {
@@ -112,8 +116,10 @@ final class Tap {
         if (exit == GONE) return "the app is gone";  // no failure. A start without a window of it is one (exit 4), so this cannot go round
         if (exit == OTHER_SIZE && seen.matches("[1-9][0-9]{1,4}x[1-9][0-9]{1,4}")) {
             final boolean changed = !seen.equals(sizes.put(was, seen));
-            if (changed && !resized) {
-                resized = true;
+            if (now - resizedAt > 60000) resized = 0;
+            if (changed && resized < RESIZES) {
+                ++resized;
+                resizedAt = now;
                 return "again with pictures of " + seen;
             }
             // Alternating buffer sizes must also use the failure backoff, even if every new size differs.
