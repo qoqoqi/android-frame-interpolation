@@ -45,10 +45,29 @@ public class TapTest {
         t.ended(Tap.OTHER_SIZE, 200001);
         check(start(t, 300000).get("FG_TAP_SIZE").equals("1080x1920"));
         check(t.wanted(false) && start(t, 300001).isEmpty() && !t.wanted(false));  // turning it off ends the one that runs
-        // A game can alternate between two buffer sizes. Only the first correction is free, even across retries.
+        // A game opened again: pictures with room for the system bars, then full ones. No failure, and none a minute later either.
+        final Tap reopened = new Tap();
+        reopened.wanted(true);
+        for (int k = 0; k < 6; ++k) {
+            final long at = 61000L * k;
+            start(reopened, at);
+            reopened.seen = "1025x1920";
+            check(reopened.ended(Tap.OTHER_SIZE, at + 500).startsWith("again"));
+            start(reopened, at + 500);
+            reopened.seen = "1080x1920";
+            check(reopened.ended(Tap.OTHER_SIZE, at + 1000).startsWith("again"));
+            check(start(reopened, at + 1000).get("FG_TAP_SIZE").equals("1080x1920"));
+        }
+        // A game can alternate between two buffer sizes. Only the first three corrections are free, even across retries.
         final Tap changing = new Tap();
         changing.wanted(true);
         start(changing, 0);
+        changing.seen = "1920x1080";
+        check(changing.ended(Tap.OTHER_SIZE, 125).startsWith("again"));
+        start(changing, 125);
+        changing.seen = "1600x900";
+        check(changing.ended(Tap.OTHER_SIZE, 250).startsWith("again"));
+        start(changing, 250);
         changing.seen = "1920x1080";
         check(changing.ended(Tap.OTHER_SIZE, 500).startsWith("again"));
         check(start(changing, 500).get("FG_TAP_SIZE").equals("1920x1080"));
@@ -61,18 +80,27 @@ public class TapTest {
         check(start(changing, 101499).isEmpty());
         check(start(changing, 101500).get("FG_TAP_SIZE").equals("1920x1080"));
         changing.seen = "1600x900";
-        check(changing.ended(Tap.OTHER_SIZE, 102000).equals("copying the screen"));
+        check(changing.ended(Tap.OTHER_SIZE, 102000).startsWith("again"));  // more than a minute after the last free one
+        start(changing, 102000);
+        changing.seen = "1920x1080";
+        check(changing.ended(Tap.OTHER_SIZE, 102500).startsWith("again"));
+        start(changing, 102500);
+        changing.seen = "1600x900";
+        check(changing.ended(Tap.OTHER_SIZE, 102700).startsWith("again"));
+        start(changing, 102700);
+        changing.seen = "1920x1080";
+        check(changing.ended(Tap.OTHER_SIZE, 103000).equals("copying the screen"));
         check(!changing.due("game", List.of("game"), Long.MAX_VALUE));
 
         changing.fresh();
-        check(start(changing, 103000).get("FG_TAP_SIZE").equals("1600x900"));
-        changing.seen = "1920x1080";
-        check(changing.ended(Tap.OTHER_SIZE, 103500).startsWith("again"));
-        start(changing, 103500);
+        check(start(changing, 104000).get("FG_TAP_SIZE").equals("1920x1080"));
         changing.seen = "1600x900";
+        check(changing.ended(Tap.OTHER_SIZE, 104500).startsWith("again"));
+        start(changing, 104500);
+        changing.seen = "1920x1080";
         // Stable for more than a minute: this is a new resize, not a continuation of the old loop.
-        check(changing.ended(Tap.OTHER_SIZE, 163501).startsWith("again"));
-        check(start(changing, 163501).get("FG_TAP_SIZE").equals("1600x900"));
+        check(changing.ended(Tap.OTHER_SIZE, 164501).startsWith("again"));
+        check(start(changing, 164501).get("FG_TAP_SIZE").equals("1920x1080"));
 
         final Tap closed = new Tap();  // closing the game, however often, is no failure
         closed.wanted(true);

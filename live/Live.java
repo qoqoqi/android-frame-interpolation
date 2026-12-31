@@ -79,11 +79,22 @@ public class Live {
         throw new IllegalStateException("no package " + pkg);
     }
 
+    // An app comes to the front before it has drawn anything, a game that loads for a while well before.
+    static Spot firstSpot(String pkg) throws Exception {
+        for (final long end = SystemClock.elapsedRealtime() + 3000; ; Thread.sleep(200)) {
+            try {
+                return Spot.find(sh("dumpsys", "SurfaceFlinger"), pkg);
+            } catch (IllegalStateException e) {
+                if (SystemClock.elapsedRealtime() > end) throw e;
+            }
+        }
+    }
+
     // True: the tap brings the pictures. The window manager is asked for secure windows every 2 s from then on.
     static boolean tapOn(String pkg) {
         try {
+            final Spot s = firstSpot(pkg);
             if (!Spot.noSecureWindow(sh("dumpsys", "window", "windows"), pkg)) throw new IllegalStateException(pkg + " shows a secure window");
-            final Spot s = Spot.find(sh("dumpsys", "SurfaceFlinger"), pkg);
             // A game may draw its pictures for the panel as it is built (portrait on the Duo) and let the screen show them
             // turned without work. Then the overlay gets the same pictures, with the window turned the other way.
             if (!tap(uidOf(pkg), true, s.buffer, s.layer, (W < H) != (screenW < screenH))) return false;
