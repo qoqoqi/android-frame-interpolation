@@ -18,11 +18,14 @@ An app that makes new frames between the frames on the screen of an Android devi
 
 ![First page of the app](app/guide/app.png)
 
-This is one person's project. The current version is **0.25**, with engine **5** in it. It may not work on every device.
+This is one person's project. The current version is **0.25**, with engine **6** in it. It may not work on every device.
 
 The app and the installer are in English unless the system is set to Korean. The manual and most documents are in Korean. If this page and the [Korean README](README.md) differ, the Korean one is newer.
 
 ## Recent changes
+### Engine 6 (2026-12-31)
+Fixed repeated addition of the same occlusion cost across motion refinement passes, which could turn valid motion into a stationary vector. Press **Check for updates** in app 0.24 or 0.25.
+
 ### Engine 5 (2026-12-31)
 It is inside 0.25. If you already have the app, press **Check for updates**; the app is not installed again.
 
