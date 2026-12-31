@@ -19,16 +19,9 @@ public class OptionsTest {
         if (!ok) throw new AssertionError(what);
     }
 
-    /** No choice that lacks what it needs. */
-    private static boolean calm(Set<String> on) {
-        return !on.contains("more") || on.contains("even");
-    }
-
     /** The rules of engine.txt, written out. */
     private static Map<String, String> before(String key, boolean on, Set<String> now) {
         final Map<String, Boolean> e = new TreeMap<>();
-        if (on && key.equals("more")) e.put("even", true);
-        if (!on && key.equals("even")) e.put("more", false);
         e.put(key, on);
         final Map<String, String> r = new TreeMap<>();
         for (Map.Entry<String, Boolean> x : e.entrySet()) if (now.contains(x.getKey()) != x.getValue()) r.put(x.getKey(), x.getValue() ? "1" : "0");
@@ -42,9 +35,9 @@ public class OptionsTest {
     /** As Engine reads it. */
     private static Options read(String words) {
         final Set<String> on = new HashSet<>(Arrays.asList(words.split(" ")));
-        String lead = "auto";
-        for (String w : on) if (w.startsWith("lead=")) lead = w.substring(5);
-        return new Options(lead, on::contains);
+        String lead = "auto", more = "0";
+        for (String w : on) if (w.startsWith("lead=")) lead = w.substring(5); else if (w.startsWith("more=")) more = w.substring(5);
+        return new Options(lead, more, on::contains);
     }
 
     public static void main(String[] args) throws Exception {
@@ -73,7 +66,7 @@ public class OptionsTest {
         check(some.offered(some.item("a")) && !some.offered(some.item("b")) && some.offered(some.item("c")) && some.item("c").ask[2].equals("글\n줄"), "only and ask");
         some.here("AYN", s -> false);
         check(!some.offered(some.item("a")), "without the service");
-        check(c.words(k -> null).equals("hold lead=auto even bar") && c.words(k -> "nonsense").equals(c.words(k -> null)), "at first: " + c.words(k -> null));
+        check(c.words(k -> null).equals("hold lead=auto even bar more=0") && c.words(k -> "nonsense").equals(c.words(k -> null)), "at first: " + c.words(k -> null));
 
         final int n = KEYS.length;
         final byte[] fine = Plan.fine(1280, 720), dense = Plan.fine(1280, 720, true), large = Plan.fine(1920, 1080);
@@ -85,12 +78,15 @@ public class OptionsTest {
                 if ((mask >> k & 1) != 0) on.add(KEYS[k]);
                 kept.put(KEYS[k], on.contains(KEYS[k]) ? "1" : "0");
             }
-            final Options o = new Options(lead, on::contains);
+            final Options o = new Options(lead, on.contains("more") ? "1" : "0", on::contains);
             final String at = lead + " " + on;
             final boolean low = lead.equals("low");
             check(Arrays.equals(o.plan(1280, 720), on.contains("dense") ? dense : fine) && Arrays.equals(o.plan(1920, 1080), large), "plan: " + at);
             final Map<String, String> e = o.environment();
-            check(e.containsKey("FG_MORE") == (on.contains("more") && on.contains("even") && !low), "more: " + at);  // Live ignored it with low latency
+            check(java.util.Objects.equals(e.get("FG_GOAL"), on.contains("more") && !low ? "120" : null), "goal: " + at);
+            final Map<String, String> sixty = new HashMap<>(kept);
+            sixty.put("more", "60");
+            check(java.util.Objects.equals(read(c.words(sixty::get)).environment().get("FG_GOAL"), low ? null : "60"), "60: " + at);
             check(e.containsKey("FG_LOW_LATENCY") == low && e.containsKey("FG_SHARP") == on.contains("sharp"), at);
             check(e.containsKey("FG_UNEVEN") != on.contains("even") && e.containsKey("FG_KEEPBAR") != on.contains("bar"), at);
             check((o.size(1920, 1080)[0] == 1440) == on.contains("small"), "size: " + at);
@@ -105,16 +101,12 @@ public class OptionsTest {
             old.put("lowLatency", low);
             old.put("fine", true);
             final Map<String, String> now = Choices.since023(old::get);
-            final Set<String> after = new HashSet<>();
-            for (String k : KEYS) if (c.on(k, now::get)) after.add(k);
-            check(same(new Options(lead, k -> on.contains(k) && !LATER.contains(k)), read(c.words(now::get))) && calm(after), "since 0.23: " + at + " gives " + now);
+            // (without Even spacing the switch did nothing then)
+            check(same(new Options(lead, on.contains("more") && on.contains("even") ? "1" : "0", k -> on.contains(k) && !LATER.contains(k)), read(c.words(now::get))), "since 0.23: " + at + " gives " + now);
             // whatever is pressed changes the same as before, applies, and still nothing hides another
-            if (calm(on)) for (String key : KEYS) for (boolean to : new boolean[]{false, true}) {
+            for (String key : KEYS) for (boolean to : new boolean[]{false, true}) {
                 final Map<String, String> change = c.with(key, to ? "1" : "0", kept::get);
                 check(change.equals(before(key, to, on)), key + " " + to + ": " + at + " gives " + change);
-                final Set<String> next = new HashSet<>(on);
-                for (Map.Entry<String, String> x : change.entrySet()) if (x.getValue().equals("1")) next.add(x.getKey()); else next.remove(x.getKey());
-                check(calm(next) && next.contains(key) == to, key + " " + to + ": " + at);
             }
             for (String to : new String[]{"auto", "low", "3"}) check(c.with("lead", to, kept::get).equals(to.equals(lead) ? Map.of() : Map.of("lead", to)), "lead " + to + ": " + at);
         }

@@ -4,6 +4,7 @@
 #include "../engine/engine.hpp"
 #include "latency.hpp"
 #include "even.hpp"
+#include "sixty.hpp"
 #include "pace.hpp"
 #include "rest.hpp"
 #include "sift.hpp"
@@ -60,6 +61,9 @@ struct Live : Engine {
     std::atomic<int64_t> cycleNow{0};  // the refresh of the screen has changed to this (ns)
     const bool more = std::getenv("FG_MORE");  // a picture for every refresh from a game at 30 to 45 fps
     const double moreMs = more && std::atof(std::getenv("FG_MORE")) > 1 ? std::atof(std::getenv("FG_MORE")) : 37.5;  // FG_MORE=<ms>: games down to this beat, for tests
+    const double goal = std::getenv("FG_GOAL") ? std::atof(std::getenv("FG_GOAL")) : 0;  // slower games on a fixed grid of so many fps
+    Sixty grid;
+    int64_t gridAt = 0;  // the refresh the last capture belongs to
     static constexpr double MOST = 6.5;  // no more pictures than the ring of frames has room for
     Even even;  // which of the refreshes after the lead
     Rest rest;
@@ -589,6 +593,8 @@ struct Live : Engine {
         pace.resume(now());
         latency.reset(stamp, true);
         even.restart();
+        grid.restart();
+        gridAt = 0;
         shots.clear();
         sift = {};
         tilt = 0;
@@ -722,6 +728,21 @@ struct Live : Engine {
             even.more = more && !lowLatency && displayTiming;
             even.most = std::min(MOST, moreMs * 1e6 / double(r));  // the same games on every screen: 30 fps is 4 refreshes at 120 Hz, 4.8 at 144
             Even next = even;  // kept if this turns out to be a new picture
+            // The grid counts whole refreshes from one capture to the next. The rounded distance of their times will not do:
+            // where the times waver within a refresh (AYN Nova), it is now and then one off from the refreshes the two are
+            // planned from, and the pictures come 1 and 3 refreshes apart instead of 2.
+            level(s, r);
+            int64_t slotAt = snap(s + tilt);
+            if (gridAt && slotAt < gridAt + r / 2 && gap > 0) slotAt = gridAt + r;
+            const int steps = gridAt ? int(std::min(1000., double(slotAt - gridAt) / double(r) + .5)) : gap;
+            Sixty nextGrid = grid;
+            nextGrid.span = Sixty::grid(1e9 / double(r), goal);
+            nextGrid.spare = goal > 60 ? 2 : 0;  // one picture held for 16 ms is hardly seen; at 60 fps it would be 33
+            nextGrid.least = goal > 60 ? 1e9 / 70 / double(r) : 0;  // from about 70 fps on a game is smooth: it keeps its real pictures
+            Sixty::Shot fixed[Sixty::MOST];
+            // -1: the ordinary way (the start, a still screen, a game faster than the grid)
+            int onGrid = goal > 0 && !lowLatency && displayTiming && !bypass ? nextGrid.step(steps, fixed) : -1;
+            if (!have || rest.state != Rest::WORK) onGrid = -1;
 
             const bool useImmediate = lowLatency && !bypass && latency.active && gap <= 12;
             if (useImmediate != immediate) {
@@ -730,11 +751,10 @@ struct Live : Engine {
             }
             const bool isolated = !immediate && !bypass && pace.isolatedHold(gap, r, even.gaps);
             const Even::Slot slot = next.step(gap, isolated);
-            const bool interp = have && !bypass && (immediate ? gap >= 1 : slot.mid >= 0) && rest.state == Rest::WORK;
+            const bool interp = onGrid < 0 && have && !bypass && (immediate ? gap >= 1 : slot.mid >= 0) && rest.state == Rest::WORK;
             take(in, fd);
             // With little lead the system wants the frame before the answer of the comparison is there. So it is sent
             // unseen. If the capture turns out to be no new picture, that frame looks like the one already shown.
-            level(s, r);
             target = s + tilt + (immediate ? 1 : pace.lead + (interp ? slot.mid : bypass ? 0 : slot.real)) * r;
             // the interpolated pictures: one, or one in every refresh up to the real frame
             const int mids = interp && !immediate && next.fills() ? slot.real - slot.mid : 1;
@@ -795,6 +815,7 @@ struct Live : Engine {
             stamp = s;
             if (lowLatency && !bypass) latency.capture(s, r);
             even = next;
+            grid = nextGrid, gridAt = slotAt;
             cur ^= 1;
             ++frames;
             ++fpsIn;
@@ -806,7 +827,39 @@ struct Live : Engine {
             }
             if (!record.empty()) keepFrame(diff > cells() / 100 * 45 && gap <= 6);
             const bool skipping = !early && (leave || (!immediate && interp && gap < 4 && snap(target) < lastDue + r * 3 / 4));
-            if (early) {
+            if (onGrid >= 0) {
+                // The pictures of the grid points between the two captures; there may be none.
+                const int64_t base = slotAt + pace.lead * r;
+                bool first = true;
+                pairSpan = nextGrid.span * r;
+                // With a picture in every refresh none is free to catch up in (see SLOW): leave a made one out.
+                bool without = nextGrid.span == 1 && slow >= SLOW && s - leftAt >= leavePause;
+                for (int k = 0; k < onGrid; ++k) {
+                    target = base + fixed[k].at * r;
+                    when = fixed[k].when;
+                    if (without && when < 1) {
+                        without = false;
+                        ++skipped;
+                        leavePause = s - leftAt < 4 * leavePause ? std::min(leavePause * 2, 64 * Pace::SEC) : Pace::SEC;
+                        leftAt = s;
+                        slow = 0, caught = pid;
+                        continue;
+                    }
+                    if ((real = when >= 1)) show(false);
+                    else if (!first) again();
+                    else {
+                        ++made;
+                        first = false;
+                        if (held && heldCur == (cur ^ 1)) {  // prepare()d for just this pair
+                            held = false;
+                            draw(ring[RING], heldIdx);
+                            send(ring[RING], heldIdx);
+                        } else {
+                            show(true);
+                        }
+                    }
+                }
+            } else if (early) {
                 ++made;
                 const int64_t last = target + toReal;
                 for (int k = 1; k < mids; ++k) target += r, when = moment(k), again();
@@ -835,7 +888,7 @@ struct Live : Engine {
                 } else pair(toReal);
             }
             real = true;
-            if (early || !interp || skipping) show(false);
+            if (onGrid < 0 && (early || !interp || skipping)) show(false);
             have = true;
             if (hidden && !--hidden) {
                 layers(true, true);

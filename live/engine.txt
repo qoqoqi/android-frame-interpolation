@@ -2,7 +2,7 @@
 # live/java says what they mean: Options.java for the picture, Features.java for the rest. In order of appearance; the pages are
 # "play" (on the home page), "picture" and "lab".
 # Raise the number with every engine that is given out: an app does not take one with a lower number than its own.
-number 6
+number 7
 # Whose it is: the app for AYN and Retroid has engines of its own.
 for general
 section play|화면 주사율|Refresh rate
@@ -17,10 +17,14 @@ section picture|부담|Load
 switch small|picture|0|해상도 줄여 처리|Reduced size|화면보다 작은 크기로 보간한 뒤 화면에 맞게 늘려 보여 줍니다. 화면 전체가 조금 부드러워지는 대신 GPU 부담이 크게 줄어듭니다. 태블릿처럼 화면이 큰 기기에서 프레임이 두 배로 늘지 않을 때 켜 보세요.|Interpolates at a smaller size and stretches the result to the screen. The whole picture gets a little softer, but the GPU load drops a lot. Try it on devices with a large screen, such as tablets, when the frame rate does not double.
 section picture|화면|Screen
 switch bar|picture|1|제스처 바 숨기기|Hide the gesture bar|보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.|Hides the gesture bar at the bottom while interpolating, so that frames are not shown late. If the wallpaper is black when you return home from a game, try turning this off.
-switch more|lab|0|30fps 게임을 120fps로|30 fps games to 120 fps|30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 간격 고르게가 필요해서 함께 켜집니다.|Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs Even spacing, which is turned on with it.
+section lab|목표 프레임|Target frame rate
+# "1" is 120 fps: it was a switch once, and who had it on keeps it
+choice more|lab|0
+option more|0|두 배로|Double|게임 프레임을 두 배로 늘립니다. 만들어 낸 그림이 가장 적습니다.|Doubles the frames of the game. Fewest made-up pictures.
+option more|60|60fps로 채우기|Fill to 60 fps|60fps보다 느린 게임을 항상 60fps로 채웁니다. 30~50fps를 오가는 게임에서 출렁임이 줄어듭니다. 만들어 낸 그림이 많아 움직이는 곳이 뭉개져 보일 수 있고, 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)쯤 늦어집니다.|Fills games slower than 60 fps up to an even 60 fps, so that games that wander between 30 and 50 fps feel steadier. More of the pictures are made up, so moving things may look softer, and controls respond about one refresh later (8 ms at 120 Hz).
+option more|1|120fps로 채우기|Fill to 120 fps|60fps보다 느린 게임을 항상 120fps로 채웁니다. 셋 가운데 가장 부드럽지만 만들어 내는 그림도 가장 많고 GPU를 더 씁니다. 조작 반응이 화면 한 번 바뀌는 시간쯤 늦어집니다. 120Hz 화면이 필요합니다.|Fills games slower than 60 fps up to an even 120 fps. The smoothest of the three, but it makes up the most pictures and uses more GPU. Controls respond about one refresh later. Needs a 120 Hz screen.
+section lab|화질|Picture
 switch sharp|lab|0|또렷하게 그리기|Sharper drawing|보간으로 만든 그림이 덜 흐려지게 합니다. 움직이는 화면의 잔 무늬가 더 남습니다. GPU를 조금 더 씁니다. 가장자리에 가는 테두리가 보이면 끄세요.|Keeps interpolated pictures from getting soft, so that more fine detail stays while things move. Uses a little more GPU. Turn it off if you see thin lines along edges.
 switch dense|lab|0|작은 화면 촘촘히 찾기|Closer search for small pictures|720p 이하 그림에서 움직임을 더 촘촘히 찾습니다. 작은 물체가 덜 사라지지만 장면에 따라 나빠질 수도 있고, GPU를 더 씁니다. 그보다 큰 화면에서는 달라지는 것이 없습니다.|Looks for motion more closely in pictures of up to 720p. Small things vanish less often, but some scenes can get worse, and it uses more GPU. Changes nothing on larger screens.
-# turning the first on turns the others on; turning one of them off turns the first off
-needs more even
 # while the first is so, the others stay chosen but do nothing
 mutes lead=low more

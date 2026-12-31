@@ -12,13 +12,16 @@ import java.util.function.Predicate;
 final class Options {
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
-    final boolean small, more, even, bar, sharp, dense;
+    /** Frames a second the output is filled up to: "60", "120" or "" for twice the game. */
+    final String goal;
+    final boolean small, even, bar, sharp, dense;
 
-    Options(String lead, Predicate<String> chosen) {
+    Options(String lead, String more, Predicate<String> chosen) {
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
         even = chosen.test("even");
         small = chosen.test("small");
-        more = chosen.test("more") && even && !this.lead.equals("low");
+        // "1" is 120: up to engine 6 this was a switch for 120 fps, and who had it on keeps that
+        goal = this.lead.equals("low") ? "" : "1".equals(more) ? "120" : "60".equals(more) ? "60" : "";
         bar = chosen.test("bar");
         sharp = chosen.test("sharp");
         dense = chosen.test("dense");
@@ -39,7 +42,7 @@ final class Options {
         if (lead.equals("low")) e.put("FG_LOW_LATENCY", "1");
         if (!even) e.put("FG_UNEVEN", "1");
         if (!bar) e.put("FG_KEEPBAR", "1");
-        if (more) e.put("FG_MORE", "1");
+        if (!goal.isEmpty()) e.put("FG_GOAL", goal);
         if (sharp) e.put("FG_SHARP", "1");
         return e;
     }
