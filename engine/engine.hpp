@@ -508,7 +508,7 @@ struct Engine : Work {
 
         pass = renderPass(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         passOff = renderPass(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        drawMid = drawing("mid_frag.spv");
+        drawMid = drawing(std::getenv("FG_SHARP") ? "mid_sharp_frag.spv" : "mid_frag.spv");
         drawReal = drawing("show.spv");
         VkDescriptorSetAllocateInfo fa{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         fa.descriptorPool = dp;

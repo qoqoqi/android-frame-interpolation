@@ -18,18 +18,23 @@ An app that makes new frames between the frames on the screen of an Android devi
 
 ![First page of the app](app/guide/app.png)
 
-This is one person's project. The current version is **0.25**, with engine **2** in it. It may not work on every device.
+This is one person's project. The current version is **0.25**, with engine **3** in it. It may not work on every device.
 
 The app and the installer are in English unless the system is set to Korean. The manual and most documents are in Korean. If this page and the [Korean README](README.md) differ, the Korean one is newer.
 
 ## Recent changes
+### Engine 3 (2026-12-28)
+It is inside 0.25. If you already have the app, press **Check for updates**; the app is not installed again.
+
+- **Fewer loose pieces and thin lines** around moving things. You told us there were more of them than in 0.23.
+- Bright thin things are wiped away less when the camera turns fast.
+- It uses a little more GPU time (0.3 to 0.5 ms per frame on the Retroid Pocket Duo).
+
 ### App 0.25 (2026-12-27)
 - **Check for updates** failed now and then. It now tries once more by itself when there is no answer, and says why if that fails, too.
 - Feedback now also says **which engine** you use.
 
 ### Engine 2 (2026-12-27)
-It is inside 0.25. In 0.24, press **Check for updates**; the app is not installed again.
-
 - **Fewer dark spots.** They used to flicker behind smoke and fire in 30 fps games.
 - **Logos or parts of the screen that appear at once or fade** no longer break up into black.
 - **No more black screen in a browser's secret mode.** Such windows are not interpolated and are shown as they are. This does not work on Android 13.
@@ -117,6 +122,7 @@ Checked on 2026-12-26 while making 0.24. **This was done with moving test pictur
 
 The Odin3 result comes from a test edition for AYN and Retroid, built from the same engine source.
 
+- **Engine 3** was only checked with test clips (60→120 and 30→60 fps) on the Duo, in the edition for AYN and Retroid. The picture was compared on a PC with game footage; real games have not been checked yet.
 - **Engine 2** was checked on the Duo with a test clip (30→60 fps), and the logo fix on the Odin3 with the opening of a 30 fps game, in the edition for AYN and Retroid. On the Lenovo tablet it was downloaded as an update and started; it has not been checked on the Nova.
 - **Long use:** two hours on the Nova with test pictures, with version 0.2 of that edition. It did not stop, and memory use did not keep growing.
 

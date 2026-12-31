@@ -63,4 +63,37 @@ with tempfile.TemporaryDirectory() as t:
     u.main(at, 'final', 'general', '3')
     java('2,0.25,3,3')
     assert sorted(u.places(at.read_text('utf-8').splitlines())) == ['app-0.2-ayn/frame-interpolation-0.2-ayn.apk', 'engine-2/frame-interpolation.dll', 'engine-3/frame-interpolation.dll', 'engine-ayn-2/frame-interpolation.dll', 'v0.25/frame-interpolation-0.25.apk']
+
+    # a new engine: the app in the release is filled again, with nothing else changed
+    def apk(folder, n, name='frame-interpolation-0.25.apk', edition='general', **files):
+        (t / folder).mkdir(exist_ok=True)
+        with zipfile.ZipFile(t / folder / name, 'w') as z:
+            z.writestr('assets/engine.txt', f'number {n}\nfor {edition}\n')
+            z.writestr('assets/live/liblive.so', f'engine {n}')
+            z.writestr('META-INF/FG.SF', f'signed {n}')
+            z.writestr('classes.dex', files.get('code', 'app'))
+        return t / folder / name
+    old, new = apk('old', 2), apk('new', 3)
+    before = at.read_bytes()
+    u.main(at, 'again', old, new)
+    assert at.read_bytes() == before
+    no(u.main, at, 'again', old, apk('code', 3, code='another'))
+    no(u.main, at, 'again', old, apk('low', 2))
+    no(u.main, at, 'again', old, apk('ahead', 4))
+    no(u.main, at, 'again', apk('old', 2, 'frame-interpolation-0.24.apk'), apk('new', 3, 'frame-interpolation-0.24.apk'))
+
+    def tool(apk_):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
+            z.writestr('setup.exe', b'MZ' + bytes(50) + apk_.read_bytes() + bytes(50))
+        return b.getvalue()
+    lines = at.read_text('utf-8').splitlines()
+    online = {'v0.25/frame-interpolation-0.25.apk': new.read_bytes(), 'v0.25/frame-interpolation-0.25.zip': tool(new), 'v0.25/frame-interpolation.dll': dll(number=3),
+              'app-0.2-ayn/frame-interpolation-0.2-ayn.apk': apk('new', 2, 'frame-interpolation-0.2-ayn.apk', 'ayn').read_bytes()}
+    assert not list(u.stale(lines, online.get))
+    for p, bad in (('v0.25/frame-interpolation-0.25.zip', tool(old)), ('v0.25/frame-interpolation.dll', dll(number=2)),
+                   ('app-0.2-ayn/frame-interpolation-0.2-ayn.apk', apk('old', 1, 'frame-interpolation-0.2-ayn.apk', 'ayn').read_bytes())):
+        assert [x.split()[0] for x in u.stale(lines, (online | {p: bad}).get)] == [p]
+    assert len(list(u.stale(lines, (online | {'v0.25/frame-interpolation-0.25.apk': old.read_bytes()}).get))) == 2  # and the tool holds the other one
+    assert u.newest(['engine general 3 5 final x|x', 'engine general 2 6 final x|x', 'engine general 3 7 trial x|x'], 'general') == 5
 print('app/updates.py ok')

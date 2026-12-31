@@ -61,10 +61,16 @@ final class News {
         return best;
     }
 
+    /** What the list says about this one, or null. */
+    Engine about(int number) {
+        for (Engine e : engines) if (e.number == number) return e;
+        return null;
+    }
+
     /** Given out for everyone, and not just to try. */
     boolean settled(int number) {
-        for (Engine e : engines) if (e.number == number && !e.trial) return true;
-        return false;
+        final Engine e = about(number);
+        return e != null && !e.trial;
     }
 
     /** 0.10 comes after 0.9. */

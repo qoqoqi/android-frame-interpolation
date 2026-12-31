@@ -39,6 +39,8 @@ public class NewsTest {
         is(n.settled(12), true);
         is(n.settled(13), false);
         is(n.settled(14), false);
+        is(n.about(13).trial, true);
+        is(n.about(14), null);
         for (String s : new String[]{"", "<!DOCTYPE html>", "\n" + list, News.HEAD + "0\napp general 1.0", "Not Found"}) is(News.read(s, "general", "general", 2), null);
         is(News.read(News.HEAD, "general", "general", 2).app, "");
         is(News.newer("0.10", "0.9"), true);
