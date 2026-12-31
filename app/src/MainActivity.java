@@ -560,10 +560,10 @@ public class MainActivity extends Activity {
     /** Which engine it is, and which one there is. */
     private void engine(String used) {
         final Pack p = Packs.pack;
-        final String about = p == null ? "" : t(p.korean, p.english);
-        Ui.say(engineNow, (Packs.foreign() ? t("직접 만든 엔진", "Custom engine") : t("엔진 ", "Engine ") + Packs.number()) + (p == null ? t(" (앱에 든 것)", " (the one in the app)") : (Packs.trying() ? t(" (시험판 ", " (trial ") : " (") + p.name + ")"
-                + (used == null ? t(". 연결되면 적용됩니다.", ". Applies once connected.") : used.equals(p.name) ? "" : t(". 적용하는 중입니다.", ". Being applied.")) + (about.isEmpty() ? "" : "\n" + about) + (Packs.foreign() ? t("\n이 엔진을 쓰는 동안에는 새 엔진을 알리지 않습니다.", "\nNew engines are not offered while this one is in use.") : ""))
-                + (Packs.problem.isEmpty() ? "" : "\n" + Packs.problem));
+        final String about = Packs.about();
+        Ui.say(engineNow, (Packs.foreign() ? t("직접 만든 엔진", "Custom engine") : t("엔진 ", "Engine ") + Packs.number()) + (p == null ? "" : (Packs.foreign() ? " (" + p.name + ")" : Packs.trying() ? t(" (시험판 ", " (trial ") + p.name + ")" : "")
+                + (used == null ? t(". 연결되면 적용됩니다.", ". Applies once connected.") : used.equals(p.name) ? "" : t(". 적용하는 중입니다.", ". Being applied.")) + (Packs.foreign() ? t("\n이 엔진을 쓰는 동안에는 새 엔진을 알리지 않습니다.", "\nNew engines are not offered while this one is in use.") : ""))
+                + (about.isEmpty() ? "" : "\n" + about) + (Packs.problem.isEmpty() ? "" : "\n" + Packs.problem));
         engineNow.setTextColor(Packs.problem.isEmpty() ? Ui.DIM : Ui.WARN);
         Ui.show(tryNow, p != null || !Packs.problem.isEmpty());
         Ui.say(tryNow, engineNow.getText());
@@ -571,7 +571,7 @@ public class MainActivity extends Activity {
         pick.setEnabled(!Packs.busy);
         Ui.show(back, p != null);
         back.setEnabled(!Packs.busy);
-        Ui.say(back, Packs.before().isEmpty() ? t("앱에 든 엔진으로 되돌리기", "Go back to the app's engine") : t("직전 엔진으로 되돌리기: ", "Go back to engine ") + Packs.before());
+        Ui.say(back, t("되돌리기: ", "Go back to ") + Packs.before());
         filling = true;
         trials.setChecked(Packs.trials());
         custom.setChecked(Packs.custom());

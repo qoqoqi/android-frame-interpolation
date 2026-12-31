@@ -10,6 +10,8 @@
 | 제스처 바 숨기기 | `bar` | 켬 | | 끄면 `FG_KEEPBAR` |
 | 저지연 모드 | `lead`가 `low` | 끔 | | `FG_LOW_LATENCY` |
 | 실험실: 30fps 게임을 120fps로 | `more` | 끔 | 저지연 모드, 간격 고르게를 끔 | `FG_MORE` |
+| 실험실: 또렷하게 그리기 | `sharp` | 끔 | | `FG_SHARP` |
+| 실험실: 작은 화면 촘촘히 찾기 | `dense` | 끔 | 약 720p보다 큰 그림 | 더 고운 계획 |
 | 해상도 줄여 처리 | `small` | 끔 | | 작은 크기의 계획 |
 | 홈: 120Hz 유지 | `hold` | 켬 | | 없음. `Features`가 화면을 120Hz로 맞추고, 시스템이 60Hz로 묶으면 풉니다(`live/java/Pin.java`, `live/java/Rate.java`) |
 

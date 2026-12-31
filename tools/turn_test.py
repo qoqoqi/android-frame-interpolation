@@ -176,18 +176,19 @@ def main():
         td = Path(td)
         for f, t in ('engine/window.vert', 'window'), ('engine/show.frag', 'show'), ('live/hud.frag', 'hud'):
             subprocess.run([glslang, '-V', '--target-env', 'vulkan1.1', '-Os', '-o', str(td / f'{t}.spv'), str(ROOT / f)], check=True, stdout=subprocess.DEVNULL)
-        for k in 'mid_frag', 'look': (td / f'{k}.spv').write_bytes((spv / f'{k}.spv').read_bytes())
+        for k in 'mid_frag', 'mid_sharp_frag', 'look': (td / f'{k}.spv').write_bytes((spv / f'{k}.spv').read_bytes())
         for W, H in (1920, 1080), (1280, 960), (2880, 1800), (1284, 1082):
             d = Draw(td, W, H)
             x, y, w, h = HUD
             rng = np.random.default_rng(1)
             alpha = rng.integers(0, 256, (h, w, 1))
             d.hudMap[:w * h * 4] = np.concatenate([rng.integers(0, 256, (h, w, 3)) * alpha // 255, alpha], 2).astype(np.uint8).ravel()
-            for name, plan in (('mid_frag.spv', mplan.fine(W, H)),):
+            for name, plan in (('mid_frag.spv', mplan.fine(W, H)), ('mid_sharp_frag.spv', mplan.fine(W, H))):
                 op = [o for o in plan.ops if isinstance(o, mplan.Dispatch)]
-                op = next(o for o in reversed(op) if o.kernel == name[:-9])
+                op = next(o for o in reversed(op) if o.kernel == 'mid')
                 _, gw, gh = plan.images[op.tex[2]]
                 field = np.zeros((gh, gw, 4), np.float16)
+                field[..., 3] = 1  # the darkest and the brightest near by: anything
                 field[..., 0], field[..., 1] = 6 / W / op.f[2], 2 / H / op.f[3]  # uv, as the shader scales it
                 _, ow, oh = plan.images[op.tex[3]]
                 d.inputs(scene(W, H), field, np.zeros((oh, ow, 4), np.float16))
@@ -202,7 +203,7 @@ def main():
                         diff = np.abs(d.picture(shader, pc(t), t, True).astype(int) - want)
                         ok = diff.max() <= 2 and (diff > 1).mean() < 1e-4
                         failed += not ok
-                        print(f'{W}x{H} {shader[:-4]:10} {t * 90:3}  largest difference {diff.max()}, pixels not equal {100 * (diff.max(2) > 0).mean():.3f} %  {"ok" if ok else "FAILED"}')
+                        print(f'{W}x{H} {shader[:-4]:14} {t * 90:3}  largest difference {diff.max()}, pixels not equal {100 * (diff.max(2) > 0).mean():.3f} %  {"ok" if ok else "FAILED"}')
             d.close()
     sys.exit(f'{failed} failed' if failed else 0)
 

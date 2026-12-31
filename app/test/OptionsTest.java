@@ -12,7 +12,8 @@ import java.util.TreeMap;
 
 /** The list of choices the engine gives the app (live/engine.txt), and what the engine makes of what comes back. */
 public class OptionsTest {
-    private static final String[] KEYS = {"small", "more", "even", "bar"};
+    private static final String[] KEYS = {"small", "more", "even", "bar", "sharp", "dense"};
+    private static final Set<String> LATER = Set.of("sharp", "dense");  // 0.23 did not have them
 
     private static void check(boolean ok, String what) {
         if (!ok) throw new AssertionError(what);
@@ -75,7 +76,8 @@ public class OptionsTest {
         check(c.words(k -> null).equals("hold lead=auto even bar") && c.words(k -> "nonsense").equals(c.words(k -> null)), "at first: " + c.words(k -> null));
 
         final int n = KEYS.length;
-        final byte[] fine = Plan.fine(1280, 720);
+        final byte[] fine = Plan.fine(1280, 720), dense = Plan.fine(1280, 720, true), large = Plan.fine(1920, 1080);
+        check(!Arrays.equals(fine, dense), "dense does nothing");
         for (String lead : new String[]{"auto", "low", "3"}) for (int mask = 0; mask < 1 << n; ++mask) {
             final Set<String> on = new HashSet<>();
             final Map<String, String> kept = new HashMap<>(Map.of("lead", lead));
@@ -86,10 +88,10 @@ public class OptionsTest {
             final Options o = new Options(lead, on::contains);
             final String at = lead + " " + on;
             final boolean low = lead.equals("low");
-            check(Arrays.equals(o.plan(1280, 720), fine), "plan: " + at);
+            check(Arrays.equals(o.plan(1280, 720), on.contains("dense") ? dense : fine) && Arrays.equals(o.plan(1920, 1080), large), "plan: " + at);
             final Map<String, String> e = o.environment();
             check(e.containsKey("FG_MORE") == (on.contains("more") && on.contains("even") && !low), "more: " + at);  // Live ignored it with low latency
-            check(e.containsKey("FG_LOW_LATENCY") == low, at);
+            check(e.containsKey("FG_LOW_LATENCY") == low && e.containsKey("FG_SHARP") == on.contains("sharp"), at);
             check(e.containsKey("FG_UNEVEN") != on.contains("even") && e.containsKey("FG_KEEPBAR") != on.contains("bar"), at);
             check((o.size(1920, 1080)[0] == 1440) == on.contains("small"), "size: " + at);
             // the app leaves out what does not apply, and that changes nothing
@@ -98,14 +100,14 @@ public class OptionsTest {
             for (String k : c.muted(kept::get).keySet()) check(!words.matches("(.* )?" + k + "( .*)?"), "muted: " + at);
             // choices of the versions before give the same, and nothing hides another any more
             final Map<String, Boolean> old = new HashMap<>();
-            for (String k : KEYS) old.put(k, on.contains(k));
+            for (String k : KEYS) if (!LATER.contains(k)) old.put(k, on.contains(k));
             old.put("stable", lead.equals("3"));
             old.put("lowLatency", low);
             old.put("fine", true);
             final Map<String, String> now = Choices.since023(old::get);
             final Set<String> after = new HashSet<>();
             for (String k : KEYS) if (c.on(k, now::get)) after.add(k);
-            check(same(o, read(c.words(now::get))) && calm(after), "since 0.23: " + at + " gives " + now);
+            check(same(new Options(lead, k -> on.contains(k) && !LATER.contains(k)), read(c.words(now::get))) && calm(after), "since 0.23: " + at + " gives " + now);
             // whatever is pressed changes the same as before, applies, and still nothing hides another
             if (calm(on)) for (String key : KEYS) for (boolean to : new boolean[]{false, true}) {
                 final Map<String, String> change = c.with(key, to ? "1" : "0", kept::get);

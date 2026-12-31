@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 final class Options {
     /** Refreshes from capture to picture: "3", "low" or "auto". */
     final String lead;
-    final boolean small, more, even, bar;
+    final boolean small, more, even, bar, sharp, dense;
 
     Options(String lead, Predicate<String> chosen) {
         this.lead = "3".equals(lead) || "low".equals(lead) ? lead : "auto";
@@ -20,6 +20,8 @@ final class Options {
         small = chosen.test("small");
         more = chosen.test("more") && even && !this.lead.equals("low");
         bar = chosen.test("bar");
+        sharp = chosen.test("sharp");
+        dense = chosen.test("dense");
     }
 
     /** The size the interpolation works at, for a screen of w x h. */
@@ -28,7 +30,7 @@ final class Options {
     }
 
     byte[] plan(int w, int h) {
-        return Plan.fine(w, h);
+        return Plan.fine(w, h, dense);
     }
 
     /** The settings of Live (docs/FLAGS.md). */
@@ -38,6 +40,7 @@ final class Options {
         if (!even) e.put("FG_UNEVEN", "1");
         if (!bar) e.put("FG_KEEPBAR", "1");
         if (more) e.put("FG_MORE", "1");
+        if (sharp) e.put("FG_SHARP", "1");
         return e;
     }
 }

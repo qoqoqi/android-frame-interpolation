@@ -2,7 +2,7 @@
 # live/java says what they mean: Options.java for the picture, Features.java for the rest. In order of appearance; the pages are
 # "play" (on the home page), "picture" and "lab".
 # Raise the number with every engine that is given out: an app does not take one with a lower number than its own.
-number 2
+number 5
 # Whose it is: the app for AYN and Retroid has engines of its own.
 for general
 section play|화면 주사율|Refresh rate
@@ -18,6 +18,8 @@ switch small|picture|0|해상도 줄여 처리|Reduced size|화면보다 작은 
 section picture|화면|Screen
 switch bar|picture|1|제스처 바 숨기기|Hide the gesture bar|보간하는 동안 화면 아래 제스처 바를 숨겨 프레임이 늦게 나오지 않게 합니다. 게임을 마치고 홈으로 왔을 때 배경화면이 검게 나오면 꺼 보세요.|Hides the gesture bar at the bottom while interpolating, so that frames are not shown late. If the wallpaper is black when you return home from a game, try turning this off.
 switch more|lab|0|30fps 게임을 120fps로|30 fps games to 120 fps|30~45fps 게임에서 화면 주사마다 새 그림을 보여 줍니다. 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)만큼 늦어지고 GPU를 조금 더 씁니다. 간격 고르게가 필요해서 함께 켜집니다.|Shows a new picture at every screen refresh in games that run at 30 to 45 fps. Controls respond one refresh later (about 8 ms at 120 Hz) and it uses a little more GPU. It needs Even spacing, which is turned on with it.
+switch sharp|lab|0|또렷하게 그리기|Sharper drawing|보간으로 만든 그림이 덜 흐려지게 합니다. 움직이는 화면의 잔 무늬가 더 남습니다. GPU를 조금 더 씁니다. 가장자리에 가는 테두리가 보이면 끄세요.|Keeps interpolated pictures from getting soft, so that more fine detail stays while things move. Uses a little more GPU. Turn it off if you see thin lines along edges.
+switch dense|lab|0|작은 화면 촘촘히 찾기|Closer search for small pictures|720p 이하 그림에서 움직임을 더 촘촘히 찾습니다. 작은 물체가 덜 사라지지만 장면에 따라 나빠질 수도 있고, GPU를 더 씁니다. 그보다 큰 화면에서는 달라지는 것이 없습니다.|Looks for motion more closely in pictures of up to 720p. Small things vanish less often, but some scenes can get worse, and it uses more GPU. Changes nothing on larger screens.
 # turning the first on turns the others on; turning one of them off turns the first off
 needs more even
 # while the first is so, the others stay chosen but do nothing

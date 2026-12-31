@@ -1,0 +1,18 @@
+// The darkest and the brightest near each cell in both pictures: what is made there should not lie outside (pick.comp, near.comp).
+// T0, T1 look of A, B (brightness in x);  i[0] = cells w, h, look w, h.  Out: zw = lowest, highest
+layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
+void main() {
+    ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.i[0].xy))) return;
+    vec2 one = 1.0 / vec2(pc.i[0].zw);
+    mediump float lo = 1.0, hi = 0.0;
+    for (int y = 0; y < 3; ++y) for (int x = 0; x < 3; ++x) {  // the cell of 4x4 and one around it, four at a time
+        vec2 p = vec2(4 * g + 2 * ivec2(x, y)) * one;
+        mediump vec4 a = textureGather(T0, p, 0), b = textureGather(T1, p, 0), l = min(a, b), h = max(a, b);
+        l.xy = min(l.xy, l.zw);
+        h.xy = max(h.xy, h.zw);
+        lo = min(lo, min(l.x, l.y));
+        hi = max(hi, max(h.x, h.y));
+    }
+    imageStore(O0, g, vec4(0.0, 0.0, lo, hi));
+}
