@@ -9,7 +9,7 @@
 // Environment: the switches in docs/FLAGS.md.
 // FG_TAP=<package> (AYN and Retroid devices, started through the maker's root service, with the tap of ../root loaded): the
 // app's own buffers instead of a copy of the screen. Whoever started us uses the copy when that does not work. Exit codes:
-// 4 no tap or no picture to follow, 5 the buffers have another size than the plan ("tell buffers WxH"), 6 a secure window came up.
+// 4 no tap or no picture to follow, 5 the buffers have another size than the plan ("tell buffers WxH"), 6 a secure window came up, 7 the app is gone.
 // Ends by itself. The overlay and the mirror belong to this process and vanish with it, also if it is killed.
 // The overlay is above all apps but takes no input: touch and buttons still reach the game.
 
@@ -19,6 +19,7 @@ import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Surface;
 import android.view.SurfaceControl;
 
@@ -39,9 +40,11 @@ public class Live {
     // Before open(). `layer`: the one to follow, or 0: the one that shows the buffer with this id. False: no tap.
     static native boolean tap(int uid, boolean checked, long buffer, int layer, boolean standing);
 
+    static native boolean tapShown(long buffer);  // the main screen shows this one now; true: its layer is known
+
     static native void refresh(double hz);  // the screen runs at another rate now
 
-    static Spot spot;  // where the app's picture is, with the tap; null: the screen is copied
+    static volatile Spot spot;  // where the app's picture is, with the tap; null: the screen is copied
 
     static String sh(String... c) throws Exception {
         final Process p = new ProcessBuilder(c).redirectErrorStream(true).start();
@@ -102,6 +105,10 @@ public class Live {
                     }
                 } catch (Exception e) {  // no answer, or the app is just changing its window: if it stays so, the same as a secure one
                     if (++unsure < 4) continue;
+                    if (e instanceof Spot.Gone) {
+                        System.out.println("tap: " + e.getMessage());
+                        System.exit(7);
+                    }
                     why = "tap: cannot look for secure windows: " + e;
                 }
                 System.out.println(why);
@@ -111,6 +118,33 @@ public class Live {
         secure.setDaemon(true);
         secure.start();
         return true;
+    }
+
+    // An app that is just opening moves over the screen and gets new buffers on the way. So its place and buffer are read again
+    // until nothing has changed for a second. Not for longer: the list holds up the screen (see above).
+    static void settle(String pkg) {
+        final Thread t = new Thread(() -> {
+            final long end = SystemClock.elapsedRealtime() + 5000;
+            for (int same = 0; same < 5 && SystemClock.elapsedRealtime() < end; ) {
+                try {
+                    Thread.sleep(200);
+                    final Spot s = Spot.find(sh("dumpsys", "SurfaceFlinger"), pkg);
+                    final boolean found = tapShown(s.buffer);
+                    if (!s.samePlace(spot)) {
+                        same = 0;
+                        spot = s;
+                        try (SurfaceControl.Transaction move = new SurfaceControl.Transaction()) {
+                            move.setPosition(sc, s.x, s.y).setScale(sc, s.across, s.down).apply();
+                        }
+                        System.out.println("tap: picture now at " + s.x + "," + s.y + ", scaled " + s.across + " x " + s.down);
+                    } else if (found) ++same;
+                } catch (Exception e) {  // not on the screen for a moment
+                    same = 0;
+                }
+            }
+        });
+        t.setDaemon(true);
+        t.start();
     }
 
     static final int STACK = 0x4647;  // any number no display uses
@@ -608,6 +642,7 @@ public class Live {
             else t.setLayer(sc, 0x7ffffff0);
             t.setVisibility(sc, true).apply();
         }
+        if (tapped) settle(tapApp);
 
         Surface in = open(a[0], new Surface(sc), a[2].equals("auto") ? 1 : Integer.parseInt(a[2]), a[2].equals("auto") ? 3 : Integer.parseInt(a[2]), a[3].startsWith("bypass"), a[3].endsWith("-trace") || System.getenv("FG_TRACE") != null);
         if (in != null) mirror(in);  // null: the tap brings the pictures

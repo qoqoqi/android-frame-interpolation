@@ -18,6 +18,7 @@ final class Tap {
     private static final String HOME = "/data/local/tmp/fg";
     private static final int TRIES = 3;
     static final int OTHER_SIZE = 5;  // how Live ends when the pictures have another size than its plan
+    static final int GONE = 7;        // and when the app was closed
 
     private boolean wanted;
     /** The app whose own pictures are in use now, or "". */
@@ -108,6 +109,7 @@ final class Tap {
         final String was = app;
         app = "";
         if (now - since > 60000) fresh();
+        if (exit == GONE) return "the app is gone";  // no failure. A start without a window of it is one (exit 4), so this cannot go round
         if (exit == OTHER_SIZE && seen.matches("[1-9][0-9]{1,4}x[1-9][0-9]{1,4}")) {
             final boolean changed = !seen.equals(sizes.put(was, seen));
             if (changed && !resized) {

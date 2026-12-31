@@ -6,8 +6,8 @@ Images: (format, w, h). Image 0 = A, 1 = B, 2 = output.
 import math
 from dataclasses import dataclass, field
 
-KERNELS = ['look', 'half', 'pack3', 'search4', 'search4p', 'median', 'cut', 'pick1', 'pick', 'fixed', 'mix', 'mid', 'keep', 'near', 'range']
-# searchN, packN, pickN: N fixed at compile time (FIXED_N), p = reads packed luma
+KERNELS = ['look', 'half', 'pack3', 'search4', 'search4p', 'search4o', 'median', 'cut', 'pick1', 'pick', 'fixed', 'mix', 'mid', 'keep', 'near', 'range']
+# searchN, packN, pickN: N fixed at compile time (FIXED_N), p = reads packed luma, o = that and looks at the winner once more (OVER)
 RGBA8, R16F, RGBA16F = 0, 1, 2
 
 
@@ -40,12 +40,13 @@ class Plan:
 LEVELS, S, STRIDE = 4, 4, (3.0, 3.0, 4.0, 4.0)
 
 
-def analysis(W, H):
-    """The picture is matched at 1/3 of its size, so 640x360 for 1080p. Larger screens get about the same, not more."""
-    return 4 if W * H > 3000000 else 3
+def analysis(W, H, dense=False):
+    """The picture is matched at 1/3 of its size, so 640x360 for 1080p. Larger screens get about the same, not more.
+    `dense`: pictures of up to about 720p get as much, too. At 1080p a larger one did not help."""
+    return 4 if W * H > 3000000 else 2 if dense and W * H <= 1100000 else 3
 
 
-def fine(W, H, lam=0.002, lam_parent=0.006, lam_hist=0.005, far=0.012, cap=2.0, adapt=(15.0, 0.25), scene=(0.045, 0.2)):
+def fine(W, H, lam=0.002, lam_parent=0.006, lam_hist=0.005, far=0.012, cap=2.0, adapt=(15.0, 0.25), scene=(0.045, 0.2), dense=False):
     """The one plan (docs/QUALITY_SEARCH.md): the search ends at half the analysis size, then cells of 4x4 pixels at analysis size
     pick among the vectors around them; fixed text and HUD are a layer of their own; the drawing only reads what `mix` decided.
 
@@ -55,7 +56,7 @@ def fine(W, H, lam=0.002, lam_parent=0.006, lam_hist=0.005, far=0.012, cap=2.0, 
 
     Made pixels far darker or brighter than all near by in both pictures are pulled back (range.comp, near.comp),
     and vectors that differ from all around them are not remembered for the next pair (keep.comp)."""
-    n = analysis(W, H)
+    n = analysis(W, H, dense)
     aw, ah = int(round(W / n)), int(round(H / n))
     sizes = [(int(round(W * (1 / (2 * n)))), int(round(H * (1 / (2 * n)))))]
     for _ in range(LEVELS - 1):
@@ -102,7 +103,7 @@ def fine(W, H, lam=0.002, lam_parent=0.006, lam_hist=0.005, far=0.012, cap=2.0, 
             use = phase == 'search'  # the vectors of the pair before
             ratio = 1.0 if refine or wide else 0.5
             a, b = packed[0][l], packed[1][l]
-            run('search4' if l == LEVELS - 1 else 'search4p', w, h, [a, b, V if has else a, hist if use else a], o,
+            run('search4' if l == LEVELS - 1 else 'search4o' if l == 0 and phase == 'search' else 'search4p', w, h, [a, b, V if has else a, hist if use else a], o,
                 [w, h, *sizes[l], *(grid[l] if same else grid[l + 1]), int(has), int(not refine), 4, 0 if same else 4, 2 + wide, int(use)],
                 [S, ratio, 1 / ratio, STRIDE[l], -1.0, 1.0, 0.0 if refine else lam, 0.0 if refine else far if wide else lam_parent, 0.5 if refine else 4.0 if wide else 1.0, 0.5 ** l,
                  *(2 ** l / (S * g) for g in grid[0]), cap, lam_hist, *((0.0, 0.0) if refine else adapt)])

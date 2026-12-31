@@ -7,6 +7,17 @@ final class Spot {
     long buffer;  // the id of the buffer it showed, or 0: `layer` says which it is
     int layer;    // as the tap numbers layers where Android tells it nothing better (root/compose/tap.cpp): by their size
 
+    /** The app has no window (any more). */
+    static final class Gone extends IllegalStateException {
+        Gone(String pkg) {
+            super("no window of " + pkg);
+        }
+    }
+
+    boolean samePlace(Spot o) {
+        return x == o.x && y == o.y && across == o.across && down == o.down;
+    }
+
     /** False with a secure window of the app. The tap may send only without one. Throws where the list is not understood. */
     static boolean noSecureWindow(String windows, String pkg) {
         boolean mine = false, seen = false;
@@ -17,7 +28,7 @@ final class Spot {
                 if ((" " + l.trim().substring(3) + " ").contains(" SECURE ")) return false;
             }
         }
-        if (!seen) throw new IllegalStateException("no window of " + pkg);
+        if (!seen) throw new Gone(pkg);
         return true;
     }
 

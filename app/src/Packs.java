@@ -43,7 +43,10 @@ final class Packs {
         if (!p.maker.isEmpty()) {
             if (!custom()) throw new IOException(t("이 앱을 만든 사람의 엔진이 아닙니다. 직접 만들었거나 믿는 사람이 만든 것이면 실험실에서 ‘직접 만든 엔진 허용’을 켜고 다시 넣으세요.", "This engine is not from the maker of this app. If you built it yourself or trust who did, turn on ‘Allow custom engines’ in the Lab and put it in again."));
             if (!makers().contains(p.maker)) throw new Unknown(p);
-        } else if (p.number < number) throw new IOException(t("앱에 든 엔진이 더 새것이라 쓰지 않습니다.", "Not used: the engine in the app is newer."));
+        } else if (p.number <= number) {  // the same one twice would only look like two
+            throw new IOException(p.number < number ? t("앱에 든 엔진이 더 새것이라 쓰지 않습니다.", "Not used: the engine in the app is newer.")
+                    : t("앱에 이미 들어 있는 엔진입니다.", "The app already has this engine."));
+        }
         here(p.choices);
         return p;
     }
@@ -142,10 +145,19 @@ final class Packs {
         return Feedback.engine(number(), p == null ? "" : p.name, foreign(), trying());
     }
 
-    /** The one to go back to; "": the one in the app. */
+    /** The one to go back to, for the button. */
     static String before() {
         final Pack p = before;
-        return p == null ? "" : p.name;
+        return p != null && !p.maker.isEmpty() ? t("직접 만든 엔진 ", "custom engine ") + p.name : t("엔진 ", "engine ") + (p == null ? number : p.number);
+    }
+
+    /** What is new in the engine in use, wherever it came from; "" if nobody has said. */
+    static String about() {
+        final Pack p = pack;
+        if (p != null) return t(p.korean, p.english);
+        final News n = Update.news();
+        final News.Engine e = n == null ? null : n.about(number);
+        return e == null ? "" : t(e.korean, e.english);
     }
 
     /** The engine to offer, or null. */

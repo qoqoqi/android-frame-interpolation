@@ -2,7 +2,7 @@
 # live/java says what they mean: Options.java for the picture, Features.java for the rest. In order of appearance; the pages are
 # "play" (on the home page), "picture" and "lab".
 # Raise the number with every engine that is given out: an app does not take one with a lower number than its own.
-number 5
+number 8
 # Whose it is: the app for AYN and Retroid has engines of its own.
 for ayn
 section play|화면 주사율|Refresh rate
@@ -22,6 +22,8 @@ switch tap|lab|0|화면 복사 없이 보간|Interpolate without copying the scr
 only tap maker ayn moorechip retroid goretroid
 only tap service PServerBinder
 ask tap|화면을 다시 시작할까요?|Restart the screen?|켜려면 화면 시스템을 한 번 다시 시작해야 합니다. 열려 있는 앱과 게임이 모두 닫히니 먼저 저장하세요. 화면이 잠시 꺼졌다가 잠금 화면이나 홈으로 돌아옵니다.\n\n켜 둔 동안에는 기기를 켤 때마다 이 과정이 한 번 더 있어 부팅이 10초쯤 길어집니다. 끌 때는 다시 시작하지 않습니다. 기기가 제대로 켜지지 않으면 스스로 꺼집니다.|Turning this on restarts the screen system once. All open apps and games are closed, so save first. The screen goes dark for a moment and comes back to the lock screen or home.\n\nWhile it is on, the same happens once each time the device starts, which takes about 10 seconds more. Turning it off needs no restart. If the device does not start properly, it turns itself off.|다시 시작하고 켜기|Restart and turn on
+switch sharp|lab|0|또렷하게 그리기|Sharper drawing|보간으로 만든 그림이 덜 흐려지게 합니다. 움직이는 화면의 잔 무늬가 더 남습니다. GPU를 조금 더 씁니다. 가장자리에 가는 테두리가 보이면 끄세요.|Keeps interpolated pictures from getting soft, so that more fine detail stays while things move. Uses a little more GPU. Turn it off if you see thin lines along edges.
+switch dense|lab|0|작은 화면 촘촘히 찾기|Closer search for small pictures|720p 이하 그림에서 움직임을 더 촘촘히 찾습니다. 작은 물체가 덜 사라지지만 장면에 따라 나빠질 수도 있고, GPU를 더 씁니다. 그보다 큰 화면에서는 달라지는 것이 없습니다.|Looks for motion more closely in pictures of up to 720p. Small things vanish less often, but some scenes can get worse, and it uses more GPU. Changes nothing on larger screens.
 # turning the first on turns the others on; turning one of them off turns the first off
 needs more even
 # while the first is so, the others stay chosen but do nothing

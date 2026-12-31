@@ -6,6 +6,8 @@
 // f[0] = S, base position scale (level px -> base level px), base vector scale, sample stride
 // f[1] = sa, sb, lam, lamParent;  f[2] = first step size, history vector scale, centre -> history uv (x, y);  f[3].x = length where the vector penalty stops growing, f[3].y = history penalty
 // f[3].zw: the penalties go down to the part w where standing still is clearly wrong (its cost against 1 / z)
+// OVER (the last search before the median): the vector that won is looked at once more. One that joins the background on both sides
+// past the thing in front fits better than the true one where that thing changes its shape, and the thing vanishes.
 layout(set = 0, binding = 4, rgba16f) uniform writeonly highp image2D O0;
 vec2 inv, centre;
 
@@ -47,6 +49,29 @@ mediump float raw(vec2 v) {
 #endif
 }
 
+#ifdef OVER
+vec2 parent(vec2 p) { return textureLod(T2, p * pc.f[0].y / (pc.f[0].x * vec2(pc.i[1].xy)), 0.0).xy * pc.f[0].z; }
+
+// What a long vector costs on top if it rubs out what both pictures show here (er), its two ends show the same within each picture (d:
+// for a small thing that flies by they do not), and the picture moves otherwise where they lie (a camera that turns moves alike).
+float over(vec2 v) {
+    float far = smoothstep(12.0, 24.0, 2.0 * length(v) / pc.f[2].y);
+    if (far <= 0.0) return 0.0;
+    float other = smoothstep(1.0, 3.0, min(length(parent(centre - v) - v), length(parent(centre + v) - v)));
+    if (other <= 0.0) return 0.0;
+    float st = pc.f[0].w, er = 0.0, d = 0.0;
+    vec2 o = centre - 0.5 * float(N - 1) * st;
+    for (int k = 0; k < 4; ++k) {
+        vec2 q = o + vec2(k & 1, k >> 1) * 2.0 * st;
+        mediump vec4 a = textureLod(T0, (q - v) * inv, 0.0), b = textureLod(T1, (q + v) * inv, 0.0),
+                     za = textureLod(T0, q * inv, 0.0), zb = textureLod(T1, q * inv, 0.0), m = 0.5 * (a + b);
+        er += dot(max(min(abs(za - m), abs(zb - m)) - abs(za - zb) - abs(a - b), vec4(0.0)), vec4(1.0 / 16.0));
+        d += dot(abs(a - textureLod(T0, (q + v) * inv, 0.0)) + abs(textureLod(T1, (q - v) * inv, 0.0) - b), vec4(0.25));
+    }
+    return er <= 0.004 ? 0.0 : 4.0 * other * max(er * far - 0.0625 * d, 0.0);
+}
+#endif
+
 void main() {
     ivec2 g = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(g, pc.i[0].xy))) return;
@@ -81,6 +106,9 @@ void main() {
             if (t < best) { best = t; rb = r; v = c; }
         }
     }
+#ifdef OVER
+    if (v != vec2(0.0) && best + over(v) > r0) { best = r0; rb = r0; v = vec2(0.0); }
+#endif
     float step = pc.f[2].x;
     // Exact early exit: every refine candidate costs at least lamP * (smallest step),
     // so if the zero vector already beats that, no candidate can ever win.
