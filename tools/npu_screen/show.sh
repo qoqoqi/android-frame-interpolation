@@ -1,0 +1,2 @@
+# layout seconds delay check game(0|1)
+show() { input keyevent 224; app_process / Out show $PWD $1 $2 $3 $4 > s.txt 2>&1 & S=$!; sleep 0.7; app_process / Out feed $PWD $2 > f.txt 2>&1 & FE=$!; [ $5 = 1 ] && { sleep 1; ./game 4 3000 0 > g.txt; cut -d' ' -f2-5 g.txt; }; [ $5 = 2 ] && { sleep 2; dumpsys SurfaceFlinger > sf.txt; screencap -p shot_$1.png; }; wait $S $FE; cat s.txt f.txt | grep -v ^buffer | cut -c1-700; }

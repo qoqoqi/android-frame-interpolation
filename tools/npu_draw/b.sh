@@ -1,0 +1,4 @@
+cd "$(dirname "$0")"; W=..; Z=$W/zig-dl/x/zig-x86_64-windows-0.17.1/zig.exe; L=$W/llvm-dl/x/clang+llvm-23.1.7-x86_64-pc-windows-msvc/bin; N=$W/ndk-dl/x/android-ndk-r27c/toolchains/llvm/prebuilt/windows-x86_64/bin; rm -f skel.o libfgdraw_skel.so bench
+$Z cc -target hexagon-freestanding-none -mcpu=hexagonv79+hvxv79+hvx_length128b -O2 -fPIC -G0 -ffreestanding -fno-builtin -fno-stack-protector -nostdlib -fvisibility=hidden -fno-strict-aliasing -mhvx-qfloat -w -c skel.c -o skel.o 2>&1 | grep -E "error" -A3 | cut -c1-300 | head -${1:-30}
+$L/ld.lld.exe -shared -soname libfgdraw_skel.so --hash-style=sysv -z max-page-size=4096 -z norelro --no-rosegment -z separate-loadable-segments skel.o -o libfgdraw_skel.so && $L/llvm-readelf.exe --dyn-syms libfgdraw_skel.so | grep UND | grep -v -E "qurt_|compute_res|LOCAL|HAP_power"
+[ -f bench.c ] && $N/clang.exe --target=aarch64-linux-android33 -O2 -w bench.c -ldl -lm -o bench; ls -la skel.o libfgdraw_skel.so bench 2>/dev/null
