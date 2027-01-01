@@ -1,0 +1,2 @@
+# results of cmpe.sh in the folder given
+for f in $1/o_*tap*.txt; do case $f in *gtap*) echo "$(basename $f) GPU $(grep -oE 'late=[0-9.]+%|stamp_to_[a-z_]+=[0-9.]+|real_p95=[0-9.]+|out_gaps=\[[^]]*\]' $f | tr '\n' ' ')";; *) echo "$(basename $f) $(grep -oE 'NPU p50.*' $f | sed 's/(turning[^)]*)//; s/, resync.*ms, made/, made/' | sed 's/ | stamp -> arrival/ | arrival/') $(grep -oE '^taken.*' $f) $(grep -oE '^margin.*|^lost.*|^early hand.*' $f | tr '\n' ' ')";; esac; done

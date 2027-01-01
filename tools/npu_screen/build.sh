@@ -1,0 +1,3 @@
+cd "$(dirname "$0")"; S="${ANDROID_SDK:?folder of the Android SDK}"; J=$(ls $S/platforms/android-3[5-9]*/android.jar | head -1); D8=$(ls $S/build-tools/*/lib/d8.jar | tail -1); N=../../ndk-dl/x/android-ndk-r27c/toolchains/llvm/prebuilt/windows-x86_64/bin
+rm -rf cls out.dex libout.so; mkdir cls; javac -encoding UTF-8 --release 11 -cp "$J" -d cls Out.java Live.java ../../live/java/ServerJars.java && java -cp "$D8" com.android.tools.r8.D8 --release --min-api 33 --lib "$J" --output cls cls/Out*.class cls/Live.class cls/local/fg/control/*.class && cp cls/classes.dex out.dex
+$N/clang++.exe --target=aarch64-linux-android34 -O2 -fPIC -std=c++17 -shared -static-libstdc++ -Wl,--no-undefined -w out.cpp -lmediandk -lnativewindow -landroid -o libout.so; ls -la out.dex libout.so
