@@ -2,6 +2,7 @@
 // the DSP can read, and before that made small for the search. Drawn, not computed: a process with nothing but compute work makes the
 // driver hold the GPU at its highest clock. Whoever includes this has now(), VK, DIE and Map.
 #pragma once
+#include "lease.hpp"
 #define VK_USE_PLATFORM_ANDROID_KHR
 #include <vulkan/vulkan.h>
 
@@ -124,7 +125,7 @@ struct Plain {
         const VkDescriptorImageInfo x{other ? linear : nearest, s.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &x, nullptr, nullptr};
         vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
-        game = ready >= 0 ? dup(ready) : -1;
+        game = copyFd(ready);
 
         const VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         VK(vkBeginCommandBuffer(cb[0], &begin));
@@ -174,13 +175,11 @@ struct Plain {
 
     // The fence of the picture for the screen, the caller's from then on.
     int upright() {
-        const int f = part[2];
-        part[2] = -1;
-        return f;
+        return copyFd(part[2]);  // keep our own for the next reuse of cb[2] and its descriptor set
     }
 
     // When nothing reads the game's picture any more; a fence of the caller's.
-    int done() const { return part[2] >= 0 ? dup(part[2]) : -1; }
+    int done() const { return copyFd(part[2]); }
 
     bool working() const { return part[1] >= 0; }
 
@@ -188,6 +187,7 @@ struct Plain {
     void top() {
         if (!first) return;
         first = false;
+        if (!npu_output::ready(part[0], 1000)) DIE("first GPU pass not complete");
         const int64_t h = when(part[0]);
         part[0] = -1;
         had = (h ? h : now()) - since;
@@ -230,10 +230,15 @@ private:
         if (!(f = reinterpret_cast<F>(vkGetDeviceProcAddr(dev, n)))) DIE("missing %s", n);
     }
 
+    static int copyFd(int fd) {
+        if (fd < 0) return -1;
+        const int f = dup(fd);
+        if (f < 0) DIE("cannot duplicate GPU fence");
+        return f;
+    }
     static void settle(int& fd) {
         if (fd < 0) return;
-        pollfd p{fd, POLLIN, 0};
-        poll(&p, 1, 1000);
+        if (!npu_output::ready(fd, 1000)) DIE("GPU fence not complete");
         close(fd), fd = -1;
     }
 
