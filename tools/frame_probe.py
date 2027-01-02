@@ -23,7 +23,7 @@ def build(directory):
     if not jar.exists() or not d8.exists():
         raise SystemExit('Set ANDROID_HOME with platforms/android-35 and build-tools/35.0.0')
     sources = [ROOT / 'tools/FrameProbe.java', ROOT / 'live/Live.java',
-               ROOT / 'live/java/ServerJars.java']
+               ROOT / 'live/java/ServerJars.java', ROOT / 'live/java/Npu.java']
     if (ROOT / 'live/Spot.java').exists():  # AYN/Retroid edition
         sources.append(ROOT / 'live/Spot.java')
     subprocess.run(['javac', '-encoding', 'UTF-8', '--release', '11', '-cp', jar, '-d', directory,
