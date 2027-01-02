@@ -3,8 +3,6 @@ package local.fg.control;
 import static local.fg.control.Lang.t;
 
 import android.Manifest;
-import android.app.ActivityManager;
-import android.app.ApplicationExitInfo;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -19,20 +17,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
-import android.hardware.display.DisplayManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
-import android.os.Build;
-import android.os.Bundle;
-import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
-import android.view.Display;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -46,14 +39,14 @@ import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /** Starts the broker without a PC: turns wireless debugging on for a moment and connects to this device itself. Needs Wi-Fi. */
 public class Starter extends JobService {
-    private static final String WIRELESS = "adb_wifi_enabled", TAG = "fgcontrol";
+    static final String WIRELESS = "adb_wifi_enabled";
+    private static final String TAG = "fgcontrol";
     static volatile String problem = "", step = "";  // step: what the user can do while it is busy
     private static final Object LOCK = new Object(), WIRELESS_LOCK = new Object();  // the latter only around the short setting writes
     private static long began, off;  // off: when we last switched wireless debugging off
@@ -221,7 +214,7 @@ public class Starter extends JobService {
                 return true;
             } catch (Exception e) {
                 Log.w(TAG, "start", e);
-                recoveryFailed(c, e instanceof Adb.Refused ? "ADB 등록 거부" : phase);
+                ConnectionDiagnostics.recoveryFailed(c, e instanceof Adb.Refused ? "ADB 등록 거부" : phase);
                 note("실패: " + chain(e));
                 if (e instanceof Adb.Refused) Link.prefs.edit().putInt("refused", Link.prefs.getInt("refused", 0) + 1).apply();
                 problem = e instanceof IllegalStateException ? e.getMessage() : e instanceof Adb.Refused ? refused(c) : t("연결하지 못했습니다: ", "Could not connect: ") + e.getMessage();
@@ -250,7 +243,7 @@ public class Starter extends JobService {
             return true;
         }
         Vendor.failed = true;
-        recoveryFailed(c, "제조사 루트 서비스");
+        ConnectionDiagnostics.recoveryFailed(c, "제조사 루트 서비스");
         note("실패: 제조사 루트 서비스" + (asked ? "로 시작한 연결 프로그램이 응답하지 않음" : "가 요청을 받지 않음"));
         problem = t("이 기기의 루트 서비스로 연결하지 못했습니다. 등록해서 연결해 주세요.", "Could not connect through the root service of this device. Please register instead.");
         return false;
@@ -585,45 +578,14 @@ public class Starter extends JobService {
         died = true;
         if (!enrolled() && !Vendor.known()) problem = lost();
         final boolean ours = off != 0 && now() - off < 5000;
-        if (!hung) recordDrop(c, lived, ours ? "연결 프로그램 종료 (무선 디버깅을 끈 직후)" : "연결 프로그램 종료");
-        note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (hung ? ", 응답이 없던 것" : "") + (ours ? ", 무선 디버깅을 끈 직후" : "") + ", " + usb(c));
+        if (!hung) ConnectionDiagnostics.recordDrop(c, lived, ours ? "연결 프로그램 종료 (무선 디버깅을 끈 직후)" : "연결 프로그램 종료");
+        note("연결 프로그램이 " + lived / 1000 + "초 만에 끝남" + (hung ? ", 응답이 없던 것" : "") + (ours ? ", 무선 디버깅을 끈 직후" : "") + ", " + ConnectionDiagnostics.usb(c));
         return ours;
     }
 
     /** Only observed loss, not a failed attempt to reconnect; a missing reply does not establish why it hung. */
     static void unresponsive(Context c) {
-        recordDrop(c, -1, "연결 프로그램 응답 없음");
-    }
-
-    private static void recordDrop(Context c, long lived, String why) {
-        final long at = System.currentTimeMillis();
-        Link.prefs.edit().putLong("droppedAt", at).putLong("droppedAfter", lived)
-                .putString("droppedWhy", why).putString("droppedTransport", transport(c)).apply();
-    }
-
-    private static void recoveryFailed(Context c, String phase) {
-        final long at = System.currentTimeMillis();
-        Link.prefs.edit().putLong("recoveryFailedAt", at).putString("recoveryFailedPhase", phase)
-                .putString("recoveryFailedTransport", transport(c)).apply();
-    }
-
-    /** Snapshot only the transport/USB flags at the event; never retain the network name, address, or exception message. */
-    private static String transport(Context c) {
-        String w = "모름", a = "모름", d = "모름", u = "USB 상태 모름";
-        try { w = wifi(c) ? "연결됨" : "없음"; } catch (RuntimeException ignored) { }
-        try { a = Integer.toString(setting(c, Settings.Global.ADB_ENABLED)); } catch (RuntimeException ignored) { }
-        try { d = Integer.toString(setting(c, WIRELESS)); } catch (RuntimeException ignored) { }
-        try { u = usb(c); } catch (RuntimeException ignored) { }
-        return "와이파이: " + w + ", USB 디버깅: " + a + ", 무선 디버깅: " + d + ", " + u;
-    }
-
-    /** The adb daemon restarts, and the broker ends with it, when the USB mode changes: worth knowing after a drop. */
-    private static String usb(Context c) {
-        final Intent i = c.registerReceiver(null, new IntentFilter("android.hardware.usb.action.USB_STATE"));
-        if (i == null) return "USB 상태 모름";
-        final StringBuilder b = new StringBuilder(i.getBooleanExtra("connected", false) ? "USB 연결됨" : "USB 안 꽂힘");
-        for (String f : new String[]{"adb", "mtp", "ptp", "rndis", "midi", "accessory", "ncm"}) if (i.getBooleanExtra(f, false)) b.append(' ').append(f);
-        return b.toString();
+        ConnectionDiagnostics.recordDrop(c, -1, "연결 프로그램 응답 없음");
     }
 
     // ---- telling the user, who is in a game and not in this app ----
@@ -825,109 +787,6 @@ public class Starter extends JobService {
     static String chain(Throwable e) {
         final StringBuilder b = new StringBuilder();
         for (int i = 0; e != null && i < 5; e = e.getCause(), ++i) b.append(i == 0 ? "" : " ← ").append(e.getClass().getSimpleName()).append(": ").append(e.getMessage());
-        return b.toString();
-    }
-
-    static final String LAST = "\n기록(오래된 것부터):\n";
-
-    static String report(Context c) {
-        String version = "?";
-        try {
-            version = c.getPackageManager().getPackageInfo(Broker.PKG, 0).versionName;
-        } catch (PackageManager.NameNotFoundException ignored) {  // it is this app
-        }
-        final Bundle s = Link.status();
-        final PowerManager power = c.getSystemService(PowerManager.class);
-        final String log = Link.log();
-        return "프레임 보간 " + (Which.AYN ? "AYN " : Which.OWN ? "베타 " : "") + version
-                + "\n기기: " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.SOC_MANUFACTURER + " " + Build.SOC_MODEL + ")"
-                + "\nAndroid " + Build.VERSION.RELEASE + ", " + Build.DISPLAY
-                + "\n연결: " + (s != null ? "됨" : "안 됨") + ", 등록: " + (enrolled() ? "함" : "안 함") + ", 제조사 루트 서비스: " + (!Root.there() ? "없음" : Vendor.failed ? "실패" : Vendor.known() ? "사용" : "있음") + ", 설정 변경 권한: " + (allowed(c) ? "있음" : "없음")
-                + "\nUSB 디버깅: " + setting(c, Settings.Global.ADB_ENABLED) + ", 무선 디버깅: " + setting(c, WIRELESS) + ", 와이파이: " + (wifi(c) ? "연결됨" : "없음")
-                + "\n등록 만료: " + expiry(c) + ", 현재 " + usb(c)
-                + "\n마지막 관찰된 끊김: " + dropped() + eventTransport("droppedTransport")
-                + "\n마지막 연결 시도 실패: " + lastRecoveryFailure() + eventTransport("recoveryFailedTransport")
-                + "\n화면: " + screens(c)
-                + "\n설정: " + new String[]{"끄기", "항상 켜기", "선택한 게임 " + Link.games().size() + "개"}[Link.mode()] + on("자동 연결", Link.auto())
-                + ", 표시창 " + new String[]{"끔", "자세히", "간단히"}[Link.window()]
-                + "\n엔진 설정: " + chosen()
-                + "\n엔진 번호: " + Packs.number() + (Packs.pack == null ? ", 앱에 든 것" : (Packs.foreign() ? "\n직접 만든 엔진: " : Packs.trying() ? "\n시험 엔진: " : "\n받은 엔진: ") + Packs.pack.name + " (" + Packs.pack.id + ")" + (s != null && s.getString("engine", "").isEmpty() ? ", 쓰이지 않음" : ""))
-                + (Packs.problem.isEmpty() ? "" : "\n엔진 문제: " + Packs.problem)
-                + (Update.why.isEmpty() ? "" : "\n업데이트 확인 실패: " + Update.why)
-                + "\n배터리 최적화: " + (power.isIgnoringBatteryOptimizations(Broker.PKG) ? "제외됨" : "적용") + ", 절전 모드: " + (power.isPowerSaveMode() ? "켜짐" : "꺼짐") + ", 발열 단계: " + power.getCurrentThermalStatus()
-                + ends(c)
-                + (problem.isEmpty() ? "" : "\n문제: " + problem)
-                + (s == null || s.getString("message", "").isEmpty() ? "" : "\n보간: " + s.getString("message"))
-                + (s == null || s.getString("stat", "").isEmpty() ? "" : "\n" + s.getString("stat"))
-                + (s == null || s.getString("session", "").isEmpty() ? "" : "\n" + s.getString("session"))
-                + "\n열쇠: " + (enrolled() ? Adb.tryKey(c) : "-")
-                + LAST + (log.isEmpty() ? "" : "[연결 프로그램]\n" + log + (log.endsWith("\n") ? "" : "\n")) + "[연결 시도]\n" + Link.prefs.getString("trace", "없음");
-    }
-
-    static String expiry(Context c) {
-        if (!enrolled()) return "-";
-        final long until = expires(c);
-        return until == 0 ? "없음" : until < 0 ? "모름" : Policy.daysLeft(until, System.currentTimeMillis()) + "일 남음";
-    }
-
-    /** When the connection was last lost, and how long it had held. */
-    static String dropped() {
-        final long at = Link.prefs.getLong("droppedAt", 0), lived = Link.prefs.getLong("droppedAfter", 0), after = lived / 60000;
-        if (at == 0) return "없음";
-        final String why = Link.prefs.getString("droppedWhy", "");
-        return eventTime(at) + (why.isEmpty() ? "" : " " + why) + (lived < 0 ? "" :
-                " (" + (after >= 60 ? after / 60 + t("시간 ", " h ") : "") + (after == 0 ? lived / 1000 + t("초", " s") : after % 60 + t("분", " min")) + t(" 만에)", " after connecting)"));
-    }
-
-    static String lastRecoveryFailure() {
-        final long at = Link.prefs.getLong("recoveryFailedAt", 0);
-        return at == 0 ? "없음" : eventTime(at) + " " + Link.prefs.getString("recoveryFailedPhase", "단계 모름");
-    }
-
-    private static String eventTime(long at) {
-        return new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date(at));
-    }
-
-    private static String eventTransport(String key) {
-        final String state = Link.prefs.getString(key, "");
-        return state.isEmpty() ? "" : " [" + state + "]";
-    }
-
-    /** What the engine is told, in its own words. */
-    private static String chosen() {
-        final Choices c = Packs.choices();
-        final java.util.Set<String> off = c.muted(Link::kept).keySet();
-        final StringBuilder b = new StringBuilder();
-        for (Choices.Item i : c.items) {
-            if (i.heading() || !c.offered(i)) continue;
-            final String v = c.value(i.key, Link::kept);
-            String said = v.equals("1") ? " 켬" : " 끔";
-            for (Choices.Item o : i.options) if (o.key.equals(v)) said = o.korean;
-            b.append(b.length() == 0 ? "" : ", ").append(i.korean).append(said).append(off.contains(i.key) && v.equals("1") ? "(지금은 적용 안 됨)" : "");
-        }
-        return b.toString();
-    }
-
-    private static String on(String name, boolean v) {
-        return ", " + name + " " + (v ? "켬" : "끔");
-    }
-
-    private static String screens(Context c) {
-        final StringBuilder b = new StringBuilder();
-        for (Display d : c.getSystemService(DisplayManager.class).getDisplays()) {
-            final Display.Mode m = d.getMode();
-            final TreeSet<Integer> rates = new TreeSet<>();
-            for (Display.Mode x : d.getSupportedModes()) rates.add(Math.round(x.getRefreshRate()));
-            b.append(b.length() == 0 ? "" : " / ").append(m.getPhysicalWidth()).append('x').append(m.getPhysicalHeight()).append(' ').append(Math.round(m.getRefreshRate())).append("Hz (가능 ").append(rates).append(')');
-        }
-        return b.toString();
-    }
-
-    /** How the app itself ended lately: some systems end apps in the background. */
-    private static String ends(Context c) {
-        final StringBuilder b = new StringBuilder();
-        for (ApplicationExitInfo i : c.getSystemService(ActivityManager.class).getHistoricalProcessExitReasons(null, 0, 3))
-            b.append("\n앱 종료: ").append(new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date(i.getTimestamp()))).append(" 이유 ").append(i.getReason()).append(" ").append(i.getDescription());
         return b.toString();
     }
 }

@@ -186,8 +186,9 @@ echo "== pairing"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Spake2.java app/src/Pairing.java app/test/PairingTest.java
 java -cp out/test/classes local.fg.control.PairingTest
 echo "== feedback"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Feedback.java app/test/FeedbackTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Feedback.java app/src/DiagnosticText.java app/src/Lang.java app/test/FeedbackTest.java app/test/DiagnosticTextTest.java
 java -cp out/test/classes local.fg.control.FeedbackTest
+java -cp out/test/classes local.fg.control.DiagnosticTextTest
 python3 tools/feedback/devices_test.py
 echo "== both languages"
 python3 tools/lang_test.py

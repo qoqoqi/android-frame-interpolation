@@ -67,6 +67,7 @@ run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.c
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.PolicyTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.OptionsTest', here.parent / 'live/engine.txt')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.FeedbackTest')
+run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.DiagnosticTextTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.SessionTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.PinTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.TapTest')

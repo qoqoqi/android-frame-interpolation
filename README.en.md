@@ -51,7 +51,7 @@ It is inside 0.25. If you already have the app, press **Check for updates**; the
 An engine is already inside the app. **You do not need to download the DLL separately.** All details are in the [changes](CHANGELOG.md) (Korean).
 
 ## Install
-> **AYN and Retroid devices:** there is a [separate edition, 0.4](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.4-ayn), that connects with one button, without a PC or registration. It is still a trial. The ordinary app below works on them too.
+> **AYN and Retroid devices:** there is a [separate edition, 0.5](https://github.com/qoqoqi/android-frame-interpolation/releases/tag/app-0.5-ayn), that connects with one button, without a PC or registration. It is still a trial. The ordinary app below works on them too.
 
 ### What you need
 - A 64-bit ARM device with Android 12 or newer

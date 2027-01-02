@@ -119,6 +119,9 @@ public class Broker extends Binder {
     private static String[] lower(String[] a) throws Exception {
         if (a.length != 1 || !a[0].equals("lower")) return a;
         if (Process.myUid() == 0) {
+            // Now, not in run(): /proc is mounted with hidepid, and whoever came down from root is in no group that sees past it
+            // (the adb shell is in readproc). Every broker started this way was hidden from the next one, and stayed.
+            stopOthers();
             Os.setgid(2000);
             Os.setuid(2000);
         }
@@ -171,7 +174,10 @@ public class Broker extends Binder {
         return b.toString();
     }
 
-    /** Ends brokers that still run: first politely, then for good, since one that hangs is a reason to start a new one. */
+    /**
+     * Ends brokers that still run: first politely, then for good, since one that hangs is a reason to start a new one. Only those
+     * started before this one: of several that start together, as after an update, the last one stays, not none.
+     */
     static void stopOthers() {
         final int first = signalOthers(OsConstants.SIGTERM);
         for (int i = 0; first > 0 && i < 10; ++i) {
@@ -183,11 +189,20 @@ public class Broker extends Binder {
 
     /** How many there are. */
     private static int signalOthers(int signal) {
-        return signal(Which.BROKER, signal);
+        final String own = stat(Process.myPid());
+        return signal(Which.BROKER, signal, pid -> Policy.earlier(stat(pid), own));
     }
 
-    /** To every process of this name but ours; 0 only counts them. */
-    private static int signal(String name, int signal) {
+    private static String stat(int pid) {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream("/proc/" + pid + "/stat"), StandardCharsets.UTF_8))) {
+            return r.readLine();
+        } catch (java.io.IOException e) {  // gone
+            return null;
+        }
+    }
+
+    /** To every process of this name but ours that is meant; 0 only counts them. Only root's and the shell's: an app could take the name, too, and root may end anything. */
+    private static int signal(String name, int signal, java.util.function.IntPredicate meant) {
         int n = 0;
         File[] all = new File("/proc").listFiles();
         if (all == null) return 0;
@@ -196,8 +211,9 @@ public class Broker extends Binder {
             try (InputStream in = new FileInputStream(new File(f, "cmdline"))) {
                 byte[] b = new byte[64];
                 final int k = in.read(b);
-                if (k > 0 && new String(b, 0, k, StandardCharsets.UTF_8).split("\0")[0].equals(name)) {
-                    Os.kill(Integer.parseInt(f.getName()), signal);
+                final int pid = Integer.parseInt(f.getName()), uid = Os.stat(f.getPath()).st_uid;
+                if (k > 0 && new String(b, 0, k, StandardCharsets.UTF_8).split("\0")[0].equals(name) && (uid == 0 || uid == 2000) && meant.test(pid)) {
+                    Os.kill(pid, signal);
                     ++n;
                 }
             } catch (Exception ignored) {  // gone, or not ours
@@ -579,7 +595,7 @@ public class Broker extends Binder {
         if (Which.OWN && want && (slot.active == null || SystemClock.elapsedRealtime() - lookedAt > 3000)) {
             lookedAt = SystemClock.elapsedRealtime();
             boolean other = false;
-            for (String name : Which.FIRST) other |= signal(name, 0) > 0;
+            for (String name : Which.FIRST) other |= signal(name, 0, pid -> true) > 0;
             if (other) message = YIELD;
             else if (message.equals(YIELD)) message = "";
             if (other) {

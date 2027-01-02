@@ -31,6 +31,14 @@ public class PolicyTest {
         check(Policy.daysLeft(week, 0) == 7 && Policy.daysLeft(week, 1) == 7 && Policy.daysLeft(week, week - 1) == 1);
         check(Policy.daysLeft(week, week) == 0 && Policy.daysLeft(week, 2 * week) == 0);
 
+        // which of two brokers ends the other: the one that came later, and never both or none
+        final String old = "27943 (fg_ayn_broker) S 1 27943 27943 0 -1 1077936448 1 2 3 4 5 6 7 8 20 0 13 0 45273578 9 10";
+        final String late = "1503 (a) b) S 1 1503 1503 0 -1 1077936448 1 2 3 4 5 6 7 8 20 0 17 0 45620678 9 10";  // the numbers of processes start over
+        final String twin = old.replace("27943 (", "27944 (");
+        check(Policy.earlier(old, late) && !Policy.earlier(late, old) && !Policy.earlier(old, old));
+        check(Policy.earlier(old, twin) && !Policy.earlier(twin, old));
+        for (String bad : new String[]{null, "", "1503", "1503 (a) S 1"}) check(!Policy.earlier(bad, late) && !Policy.earlier(old, bad));
+
         check(Arrays.equals(Policy.typed("123456"), new String[]{"123456", ""}));
         check(Arrays.equals(Policy.typed(" 123 456 "), new String[]{"123456", ""}));
         check(Arrays.equals(Policy.typed("123456 37123"), new String[]{"123456", "37123"}));
@@ -43,6 +51,6 @@ public class PolicyTest {
             check(z[0] * z[1] <= 3000000 && Plan.fine(z[0], z[1]).length > 0);
         }
         check(Arrays.equals(Plan.smaller(1920, 1080), new int[]{1440, 810}) && Arrays.equals(Plan.smaller(2880, 1800), new int[]{1920, 1200}));
-        System.out.println("retry, expiry, code entry and working size ok");
+        System.out.println("retry, expiry, code entry, which broker stays and working size ok");
     }
 }

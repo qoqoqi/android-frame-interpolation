@@ -5,15 +5,12 @@ import static local.fg.control.Lang.t;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -671,11 +668,11 @@ public class MainActivity extends Activity {
         Ui.section(this, in, t("의견 보내기", "Send feedback"));
         if (!Feedback.FORM.isEmpty()) {
             Ui.note(this, in, t("'로그인 없이 보내기'는 내용을 채운 구글 설문지를 엽니다. 잘 된다는 답도 도움이 됩니다. 답은 만든 사람만 봅니다.", "'Send without signing in' opens a Google form with the details filled in. The form is in Korean, but you can write in English. Hearing that it works helps too. Only the maker of the app sees the answers."), 4);
-            Ui.button(this, in, t("로그인 없이 보내기", "Send without signing in"), true).setOnClickListener(v -> feedback());
+            Ui.button(this, in, t("로그인 없이 보내기", "Send without signing in"), true).setOnClickListener(v -> FeedbackUi.open(this, main));
         }
         Ui.note(this, in, t("'GitHub에 알리기'는 내용을 채운 이슈 화면을 브라우저로 엽니다. GitHub 로그인이 필요하고, 직접 등록해야 올라가며 누구나 볼 수 있습니다.", "'Report on GitHub' opens a new issue with the details filled in, in the browser. You need to be signed in to GitHub. It is posted only when you submit it, and then anyone can read it."), 8);
-        Ui.button(this, in, t("GitHub에 알리기", "Report on GitHub"), false).setOnClickListener(v -> tell(true));
-        Ui.button(this, in, t("진단 정보 복사", "Copy diagnostics"), false).setOnClickListener(v -> tell(false));
+        Ui.button(this, in, t("GitHub에 알리기", "Report on GitHub"), false).setOnClickListener(v -> FeedbackUi.copy(this, main, true));
+        Ui.button(this, in, t("진단 정보 복사", "Copy diagnostics"), false).setOnClickListener(v -> FeedbackUi.copy(this, main, false));
         Ui.note(this, in, t("세 버튼 모두 기기, 화면, 앱 설정, 연결 상태, 마지막 보간의 상태와 최근 오류 기록을 담습니다. 와이파이 이름이나 주소, 일련번호, 화면 내용, 게임 이름은 들어가지 않습니다.", "All three contain the device, screen, app settings, connection state, the state of the last interpolation and recent errors, written in Korean. They do not contain Wi-Fi names or addresses, serial numbers, screen content or game names."), 8);
         credits(in);
     }
@@ -706,75 +703,6 @@ public class MainActivity extends Activity {
             s = t("읽지 못했습니다: ", "Could not read it: ") + e.getMessage();
         }
         new AlertDialog.Builder(this).setTitle(name).setMessage(s).setPositiveButton(t("닫기", "Close"), null).show();
-    }
-
-    /** Shows what would go into the feedback form, then opens it filled in. Google gets it when the form opens, so this asks first. */
-    private void feedback() {
-        new Thread(() -> {
-            final String r = Starter.report(getApplicationContext());
-            main.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                new AlertDialog.Builder(this).setTitle(t("이 내용을 채워 설문지를 열까요?", "Open the form with this filled in?"))
-                        .setMessage(t("설문지가 열릴 때 아래 내용이 구글로 전달됩니다. 답은 설문지에서 제출을 눌러야 들어갑니다.\n\n", "When the form opens, the content below goes to Google. It counts as an answer only when you submit the form. It is written in Korean for the maker of the app: device, screen, app settings, connection state and recent errors.\n\n") + r)
-                        .setPositiveButton(t("열기", "Open"), (d, w) -> {
-                            String said = "";
-                            try {
-                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Feedback.address(Feedback.FORM, Feedback.DEVICE, Feedback.DIAG,
-                                        versions(), r, r.indexOf(Starter.LAST) + Starter.LAST.length()))));
-                            } catch (ActivityNotFoundException e) {
-                                said = t("브라우저가 없습니다.", "No browser found.");
-                            } catch (java.io.IOException e) {  // packing into memory: cannot happen
-                                said = t("설문지를 열지 못했습니다: ", "Could not open the form: ") + e.getMessage();
-                            }
-                            if (!said.isEmpty()) Toast.makeText(this, said, Toast.LENGTH_LONG).show();
-                        })
-                        .setNegativeButton(t("취소", "Cancel"), null).show();
-            });
-        }).start();
-    }
-
-    /** Copies the diagnostics and, for `issue`, opens the form for a new issue filled in with them. Nothing is sent from here. */
-    private void tell(boolean issue) {
-        new Thread(() -> {
-            final String r = Starter.report(getApplicationContext());
-            final Uri to = issue ? form(r) : null;
-            main.post(() -> {
-                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(t("진단 정보", "Diagnostics"), r));
-                // It is for pasting once, not for keeping: clear it later if it is still ours.
-                main.postDelayed(() -> {
-                    final ClipboardManager cm = getSystemService(ClipboardManager.class);
-                    final ClipData clip = cm.getPrimaryClip();
-                    if (clip != null && clip.getItemCount() > 0 && r.equals(String.valueOf(clip.getItemAt(0).getText()))) cm.clearPrimaryClip();
-                }, 10 * 60 * 1000);
-                String said = issue ? t("전체 기록을 복사해 두었습니다. 진단 정보 칸이 비었거나 앞부분이 빠졌으면 붙여 넣으세요.", "The full log has been copied. Paste it if the diagnostics field is empty or its beginning is missing.") : t("복사했습니다.", "Copied.");
-                try {
-                    if (issue) startActivity(new Intent(Intent.ACTION_VIEW, to));
-                } catch (ActivityNotFoundException e) {
-                    said = t("브라우저가 없습니다. 진단 정보를 복사했습니다.", "No browser found. The diagnostics have been copied.");
-                }
-                Toast.makeText(this, said, Toast.LENGTH_LONG).show();
-            });
-        }).start();
-    }
-
-    /** What the maker needs to know first. In Korean, as the whole report. */
-    private String versions() {
-        return Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", 앱 " + (Which.EDITION.equals("general") ? "" : Which.EDITION.toUpperCase(java.util.Locale.ROOT) + " ") + Update.installed(this) + ", " + Packs.label();
-    }
-
-    private Uri form(String report) {
-        final int log = report.indexOf(Starter.LAST) + Starter.LAST.length();
-        final String head = report.substring(0, log);
-        String tail = report.substring(log), cut = "";
-        for (; ; ) {  // GitHub forgets a longer one while the user logs in: the oldest lines go first
-            final Uri u = Uri.parse("https://github.com/qoqoqi/android-frame-interpolation/issues/new").buildUpon().appendQueryParameter("template", "problem.yml")
-                    .appendQueryParameter("title", Build.MODEL + ": ").appendQueryParameter("device", versions())
-                    .appendQueryParameter("diag", head + cut + tail).build();
-            final int line = tail.indexOf('\n');
-            if (u.toString().length() < 4500 || line < 0) return u;
-            tail = tail.substring(line + 1);
-            cut = "(앞부분 생략)\n";
-        }
     }
 
     /** The app is usually open already when the PC tool asks: then the request comes here and not to onCreate. */
@@ -895,7 +823,7 @@ public class MainActivity extends Activity {
         notes(said, live);
 
         // connection
-        Ui.say(dropped, (live ? t("연결되어 있습니다.", "Connected.") : recovery == RecoveryStep.BUSY ? t("연결하는 중입니다.", "Connecting.") : t("연결되어 있지 않습니다.", "Not connected.")) + (Link.prefs.contains("droppedAt") ? t(" 마지막 끊김: ", " Last lost: ") + Lang.told(Starter.dropped()) + "." : ""));
+        Ui.say(dropped, (live ? t("연결되어 있습니다.", "Connected.") : recovery == RecoveryStep.BUSY ? t("연결하는 중입니다.", "Connecting.") : t("연결되어 있지 않습니다.", "Not connected.")) + (Link.prefs.contains("droppedAt") ? t(" 마지막 끊김: ", " Last lost: ") + Lang.told(ConnectionDiagnostics.dropped()) + "." : ""));
         Ui.show(reconnect, !live);
         Ui.say(reconnect, recoveryButton(recovery));
         reconnect.setEnabled(recovery != RecoveryStep.BUSY);
