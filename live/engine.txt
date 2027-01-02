@@ -2,7 +2,7 @@
 # live/java says what they mean: Options.java for the picture, Features.java for the rest. In order of appearance; the pages are
 # "play" (on the home page), "picture" and "lab".
 # Raise the number with every engine that is given out: an app does not take one with a lower number than its own.
-number 7
+number 8
 # Whose it is: the app for AYN and Retroid has engines of its own.
 for general
 section play|화면 주사율|Refresh rate
@@ -23,6 +23,8 @@ choice more|lab|0
 option more|0|두 배로|Double|게임 프레임을 두 배로 늘립니다. 만들어 낸 그림이 가장 적습니다.|Doubles the frames of the game. Fewest made-up pictures.
 option more|60|60fps로 채우기|Fill to 60 fps|60fps보다 느린 게임을 항상 60fps로 채웁니다. 30~50fps를 오가는 게임에서 출렁임이 줄어듭니다. 만들어 낸 그림이 많아 움직이는 곳이 뭉개져 보일 수 있고, 조작 반응이 화면 한 번 바뀌는 시간(120Hz에서 약 8ms)쯤 늦어집니다.|Fills games slower than 60 fps up to an even 60 fps, so that games that wander between 30 and 50 fps feel steadier. More of the pictures are made up, so moving things may look softer, and controls respond about one refresh later (8 ms at 120 Hz).
 option more|1|120fps로 채우기|Fill to 120 fps|60fps보다 느린 게임을 항상 120fps로 채웁니다. 셋 가운데 가장 부드럽지만 만들어 내는 그림도 가장 많고 GPU를 더 씁니다. 조작 반응이 화면 한 번 바뀌는 시간쯤 늦어집니다. 120Hz 화면이 필요합니다.|Fills games slower than 60 fps up to an even 120 fps. The smoothest of the three, but it makes up the most pictures and uses more GPU. Controls respond about one refresh later. Needs a 120 Hz screen.
+section lab|보간하는 곳|Where it runs
+switch npu|lab|0|NPU로 보간|Interpolate on the NPU|시험 기능입니다. 보간 계산을 GPU 대신 NPU에 맡겨 게임이 GPU를 더 쓸 수 있게 합니다. 스냅드래곤 8 Gen 2 이후의 기기에서 되고, 안 되는 기기나 게임은 GPU로 보간합니다. 느린 NPU에서는 30fps 게임에 알맞습니다. 그림을 1920x1080(4:3에 가까운 화면은 1280x960)으로 계산하므로 더 선명한 화면에서는 조금 흐려집니다. '또렷하게 그리기', '작은 화면 촘촘히 찾기', '간격 고르게', '저지연 모드'는 켜 두어도 적용되지 않고, 움직이는 자막 둘레가 흔들릴 수 있습니다.|Experimental. Leaves the interpolation to the NPU instead of the GPU, so that the game can use more of the GPU. Works from the Snapdragon 8 Gen 2 on; elsewhere, and for games it does not fit, the GPU is used. Slower NPUs suit games at 30 fps. Pictures are worked on at 1920x1080 (1280x960 on screens near 4:3), so sharper screens get a little softer. 'Sharper drawing', 'Closer search for small pictures', 'Even spacing' and 'Low latency' do nothing meanwhile, and the surroundings of moving captions may waver.
 section lab|화질|Picture
 switch sharp|lab|0|또렷하게 그리기|Sharper drawing|보간으로 만든 그림이 덜 흐려지게 합니다. 움직이는 화면의 잔 무늬가 더 남습니다. GPU를 조금 더 씁니다. 가장자리에 가는 테두리가 보이면 끄세요.|Keeps interpolated pictures from getting soft, so that more fine detail stays while things move. Uses a little more GPU. Turn it off if you see thin lines along edges.
 switch dense|lab|0|작은 화면 촘촘히 찾기|Closer search for small pictures|720p 이하 그림에서 움직임을 더 촘촘히 찾습니다. 작은 물체가 덜 사라지지만 장면에 따라 나빠질 수도 있고, GPU를 더 씁니다. 그보다 큰 화면에서는 달라지는 것이 없습니다.|Looks for motion more closely in pictures of up to 720p. Small things vanish less often, but some scenes can get worse, and it uses more GPU. Changes nothing on larger screens.

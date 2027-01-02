@@ -29,6 +29,10 @@ public final class Engine {
         final Options o = new Options(lead, more, on::contains);
         final int[] at = o.size(Integer.parseInt(a[1]), Integer.parseInt(a[2]));
         Files.write(new File(dir, "plan.bin").toPath(), o.plan(at[0], at[1]));
+        if (System.getenv("FG_NPU") != null && !o.goal.isEmpty()) {  // it makes one picture between two, no more; the sizes are for Live to judge
+            System.out.println("tell npu goal");
+            Os.unsetenv("FG_NPU");
+        }
         for (Map.Entry<String, String> e : o.environment().entrySet()) Os.setenv(e.getKey(), e.getValue(), true);  // for System.getenv(name) here and getenv() in liblive.so
         try {
             Class.forName("Live").getMethod("main", String[].class).invoke(null, (Object) new String[]{a[0], "1e8", o.lead.equals("low") ? "auto" : o.lead, "interp-watch"});

@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p out/test
-for t in live/*_test.cpp; do
+for t in live/*_test.cpp npu/*_test.cpp; do
     n=$(basename "$t" .cpp)
     g++ -std=c++17 -O1 -Wall -Wextra -Werror -pthread "$t" -o "out/test/$n"
     echo "== $n"

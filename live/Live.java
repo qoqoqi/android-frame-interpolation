@@ -21,9 +21,12 @@ import android.view.SurfaceControl;
 
 import java.lang.reflect.Method;
 
+import local.fg.control.Npu;
+
 public class Live {
     static final int DISPLAY = 0;
     static int W, H;  // the size the plan was built for
+    static int intoW, intoH;  // the size of the mirror: ours, or the one the NPU works at
     static int screenW, screenH;  // that of the screen: the same, or larger, and then the display hardware draws our picture larger
 
     static native Surface open(String dir, Surface out, int low, int high, boolean bypass, boolean trace);
@@ -33,6 +36,29 @@ public class Live {
     static native boolean drawHud(java.nio.ByteBuffer px, int x, int y, int w, int h);  // in our own picture; false: too large
 
     static native void refresh(double hz);  // the screen runs at another rate now
+
+    static native void turned(int way);  // libfgnpu.so only: how the panel stands under the picture, 1 or 2 (../npu/dsp/share.h), or 3: both stand upright
+
+    static int way(Object info) throws Exception {
+        if (screenW < screenH) return 3;
+        return info.getClass().getField("rotation").getInt(info) == 3 ? 2 : 1;
+    }
+
+    // The NPU turns its pictures for the panel: which way may change while it runs. Between upright and lying the broker starts us again.
+    static void followTurns(Class<?> g) {
+        final Thread t = new Thread(() -> {
+            for (int was = 0; ; ) try {
+                Thread.sleep(200);
+                final Object i = g.getMethod("getDisplayInfo", int.class).invoke(g.getMethod("getInstance").invoke(null), DISPLAY);
+                if (i.getClass().getField("logicalWidth").getInt(i) < i.getClass().getField("logicalHeight").getInt(i) != screenW < screenH) continue;
+                final int now = way(i);
+                if (now != was) turned(was = now);
+            } catch (Exception e) {  // the next look may work
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+    }
 
     static final int STACK = 0x4647;  // any number no display uses
     static Class<?> control;
@@ -139,6 +165,7 @@ public class Live {
     static android.graphics.Bitmap hudPicture;
     static java.nio.ByteBuffer hudPixels;
     static String hudText = "", hudDrawn = "";  // what the picture and the layer show
+    static volatile boolean onNpu;  // this program interpolates with the NPU: the frame window is violet then instead of teal
     static boolean hudOff, hudWanted, hudVisible, hudInside = true;
     static boolean overlayShown = true;
     static int hudX, hudY, layerX, layerY;
@@ -183,7 +210,7 @@ public class Live {
         hudPixels.rewind();
     }
 
-    static final int TEAL = 0xFF4DD0C4, GREY = 0xFFC6D3D0, DIM = 0xFF5F6B69;
+    static final int TEAL = 0xFF4DD0C4, VIOLET = 0xFFB79CFF, GREY = 0xFFC6D3D0, DIM = 0xFF5F6B69;
     static final String CHARS = "0123456789-fps\uc6d0\ubcf8\u2022";  // ..., 원, 본, a dot
     static final String[][] GLYPHS = {
             {".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."}, {"..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."},
@@ -202,6 +229,7 @@ public class Live {
     /** Into `px`, w x h of R, G, B, A, colour times alpha. */
     static void picture(java.nio.ByteBuffer px, int w, int h, float dp, String in, String out, boolean on, boolean small) {
         final int[] c = new int[w * h];
+        final int lit = onNpu ? VIOLET : TEAL;
         final float r = small ? h * 0.3f : Math.min(12 * dp, h / 2f);
         for (int y = 0; y < h; ++y)  // a box of 0xD90E1514, its corners smoothed with 4 x 4 samples
             for (int x = 0; x < w; ++x) {
@@ -217,13 +245,13 @@ public class Live {
             final String n = " " + out;
             final int cell = Math.max(1, Math.min(h / 11, w / (width("\u2022" + n) + 3)));
             final int x = (w - (width("\u2022" + n) - 1) * cell) / 2, base = (h + 7 * cell) / 2;
-            text(c, w, h, n, text(c, w, h, "\u2022", x, base, cell, on ? TEAL : DIM), base, cell, on ? TEAL : GREY);
+            text(c, w, h, n, text(c, w, h, "\u2022", x, base, cell, on ? lit : DIM), base, cell, on ? lit : GREY);
         } else {
             // whole pixels to a dot, never larger than meant, and the second line clear of the first however they round
             final int big = Math.max(1, (int) (2.5f * dp)), less = Math.max(1, (int) (1.4f * dp)), left = Math.round(12 * dp);
             final int first = Math.round(27 * dp), second = Math.max(Math.round(44 * dp), first + 1 + 9 * less);
-            final int x = text(c, w, h, out, left, first, big, TEAL);
-            text(c, w, h, "fps", x + Math.round(2 * dp), first, less, TEAL);
+            final int x = text(c, w, h, out, left, first, big, lit);
+            text(c, w, h, "fps", x + Math.round(2 * dp), first, less, lit);
             text(c, w, h, "\uc6d0\ubcf8 " + in, left, second, less, GREY);
         }
         px.clear();
@@ -450,7 +478,7 @@ public class Live {
                 Class<?> tc = SurfaceControl.Transaction.class;
                 tc.getMethod("setLayerStack", SurfaceControl.class, int.class).invoke(t, root, STACK);
                 t.reparent(copy, root).setVisibility(copy, true).setVisibility(root, true);  // the copy starts without a parent, off screen
-                Rect from = new Rect(0, 0, screenW, screenH), to = new Rect(0, 0, W, H);
+                Rect from = new Rect(0, 0, screenW, screenH), to = new Rect(0, 0, intoW, intoH);
                 tc.getMethod("setDisplaySurface", IBinder.class, Surface.class).invoke(t, d, in);
                 tc.getMethod("setDisplayProjection", IBinder.class, int.class, Rect.class, Rect.class).invoke(t, d, 0, from, to);
                 tc.getMethod("setDisplayLayerStack", IBinder.class, int.class).invoke(t, d, STACK);
@@ -480,7 +508,7 @@ public class Live {
             }
             vd = (VirtualDisplay) DisplayManager.class
                     .getMethod("createVirtualDisplay", String.class, int.class, int.class, int.class, Surface.class)
-                    .invoke(null, "fg_live", W, H, DISPLAY, in);
+                    .invoke(null, "fg_live", intoW, intoH, DISPLAY, in);
         }
     }
 
@@ -505,7 +533,17 @@ public class Live {
         screenW = w;
         screenH = h;
         if (w != W) System.out.println("working at " + W + "x" + H + " for a screen of " + w + "x" + h);
-        System.load(a[0] + "/liblive.so");
+        boolean npu = System.getenv("FG_NPU") != null;  // the broker wants the NPU (local.fg.control.Features), and Engine has nothing against it
+        if (npu) {
+            final String unfit = Npu.unfit(W, H, w, h, info.getClass().getField("rotation").getInt(info), android.os.Build.VERSION.SDK_INT, new java.io.File(a[0], "libfgnpu.so").exists() && new java.io.File(a[0], "libfgnpu_skel.so").exists());
+            npu = unfit.isEmpty();
+            System.out.println("tell npu " + (npu ? "on" : unfit));
+        }
+        onNpu = npu;
+        final int[] into = npu ? Npu.work(w, h) : new int[]{W, H};
+        intoW = into[0];
+        intoH = into[1];
+        System.load(a[0] + (npu ? "/libfgnpu.so" : "/liblive.so"));
 
         SurfaceControl.Builder b = new SurfaceControl.Builder().setName("fg_live").setBufferSize(W, H).setFormat(PixelFormat.RGBA_8888).setOpaque(true);
         SurfaceControl.Builder.class.getMethod("setCallsite", String.class).invoke(b, "Live");
@@ -521,6 +559,10 @@ public class Live {
             if (apps != null) tc.getMethod("setRelativeLayer", SurfaceControl.class, SurfaceControl.class, int.class).invoke(t, sc, apps, 1);
             else t.setLayer(sc, 0x7ffffff0);
             t.setVisibility(sc, true).apply();
+        }
+        if (npu) {
+            turned(way(info));
+            followTurns(g);
         }
 
         Surface in = open(a[0], new Surface(sc), a[2].equals("auto") ? 1 : Integer.parseInt(a[2]), a[2].equals("auto") ? 3 : Integer.parseInt(a[2]), a[3].startsWith("bypass"), a[3].endsWith("-trace") || System.getenv("FG_TRACE") != null);

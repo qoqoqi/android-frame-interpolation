@@ -7,6 +7,8 @@ one that is there. It fits the app with the same key, and any other app of this 
 import base64, os, re, sys, subprocess, shutil, zipfile
 from pathlib import Path
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent / 'live'))
+import choices
 sdk, work, key, secret = (Path(a).resolve() for a in sys.argv[1:5])
 name, out = sys.argv[5], Path(sys.argv[6]).resolve()
 more = [a.split('=', 1) for a in sys.argv[7:]]
@@ -22,12 +24,12 @@ api = re.search(r'int API = (\d+);', (here / 'src/Pack.java').read_text('utf-8')
 assert all(k in ('ko', 'en', 'try') and '\n' not in v for k, v in more), more
 shutil.copyfile(work / 'engine-classes/classes.dex', tmp / 'classes.dex')
 (tmp / 'engine.txt').write_text(''.join(f'{k} {v}\n' for k, v in [('api', api), ('name', name), *((k, v) for k, v in more if k != 'try')])
-                              + (here.parent / 'live/engine.txt').read_text('utf-8') + ''.join(f'switch {k}|lab|0|{words}\n' for k, words in tries), 'utf-8', newline='\n')
+                              + choices.text(work / 'live') + ''.join(f'switch {k}|lab|0|{words}\n' for k, words in tries), 'utf-8', newline='\n')
 run('javac', '-encoding', 'UTF-8', '-cp', cls, '-d', tmp, here / 'tool/SignPack.java')
 signer = ['java', '-cp', os.pathsep.join(map(str, (tmp, cls))), 'local.fg.control.SignPack', key, secret]
 (tmp / 'maker.txt').write_bytes(subprocess.run([str(x) for x in signer], check=True, stdout=subprocess.PIPE).stdout.strip())  # whose it is: an app with another key can ask its user
 with zipfile.ZipFile(tmp / 'engine.zip', 'w') as z:
-    for f in [tmp / 'classes.dex', tmp / 'engine.txt', tmp / 'maker.txt'] + sorted(f for f in (work / 'live').iterdir() if f.suffix in ('.spv', '.so')):
+    for f in [tmp / 'classes.dex', tmp / 'engine.txt', tmp / 'maker.txt'] + sorted(f for f in (work / 'live').iterdir() if f.suffix in ('.spv', '.so', '.txt')):
         i = zipfile.ZipInfo(f.name, (1980, 1, 1, 0, 0, 0))
         i.compress_type, i.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
         z.writestr(i, f.read_bytes())

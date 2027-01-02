@@ -31,6 +31,9 @@ if not key.exists():
 run('keytool', '-exportcert', '-keystore', key, '-storepass:file', secret, '-alias', 'fg', '-file', work / 'engine.cer')
 
 run(sys.executable, '-I', here.parent / 'live/build.py', sdk, ndk, glslang, spv, work / 'live')
+sys.path.insert(0, str(here.parent / 'live'))
+import choices
+(work / 'engine.txt').write_text(choices.text(work / 'live'), 'utf-8', newline='\n')
 cls = work / 'classes'
 shutil.rmtree(cls, ignore_errors=True)
 cls.mkdir()
@@ -60,6 +63,7 @@ run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.c
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.DiagnosticTextTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.SessionTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.PinTest')
+run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.NpuTest')
 run('java', '-cp', os.pathsep.join(map(str, (cls, eng, test, jar))), 'local.fg.control.PackTest', here.parent / 'live/engine.txt')
 plans.check(f'{eng}{os.pathsep}{test}')
 run('java', '-cp', bt / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '31', '--lib', jar, '--output', work, *sorted(cls.rglob('*.class')))
@@ -79,7 +83,7 @@ with zipfile.ZipFile(work / 'u.apk') as src, zipfile.ZipFile(work / 'p.apk', 'w'
     for info in src.infolist():
         info.date_time = stamp
         z.writestr(info, src.read(info.filename))
-    for f, name in [(work / 'classes.dex', 'classes.dex'), (work / 'engine.cer', 'assets/engine.cer'), (here.parent / 'live/engine.txt', 'assets/engine.txt')] + [(here.parent / n, f'assets/legal/{n}') for n in ('LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD_PARTY.md')] + [(f, f'assets/live/{f.name}') for f in sorted((work / 'live').iterdir()) if f.suffix in ('.spv', '.so', '.zip')]:
+    for f, name in [(work / 'classes.dex', 'classes.dex'), (work / 'engine.cer', 'assets/engine.cer'), (work / 'engine.txt', 'assets/engine.txt')] + [(here.parent / n, f'assets/legal/{n}') for n in ('LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD_PARTY.md')] + [(f, f'assets/live/{f.name}') for f in sorted((work / 'live').iterdir()) if f.suffix in ('.spv', '.so', '.zip')]:
         info = zipfile.ZipInfo(name, stamp)
         info.compress_type = zipfile.ZIP_DEFLATED
         info.external_attr = 0o644 << 16

@@ -51,7 +51,7 @@ public class OptionsTest {
         }
         final Set<String> all = new HashSet<>(Arrays.asList(KEYS));
         all.add("lead");
-        final Set<String> screen = Set.of("hold");  // for Features, not for the picture
+        final Set<String> screen = Set.of("hold", "npu");  // for Features, not for the picture
         all.addAll(screen);
         check(c.keys().equals(all), "Options and engine.txt know different choices: " + c.keys());
         for (String k : c.keys()) check(c.item(k).first.equals(k.equals("lead") ? "auto" : k.equals("even") || k.equals("bar") || k.equals("hold") ? "1" : "0"), "first: " + k);
