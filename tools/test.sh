@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p out/test
-for t in live/*_test.cpp; do
+for t in live/*_test.cpp npu/*_test.cpp; do
     n=$(basename "$t" .cpp)
     g++ -std=c++17 -O1 -Wall -Wextra -Werror -pthread "$t" -o "out/test/$n"
     echo "== $n"
@@ -172,10 +172,11 @@ for name, body in stubs.items():
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(body + '\n')
 PYROOT
-javac -encoding UTF-8 --release 11 -d out/test/root-classes $(find out/test/root-stubs -name '*.java') root/Root.java app/test/stand-ins/RootTest.java live/java/Tap.java app/test/TapTest.java
+javac -encoding UTF-8 --release 11 -d out/test/root-classes $(find out/test/root-stubs -name '*.java') root/Root.java app/test/stand-ins/RootTest.java live/java/Tap.java live/java/Npu.java app/test/TapTest.java app/test/NpuTest.java
 java -cp out/test/root-classes local.fg.control.RootTest other
 java -cp out/test/root-classes local.fg.control.RootTest
 java -cp out/test/root-classes local.fg.control.TapTest
+java -cp out/test/root-classes local.fg.control.NpuTest
 
 echo "== update"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/News.java app/test/NewsTest.java
@@ -186,8 +187,9 @@ echo "== pairing"
 javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Spake2.java app/src/Pairing.java app/test/PairingTest.java
 java -cp out/test/classes local.fg.control.PairingTest
 echo "== feedback"
-javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Feedback.java app/test/FeedbackTest.java
+javac -encoding UTF-8 --release 11 -d out/test/classes app/src/Feedback.java app/src/DiagnosticText.java app/src/Lang.java app/test/FeedbackTest.java app/test/DiagnosticTextTest.java
 java -cp out/test/classes local.fg.control.FeedbackTest
+java -cp out/test/classes local.fg.control.DiagnosticTextTest
 python3 tools/feedback/devices_test.py
 echo "== both languages"
 python3 tools/lang_test.py

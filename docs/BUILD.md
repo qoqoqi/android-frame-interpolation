@@ -28,6 +28,8 @@ bash tools/build_linux.sh
 
 설치 도구는 Windows에 들어 있는 .NET Framework 컴파일러로 빌드하므로 따로 받을 것이 없습니다.
 
+NPU 보간까지 넣으려면 [zig](https://ziglang.org/download/) 0.17.1을 풀고 `FG_ZIG` 환경 변수에 그 실행 파일의 경로를 줍니다. 퀄컴 SDK는 필요 없습니다. 주지 않으면 NPU만 빠지고, 실험실의 스위치도 나오지 않습니다([NPU.md](NPU.md)).
+
 ## 빌드
 저장소 폴더에서 차례로 실행합니다. `<...>`는 자신의 경로로 바꾸세요.
 

@@ -10,20 +10,16 @@
 #include "pace.hpp"
 #include "rest.hpp"
 #include "sift.hpp"
-#include "../root/compose/wire.hpp"
+#include "tapped.hpp"
 
 #include <android/choreographer.h>
 #include <android/looper.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
-#include <dlfcn.h>
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <sys/un.h>
 
 #include <atomic>
 #include <chrono>
@@ -47,7 +43,7 @@ std::vector<uint8_t> file(const std::string& n) {
 
 struct Shot { int64_t due, stamp, submitted; bool real; int lead; bool tight, dense, immediate; float when; };
 
-struct Live : Engine {
+struct Live : Engine, Tapped {
     AImageReader* reader = nullptr;
     std::atomic<int> pending{0};
     const int bell = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);  // rings for every capture
@@ -580,10 +576,10 @@ struct Live : Engine {
         const double el = double(now() - windowStart) / 1e9;
         if (el < 5) return;
         std::printf("STAT rest=%d lead=%d downs=%d ups=%d in_fps=%.1f in_gaps=[%s ] same=%d dropped=%d made=%d out_fps=%.1f out_gaps=[%s ] late=%.2f%% lost=%d skipped=%d wasted=%d gpu_ms=%.2f gpu_p95=%.2f take_ms=%.2f out_real_ms=%.2f out_mid_ms=%.2f got_ms=%.2f got_p95=%.2f ready_ms=%.2f ready_p95=%.2f sent_ms=%.2f sent_p95=%.2f "
-                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d drained=%d/%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d\n",
+                    "stamp_to_mid_ms=%.1f stamp_to_real_ms=%.1f real_p95=%.1f last_stamp_ns=%lld worse=%d drained=%d/%d low_latency=%d fifo_frames=%d fifo_gaps=%d fifo_misses=%d behind_ms=%.1f\n",
                     int(rest.state != Rest::WORK), pace.lead, pace.downs, pace.ups, frames / el, text(inGaps).c_str(), same, dropped, made, count / el, text(outGaps).c_str(), count ? 100.0 * late / count : 0.0, lost, skipped, wasted, pct(gpu, .5), pct(gpu, .95), pct(check, .5), pct(out[0], .5), pct(out[1], .5),
                     pct(got, .5), pct(got, .95), pct(arrive, .5), pct(arrive, .95), pct(sent, .5), pct(sent, .95), pct(latMid, .5), pct(latReal, .5), pct(latReal, .95), static_cast<long long>(stamp), worse, drain.freed, drain.left,
-                    int(immediate), fifoFrames, fifoGaps, fifoMisses);
+                    int(immediate), fifoFrames, fifoGaps, fifoMisses, double(intake.behind) / 1e6);
         std::fflush(stdout);
         clear();
     }
@@ -681,166 +677,6 @@ struct Live : Engine {
         send(f, heldIdx);
     }
 
-    // --- FG_TAP: the game's own buffers from the compositor tap (../root, AYN and Retroid devices only) instead of the mirror ---
-    // The tap runs inside SurfaceFlinger and hands over each buffer of the game the moment SurfaceFlinger receives it: on
-    // the Duo with Skull 23 ms before the mirror has it.
-    bool tapped = false;
-    int tapListen = -1, tapSock = -1;
-    uint32_t tapUid = 0;
-    bool tapChecked = false;  // no secure window in the app (Live.java looked); without it the tap sends nothing
-    static constexpr int TAP_OTHER_SIZE = 5;  // exit code: the buffers are not of the planned size ("tell buffers WxH" says which)
-    // An app can have several layers of the same size (Skull on the Duo: one per screen). The one on the main screen is
-    // found by the id of the buffer SurfaceFlinger showed there (Live.java); until then the tap sends all of them.
-    // While an app opens, its buffers are replaced as soon as the system bars are gone, and those from before never come again.
-    // So Live.java looks several times (tapShown), and any of the last few it saw will do.
-    std::atomic<uint64_t> tapBuffers[8] = {};
-    std::atomic<uint32_t> tapLayer{0};
-    bool tapFits = false;     // a picture of the planned size came
-    int64_t tapOther = 0;     // before that: since when they have another size
-    int64_t tapSince = 0;
-    int (*bufferId)(const AHardwareBuffer*, uint64_t*) = nullptr;  // AHardwareBuffer_getId, Android 12 and later
-    tap::Receiver<AHardwareBuffer*> rx;
-    static bool recvBuffer(int from, AHardwareBuffer** b) { return AHardwareBuffer_recvHandleFromUnixSocket(from, b) == 0; }
-    static void letGo(AHardwareBuffer* b) { AHardwareBuffer_release(b); }
-
-    // Only SurfaceFlinger may send pictures: anything else that reached the name would be shown above the game.
-    static bool fromCompositor(int s) {
-        ucred who{};
-        socklen_t wl = sizeof who;
-        if (getsockopt(s, SOL_SOCKET, SO_PEERCRED, &who, &wl) || who.uid != 1000) return false;  // AID_SYSTEM
-        char label[128] = {};  // given by the kernel, and only init starts something with this one
-        wl = sizeof label - 1;
-        return !getsockopt(s, SOL_SOCKET, SO_PEERSEC, label, &wl) && !std::strcmp(label, "u:r:surfaceflinger:s0");
-    }
-
-    // The tap connects to us (it tries once a second) and is told which app to follow.
-    bool tapListenOn(uint32_t uid, bool checked, uint64_t buffer) {
-        tapUid = uid, tapChecked = checked;
-        tapShown(buffer);
-        if (void* nw = dlopen("libnativewindow.so", RTLD_NOW | RTLD_NOLOAD))
-            bufferId = reinterpret_cast<int (*)(const AHardwareBuffer*, uint64_t*)>(dlsym(nw, "AHardwareBuffer_getId"));
-        if (!bufferId) {
-            std::printf("tap: no AHardwareBuffer_getId\n");
-            return false;
-        }
-        tapListen = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-        sockaddr_un a{};
-        a.sun_family = AF_UNIX;
-        std::memcpy(a.sun_path + 1, tap::SOCKET, sizeof tap::SOCKET - 1);
-        const socklen_t len = socklen_t(offsetof(sockaddr_un, sun_path) + 1 + sizeof tap::SOCKET - 1);
-        if (tapListen < 0 || bind(tapListen, reinterpret_cast<sockaddr*>(&a), len) || listen(tapListen, 2)) {
-            std::printf("tap: cannot listen (%s)\n", std::strerror(errno));
-            return false;
-        }
-        for (int k = 0; k < 30 && tapSock < 0; ++k) {
-            pollfd p{tapListen, POLLIN, 0};
-            poll(&p, 1, 100);
-            tapAccept();
-        }
-        if (tapSock < 0) std::printf("tap: SurfaceFlinger did not connect (is the tap loaded?)\n");
-        tapped = tapSock >= 0;
-        return tapped;
-    }
-
-    void tapAccept() {
-        if (tapSock >= 0) return;
-        const int s = accept4(tapListen, nullptr, nullptr, SOCK_CLOEXEC);  // blocking, but see SO_RCVTIMEO
-        if (s < 0) return;
-        if (!fromCompositor(s)) {
-            close(s);
-            return;
-        }
-        const timeval tv{0, 100000};  // a message cut in two by a stalled sender does not hold us longer
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        if (!want(s, tapLayer ? tapLayer.load() : tap::ALL_LAYERS)) {
-            close(s);
-            return;
-        }
-        tapSock = s;
-        tapSince = now();
-        std::printf("tap: connected, following uid %u\n", tapUid);
-        std::fflush(stdout);
-    }
-
-    // From a thread of Live.java: the main screen shows this buffer now. True once its layer is known.
-    bool tapShown(uint64_t buffer) {
-        bool known = !buffer;
-        for (auto& b : tapBuffers) known |= b == buffer;
-        if (!known) tapBuffers[tapNext++ % std::size(tapBuffers)] = buffer;
-        return tapLayer != 0;
-    }
-    uint32_t tapNext = 0;  // tapShown only
-
-    bool wasShown(uint64_t buffer) const {
-        for (const auto& b : tapBuffers)
-            if (buffer && b == buffer) return true;
-        return false;
-    }
-
-    bool want(int s, uint32_t layer) {
-        tap::Msg w;
-        w.kind = tap::WANT, w.uid = tapUid, w.frame = (tapChecked ? uint64_t(1) << 63 : 0) | layer;
-        return tap::put(s, w) == tap::OK;
-    }
-
-    void tapClose() {
-        close(tapSock);
-        tapSock = -1;
-        rx.reset(letGo);  // the imported ones stay known (the GPU memory holds its own reference)
-        std::printf("tap: line closed\n");
-        std::fflush(stdout);
-    }
-
-    // The newest frame of the planned size that came, with a reference of ours and its fence; those before it are let go.
-    int tapLatest(AHardwareBuffer** hb, int* fd, tap::Msg* m) {
-        tapAccept();
-        int n = 0;
-        while (tapSock >= 0) {
-            pollfd p{tapSock, POLLIN, 0};
-            if (poll(&p, 1, 0) <= 0) break;
-            tap::Msg x;
-            int f = -1;
-            if (!(p.revents & POLLIN) || !rx.next(tapSock, &x, &f, recvBuffer, letGo)) {
-                tapClose();
-                break;
-            }
-            if (!tapLayer) {  // FRAME: usage is the layer
-                uint64_t id = 0;
-                if (bufferId(rx.slot[x.slot], &id) == 0 && wasShown(id) && want(tapSock, uint32_t(x.usage))) {
-                    tapLayer = uint32_t(x.usage);
-                    std::printf("tap: the main screen shows layer %u\n", tapLayer.load());
-                    std::fflush(stdout);
-                } else {
-                    if (f >= 0) close(f);
-                    if (now() - tapSince > 3 * Pace::SEC) DIE("tap: no frame with a buffer the main screen showed came in 3 s");
-                    continue;
-                }
-            }
-            if (x.usage != tapLayer) {  // sent before the tap had our answer
-                if (f >= 0) close(f);
-                continue;
-            }
-            if (int(x.width) != W || int(x.height) != H) {  // the plan is made for one size: whoever started us makes another
-                if (f >= 0) close(f);
-                if (!tapFits) {  // an app that is just opening may still grow to the planned size
-                    if (!tapOther) tapOther = now();
-                    if (now() - tapOther < Pace::SEC) continue;
-                }
-                std::printf("tell buffers %ux%u\n", x.width, x.height);
-                std::fflush(stdout);
-                _exit(TAP_OTHER_SIZE);
-            }
-            tapFits = true;
-            if (*hb) AHardwareBuffer_release(*hb);
-            if (*fd >= 0) close(*fd);
-            *hb = rx.slot[x.slot];
-            AHardwareBuffer_acquire(*hb);
-            *fd = f, *m = x;
-            ++n;
-        }
-        return n;
-    }
-
     void run(double seconds) {
         const int64_t end = now() + int64_t(seconds * 1e9);
         int64_t r = int64_t(refresh);
@@ -907,7 +743,7 @@ struct Live : Engine {
             dropped += n - 1;
             int64_t s = 0;
             if (in) AImage_getTimestamp(in, &s);
-            else s = tm.queued;  // when SurfaceFlinger got it from the game
+            else s = intake.stamp(tm.frame, tm.queued);  // when SurfaceFlinger got it from the game; later and evened out where the GPU is far behind
             if (tapped && !importFd && fd >= 0) {  // the GPU cannot wait for the game's drawing itself
                 pollfd p{fd, POLLIN, 0};
                 poll(&p, 1, 100);
@@ -974,8 +810,11 @@ struct Live : Engine {
             const bool leaveReal = draining && drain.real;
             const bool leave = interp && ((draining && !drain.real) || (immediate ? latency.skip(s, gap) :
                 slow >= SLOW && (toReal <= r || mids > 1) && s - leftAt >= leavePause));
+            // The GPU is full: what we give it stands in line behind a whole picture of the game. So both pictures follow the
+            // capture at once, without its answer in between, and stand in line together with it.
+            const bool deep = tapped && intake.behind && !immediate && mids == 1 && !leaveReal;
             const bool early = interp && !leave && !sift.likely(s, r) &&
-                (immediate || (pace.lead <= EARLY && !(gap < 4 && snap(target) < lastDue + r * 3 / 4)));
+                (immediate || ((pace.lead <= EARLY || deep) && !(gap < 4 && snap(target) < lastDue + r * 3 / 4)));
             if (early) {
                 const int64_t before = stamp;
                 stamp = s;
@@ -986,6 +825,8 @@ struct Live : Engine {
                     held = false;
                     draw(ring[RING], heldIdx);
                     send(ring[RING], heldIdx);
+                } else if (deep) {
+                    pair(toReal);
                 } else {
                     show(true);
                 }
@@ -994,6 +835,7 @@ struct Live : Engine {
                 sent.push_back(double(sentAt - s) / 1e6);
             }
             const uint32_t diff = answer();
+            if (tapped) intake.ready(now() - tm.queued, r);
             if (trace) std::printf("C %lld %d %u\n", static_cast<long long>(s), gap, diff);
             if (sift.hold(s, r, diff, uint32_t(cells()))) {
                 ++same;
@@ -1097,7 +939,7 @@ struct Live : Engine {
             if (owed) {
                 ++skipped;
                 drain.leave(s, pid);
-            } else if (onGrid < 0 && (early || !interp || skipping)) show(false);
+            } else if (onGrid < 0 && ((early && !deep) || !interp || skipping)) show(false);
             have = true;
             if (hidden && !--hidden) {
                 layers(true, true);
@@ -1147,6 +989,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_Live_open(JNIEnv* env, jclass, jstring
     live.initHud();
     std::printf("GPU priority: %s\n", live.high ? "high" : "normal");
     if (live.tapped) {  // no mirror: the tap brings the pictures
+        live.tapW = live.W, live.tapH = live.H;
         live.outputWindow = ANativeWindow_fromSurface(env, out);
         live.openWindow(live.outputWindow);
         return nullptr;
@@ -1213,6 +1056,14 @@ struct ScreenWatch {
         }).detach();
     }
 };
+
+extern "C" JNIEXPORT jboolean JNICALL Java_Live_tapSilent(JNIEnv*, jclass) {
+    return live.tapSilent();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_Live_tapOurs(JNIEnv*, jclass, jlong buffer, jint layer) {
+    return live.tapOurs(uint64_t(buffer), uint32_t(layer));
+}
 
 extern "C" JNIEXPORT jboolean JNICALL Java_Live_tapShown(JNIEnv*, jclass, jlong buffer) {
     return live.tapShown(uint64_t(buffer));

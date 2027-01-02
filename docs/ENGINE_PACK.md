@@ -88,7 +88,7 @@ engine general 2 13 trial 새 탐색|New search
 | `needs a b c` | a를 켜면 b, c도 켜고, b나 c를 끄면 a도 끔 |
 | `never a b` | 함께 켤 수 없음. 나중에 켠 것이 남음 |
 | `mutes a b`, `mutes a=값 b` | a가 그 상태인 동안 b는 고른 값만 남고 적용되지 않음. 앱이 이유를 보여 줌 |
-| `only a maker x y`, `only a service S` | 그 회사의 기기, 그 시스템 서비스가 있는 기기에만 나옴. 앱이 모르는 조건이면 나오지 않음 |
+| `only a maker x y`, `only a soc x y`, `only a service S` | 그 회사의 기기, 그 칩(`ro.soc.model`)을 쓴 기기, 그 시스템 서비스가 있는 기기에만 나옴. 여러 줄이면 모두 맞아야 함. 앱이 모르는 조건이면 나오지 않음. `soc`은 앱 0.25와 AYN 0.4까지는 모르므로 그 앱에는 나오지 않음 |
 | `ask a\|제목\|Title\|글\|Text\|단추\|Button` | 켜기 전에 이 글을 보여 주고 물음. 줄바꿈은 `\n`. 연결된 동안만 켤 수 있음 |
 
 이름이 `FG_`로 시작하는 스위치는 켜면 같은 이름의 환경 변수가 `1`이 됩니다. 엔진을 바꾸면 이런 시험 스위치는 지워지고, 나머지 설정은 이어집니다. 앱이 모르는 종류의 줄은 건너뜁니다. 규칙은 `OptionsTest`가 모든 조합으로 확인합니다.
@@ -124,7 +124,7 @@ python app/pack.py <sdk> <build.py의 작업 폴더> <열쇠> <비밀번호 파�
 
 ## 형식
 
-DLL 끝에 붙는 엔진의 형식입니다. `FGE1`, 서명의 길이(2바이트, 큰 쪽부터), 서명, ZIP 순서입니다. 서명은 `Pack.PURPOSE`와 ZIP을 이은 것의 SHA256withRSA입니다. ZIP에는 `engine.txt`, `classes.dex`, `liblive.so`, `*.spv`, 서명한 열쇠의 공개키(`maker.txt`)와 AYN·레트로이드용 `libfgtap.so`, `libfgwrap.so`, `tap.txt`, `load.txt`, `boot.txt`(`root/launch`의 스크립트)가 들어갑니다. 다른 기기에서는 이 다섯을 쓰지 않습니다. 읽는 코드는 [`Pack.java`](../app/src/Pack.java), 시험은 `PackTest`입니다.
+DLL 끝에 붙는 엔진의 형식입니다. `FGE1`, 서명의 길이(2바이트, 큰 쪽부터), 서명, ZIP 순서입니다. 서명은 `Pack.PURPOSE`와 ZIP을 이은 것의 SHA256withRSA입니다. ZIP에는 `engine.txt`, `classes.dex`, `liblive.so`, `*.spv`, 서명한 열쇠의 공개키(`maker.txt`)와 AYN·레트로이드용 `libfgtap.so`, `libfgwrap.so`, `tap.txt`, `load.txt`, `boot.txt`(`root/launch`의 스크립트)가 들어갑니다. 다른 기기에서는 이 다섯을 쓰지 않습니다. `FG_ZIG`를 주고 빌드하면 NPU용 `libfgnpu.so`, `libfgnpu_skel.so`, `npu_*.spv`도 들어갑니다([NPU.md](NPU.md)). 읽는 코드는 [`Pack.java`](../app/src/Pack.java), 시험은 `PackTest`입니다.
 
 `engine.txt`는 한 줄에 하나씩 `api`, `name`, `ko`, `en`을 적고, `number`와 위의 설정 목록이 이어집니다. `for`는 어느 판의 엔진인지이고, 다른 판의 앱은 받지 않습니다. `number`는 엔진 자체의 번호이고 `live/engine.txt`에 있습니다. **배포할 때마다 1씩 올립니다.** 앱의 버전 코드와는 상관이 없습니다.
 

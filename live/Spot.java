@@ -80,20 +80,68 @@ final class Spot {
     /** `list`: dumpsys SurfaceFlinger. Only a shift and a scale are understood. */
     static Spot find(String list, String pkg) {
         final String[] l = list.split("\n");
-        final Spot s = list.contains("\nComposition list") ? newer(l, pkg) : older(l, pkg);
+        final boolean list15 = list.contains("\nComposition list");
+        Spot s = list15 ? newer(l, "SurfaceView[" + pkg + "/") : older(l, pkg);
+        // A NativeActivity has no SurfaceView: the game draws into the window itself. Any other window is the app's own menus.
+        if (s == null && list15) s = newer(l, " " + pkg + "/android.app.NativeActivity#");
         if (s == null) throw new IllegalStateException("no picture of " + pkg + " on the main screen");
         if (!(s.across > 0 && s.down > 0)) throw new IllegalStateException("picture mirrored");
         return s;
     }
 
-    // Android 15 and later. The first layer of a SurfaceView of the app that has a buffer.
-    private static Spot newer(String[] l, String pkg) {
+    /** The same, also when we cover the game, which Android 13 then leaves out of what it shows: where the layer is, it still
+     * says. Not for the first look: an app in the background has such a layer too. */
+    static Spot under(String list, String pkg) {
+        final String own = "(SurfaceView[" + pkg + "/";
+        if (list.contains("\nComposition list") || Pattern.compile("(?m)^  - Output Layer .*" + Pattern.quote(own)).matcher(list).find()) return find(list, pkg);
+        final String[] l = list.split("\n");
+        final Pattern row = Pattern.compile("^ *(-?[0-9.]+) +(-?[0-9.]+) +(-?[0-9.]+) *$");
+        Spot s = null;
+        for (int i = 0; i + 2 < l.length; ++i) {
+            if (!l[i].startsWith("* Layer ") || !l[i].contains(own) || l[i].contains("(Mirror)")) continue;
+            if (!l[i + 1].contains("geomLayerTransform (ROT_0)")) throw new IllegalStateException("picture turned: " + l[i + 1].trim());
+            s = new Spot();
+            final Matcher a = row.matcher(l[i + 2]), b = i + 3 < l.length ? row.matcher(l[i + 3]) : null;
+            if (b == null || !a.find() || !b.find()) continue;  // (IDENTITY): no rows
+            s.across = Float.parseFloat(a.group(1));
+            s.x = Float.parseFloat(a.group(3));
+            s.down = Float.parseFloat(b.group(2));
+            s.y = Float.parseFloat(b.group(3));
+        }
+        if (s == null) throw new IllegalStateException("no layer of " + pkg);
+        if (!(s.across > 0 && s.down > 0)) throw new IllegalStateException("picture mirrored");
+        return s;
+    }
+
+    /** Whether the app draws into another layer than ours. We cover the game, and Android 13 then leaves it out of what it
+     * shows, without even a size if it was covered from the start. The list of all layers still has the size of its buffer,
+     * and that is how layers are told apart there. Throws if the app has none. */
+    static boolean moved(String list, String pkg, java.util.function.BiPredicate<Long, Integer> ours) {
+        if (list.contains("\nComposition list")) {
+            final Spot s = find(list, pkg);
+            return !ours.test(s.buffer, s.layer);
+        }
+        final Pattern buffer = Pattern.compile("activeBuffer=\\[ *([0-9]+)x *([0-9]+):");
+        boolean mine = false, any = false;
+        for (String l : list.split("\n")) {
+            if (l.startsWith("+ ")) mine = l.contains("Layer (SurfaceView[" + pkg + "/");
+            final Matcher m = mine ? buffer.matcher(l) : null;
+            if (m == null || !m.find() || m.group(1).equals("0")) continue;
+            any = true;
+            if (ours.test(0L, Integer.parseInt(m.group(1)) << 16 | Integer.parseInt(m.group(2)))) return false;
+        }
+        if (!any) throw new IllegalStateException("no layer of " + pkg);
+        return true;
+    }
+
+    // Android 15 and later. The first layer named so that has a buffer.
+    private static Spot newer(String[] l, String name) {
         boolean list = false, main = false;
         for (int i = 0; i + 2 < l.length; ++i) {
             if (l[i].startsWith("Composition list")) list = true;
             else if (list && l[i].startsWith("LayerStack=")) main = l[i].trim().equals("LayerStack=0");
             else if (list && !l[i].isEmpty() && !l[i].startsWith(" ")) list = false;
-            else if (list && main && l[i].startsWith("  Layer [") && l[i].contains("SurfaceView[" + pkg + "/")) {
+            else if (list && main && l[i].startsWith("  Layer [") && l[i].contains(name)) {
                 final Matcher id = Pattern.compile("buffer=([0-9]+)").matcher(l[i + 1]);
                 if (!id.find() || id.group(1).equals("0")) continue;
                 final Spot s = new Spot();

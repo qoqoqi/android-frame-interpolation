@@ -8,6 +8,9 @@ lsfg-vk를 바탕으로 쓴 두 파일을 빼면, 이 저장소에는 아래 소
 | Android Debug Bridge (`adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`) | 배포 `zip`의 `adb` 폴더 | Apache-2.0 등, `zip`의 `adb/NOTICE.txt` 참고 |
 | glslang | 셰이더를 빌드할 때 (컴파일된 SPIR-V는 앱에 포함) | 여러 허용 라이선스 |
 | [lsfg-vk Android](https://github.com/GameNative/lsfg-vk-android) (`437208a`) | `tools/dropin/slots.py`(엔진 DLL의 번호와 연결)와 `tools/dropin/chain.py`(PC 시험 도구)의 바탕. 문구는 아래 | MIT |
+| [FastRPC](https://github.com/quic/fastrpc) (Qualcomm) | `npu/dsp.hpp`와 `npu/dsp/skel.c`가 NPU를 부르는 방법을 여기서 읽고 새로 짠 것. 코드와 퀄컴 라이브러리는 들어 있지 않음 | BSD-3-Clause |
+| lightforge-hvx | 퀄컴 SDK 없이 NPU 프로그램을 빌드하고 부르는 방법의 참고. 코드는 들어 있지 않음 | MIT |
+| [zig](https://ziglang.org) 0.17.1 | NPU 프로그램을 빌드할 때. 앱에는 없음 | MIT |
 | BoringSSL (`spake25519.c`의 설명과 상수) | `app/src/Spake2.java`가 같은 방식으로 새로 짠 것. 코드는 들어 있지 않음 | ISC |
 | BoringSSL, adb (Ubuntu의 `android-libboringssl-dev`, `adb` 패키지) | `tools/pair_interop`의 시험에서만. 앱과 배포 `zip`에는 없음 | Apache-2.0 등 |
 

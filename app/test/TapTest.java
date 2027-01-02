@@ -125,6 +125,15 @@ public class TapTest {
             closed.ended(Tap.GONE, 1000 * k + 500);
             check(closed.app.isEmpty());
         }
+        // it was the NPU: these pictures stay in use, without a wait and without a try less
+        final Tap npu = new Tap();
+        npu.wanted(true);
+        for (int k = 0; k < 5; ++k) {
+            check(npu.due("game", java.util.List.of("game"), 1000));
+            npu.app = "game";
+            npu.notItsFault();
+            check(npu.app.isEmpty());
+        }
         System.out.println("low-latency mode: when it is used ok");
     }
 }

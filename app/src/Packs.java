@@ -106,7 +106,7 @@ final class Packs {
 
     /** Which choices are for this device. */
     private static void here(Choices c) {
-        c.here(android.os.Build.MANUFACTURER, name -> {
+        c.here(android.os.Build.MANUFACTURER, android.os.Build.SOC_MODEL, name -> {
             try {
                 return Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, name) != null;
             } catch (ReflectiveOperationException | RuntimeException e) {

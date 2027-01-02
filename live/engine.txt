@@ -2,7 +2,7 @@
 # live/java says what they mean: Options.java for the picture, Features.java for the rest. In order of appearance; the pages are
 # "play" (on the home page), "picture" and "lab".
 # Raise the number with every engine that is given out: an app does not take one with a lower number than its own.
-number 11
+number 12
 # Whose it is: the app for AYN and Retroid has engines of its own.
 for ayn
 section play|화면 주사율|Refresh rate
@@ -28,6 +28,8 @@ switch tap|lab|0|화면 복사 없이 보간|Interpolate without copying the scr
 only tap maker ayn moorechip retroid goretroid
 only tap service PServerBinder
 ask tap|화면을 다시 시작할까요?|Restart the screen?|켜려면 화면 시스템을 한 번 다시 시작해야 합니다. 열려 있는 앱과 게임이 모두 닫히니 먼저 저장하세요. 화면이 잠시 꺼졌다가 잠금 화면이나 홈으로 돌아옵니다.\n\n켜 둔 동안에는 기기를 켤 때마다 이 과정이 한 번 더 있어 부팅이 10초쯤 길어집니다. 끌 때는 다시 시작하지 않습니다. 기기가 제대로 켜지지 않으면 스스로 꺼집니다.|Turning this on restarts the screen system once. All open apps and games are closed, so save first. The screen goes dark for a moment and comes back to the lock screen or home.\n\nWhile it is on, the same happens once each time the device starts, which takes about 10 seconds more. Turning it off needs no restart. If the device does not start properly, it turns itself off.|다시 시작하고 켜기|Restart and turn on
+section lab|보간하는 곳|Where it runs
+switch npu|lab|0|NPU로 보간|Interpolate on the NPU|시험 기능입니다. 보간 계산을 GPU 대신 NPU에 맡겨 게임이 GPU를 더 쓸 수 있게 합니다. 스냅드래곤 8 Gen 2 이후의 기기에서 되고, 안 되는 기기나 게임은 GPU로 보간합니다. 느린 NPU에서는 30fps 게임에 알맞습니다. 그림을 1920x1080(4:3에 가까운 화면은 1280x960)으로 계산하므로 더 선명한 화면에서는 조금 흐려집니다. '또렷하게 그리기', '작은 화면 촘촘히 찾기', '간격 고르게', '저지연 모드'는 켜 두어도 적용되지 않고, 움직이는 자막 둘레가 흔들릴 수 있습니다.|Experimental. Leaves the interpolation to the NPU instead of the GPU, so that the game can use more of the GPU. Works from the Snapdragon 8 Gen 2 on; elsewhere, and for games it does not fit, the GPU is used. Slower NPUs suit games at 30 fps. Pictures are worked on at 1920x1080 (1280x960 on screens near 4:3), so sharper screens get a little softer. 'Sharper drawing', 'Closer search for small pictures', 'Even spacing' and 'Low latency' do nothing meanwhile, and the surroundings of moving captions may waver.
 section lab|화질|Picture
 switch sharp|lab|0|또렷하게 그리기|Sharper drawing|보간으로 만든 그림이 덜 흐려지게 합니다. 움직이는 화면의 잔 무늬가 더 남습니다. GPU를 조금 더 씁니다. 가장자리에 가는 테두리가 보이면 끄세요.|Keeps interpolated pictures from getting soft, so that more fine detail stays while things move. Uses a little more GPU. Turn it off if you see thin lines along edges.
 switch dense|lab|0|작은 화면 촘촘히 찾기|Closer search for small pictures|720p 이하 그림에서 움직임을 더 촘촘히 찾습니다. 작은 물체가 덜 사라지지만 장면에 따라 나빠질 수도 있고, GPU를 더 씁니다. 그보다 큰 화면에서는 달라지는 것이 없습니다.|Looks for motion more closely in pictures of up to 720p. Small things vanish less often, but some scenes can get worse, and it uses more GPU. Changes nothing on larger screens.

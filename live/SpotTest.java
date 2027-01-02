@@ -37,12 +37,28 @@ public class SpotTest {
     public static void main(String[] a) {
         Spot s = Spot.find(OLD, "a.game");
         check(s.x == 10 && s.y == 24 && s.across == 1 && s.down == 1 && s.buffer == 0 && s.layer == (1280 << 16 | 912), "Android 13");
+        final String covered = OLD.substring(0, OLD.indexOf("  - Output Layer")).replace("1280 912", "-1 -1")
+                + "+ ContainerLayer (SurfaceView[a.game/a.game.Main]#121) uid=1\n      activeBuffer=[   0x   0:   0,Unknown/None]\n"
+                + "+ BufferStateLayer (SurfaceView[a.game/a.game.Main](BLAST)#122) uid=1\n      activeBuffer=[1280x 912:268437760,RGBA_8888], tr=\n"
+                + "+ BufferStateLayer (a.game/a.game.Main#119) uid=1\n      activeBuffer=[1280x 960:268437760,RGBA_8888], tr=\n";
+        check(!Spot.moved(covered, "a.game", (b, n) -> n == (1280 << 16 | 912)) && Spot.moved(covered, "a.game", (b, n) -> n == (1280 << 16 | 960)), "covered by us, Android 13: another size");
+        s = Spot.under(covered.replace("      isSecure=false\n", "      isSecure=false geomLayerTransform (ROT_0) (SCALE TRANSLATE)\n    1.4988  0.0000  20.9550\n    0.0000  1.4979  122.6732\n    0.0000  0.0000  1.0000\n"), "a.game");
+        check(s.x == 20.955f && s.y == 122.6732f && s.across == 1.4988f && s.down == 1.4979f, "the place of a covered one");
+        s = Spot.under(covered.replace("      isSecure=false\n", "      isSecure=false geomLayerTransform (ROT_0) (IDENTITY)\n\n"), "a.game");
+        check(s.x == 0 && s.y == 0 && s.across == 1, "covered, in the corner");
+        check(Spot.under(OLD, "a.game").x == 10 && Spot.under(NEW, "a.game").x == 12, "shown: as before");
+        refused(() -> Spot.moved(covered, "b.game", (b, n) -> false), "no layer of it");
+        check(!Spot.moved(NEW, "a.game", (b, n) -> b == 129832566390792L) && Spot.moved(NEW, "a.game", (b, n) -> b == 7), "Android 16: another buffer");
         refused(() -> Spot.find(OLD.replace("bufferTransform=0", "bufferTransform=4"), "a.game"), "turned");
         refused(() -> Spot.find(OLD, "a.gam"), "another app");
         s = Spot.find(NEW, "a.game");
         check(s.x == 12 && s.y == 0 && s.across == 1.125f && s.down == 1.125f && s.buffer == 129832566390792L && s.layer == 0, "Android 16");
         refused(() -> Spot.find(NEW.replace("y=1.125", "y=1.125 ROT_90"), "a.game"), "turned, Android 16");
         refused(() -> Spot.find(NEW.replace("buffer=129832566390792", "nothing"), "a.game"), "only the other screen");
+        final String nat = NEW.replace("SurfaceView[a.game/a.game.Main](BLAST)", "a.game/android.app.NativeActivity");
+        check(Spot.find(nat, "a.game").buffer == 129832566390792L, "a NativeActivity draws into its window");
+        refused(() -> Spot.find(nat, "b.a.game"), "another app's NativeActivity");
+        refused(() -> Spot.find(nat.replace("android.app.NativeActivity", "a.game.Main"), "a.game"), "an ordinary window is no game");
         check(Spot.noSecureWindow(WINDOWS, "a.game"), "the secure window of another app does not count");
         check(!Spot.noSecureWindow(WINDOWS.replace("fl=KEEP", "fl=SECURE KEEP"), "a.game"), "secure");
         final String head = "WINDOW MANAGER WINDOWS (dumpsys window windows)\n";

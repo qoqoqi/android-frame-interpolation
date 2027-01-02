@@ -48,7 +48,7 @@ final class Choices {
 
     final List<Item> items = new ArrayList<>();
     private final Map<String, Item> known = new LinkedHashMap<>();
-    private final Map<String, Set<String>> makers = new HashMap<>(), services = new HashMap<>();
+    private final Map<String, Set<String>> makers = new HashMap<>(), socs = new HashMap<>(), services = new HashMap<>();
     private final Set<String> hidden = new java.util.HashSet<>();
     private final Map<String, Set<String>> needs = new HashMap<>(), never = new HashMap<>(), mutes = new LinkedHashMap<>();
 
@@ -92,9 +92,9 @@ final class Choices {
                 for (String a : w) for (String b : w) if (!a.equals(b)) never.computeIfAbsent(has(a), k -> new LinkedHashSet<>()).add(has(b));
                 break;
             case "only": {  // offered on some devices only; what this app cannot check is not offered
-                final Map<String, Set<String>> m = w[1].equals("maker") ? makers : services;
+                final Map<String, Set<String>> m = w[1].equals("maker") ? makers : w[1].equals("soc") ? socs : services;
                 final Set<String> names = m.computeIfAbsent(has(w[0]), k -> new LinkedHashSet<>());
-                if (w[1].equals("maker") || w[1].equals("service")) names.addAll(java.util.Arrays.asList(w).subList(2, w.length));
+                if (w[1].equals("maker") || w[1].equals("soc") || w[1].equals("service")) names.addAll(java.util.Arrays.asList(w).subList(2, w.length));
                 break;
             }
             case "ask": {
@@ -128,9 +128,10 @@ final class Choices {
     }
 
     /** Which device this is: some choices are for some devices only. */
-    void here(String maker, java.util.function.Predicate<String> service) {
+    void here(String maker, String soc, java.util.function.Predicate<String> service) {
         hidden.clear();
         for (Map.Entry<String, Set<String>> e : makers.entrySet()) if (!e.getValue().contains(maker.trim().toLowerCase(java.util.Locale.ROOT))) hidden.add(e.getKey());
+        for (Map.Entry<String, Set<String>> e : socs.entrySet()) if (!e.getValue().contains(soc.trim().toLowerCase(java.util.Locale.ROOT))) hidden.add(e.getKey());
         for (Map.Entry<String, Set<String>> e : services.entrySet()) if (e.getValue().isEmpty() || !e.getValue().stream().allMatch(service)) hidden.add(e.getKey());
     }
 

@@ -51,26 +51,33 @@ public class OptionsTest {
         }
         final Set<String> all = new HashSet<>(Arrays.asList(KEYS));
         all.add("lead");
-        final Set<String> screen = Set.of("hold", "tap");  // for Features, not for the picture
+        final Set<String> screen = Set.of("hold", "tap", "npu");  // for Features, not for the picture
         all.addAll(screen);
         check(c.keys().equals(all), "Options and engine.txt know different choices: " + c.keys());
         for (String k : c.keys()) check(c.item(k).first.equals(k.equals("lead") ? "auto" : k.equals("even") || k.equals("bar") || k.equals("hold") ? "1" : "0"), "first: " + k);
-        c.here(" Moorechip ", "PServerBinder"::equals);
-        check(c.offered(c.item("tap")) && c.item("tap").ask != null, "the low-latency mode on its devices");
-        c.here("AYN", s -> false);
+        c.here("OnePlus", "CQ8725S", "PServerBinder"::equals);
+        check(c.offered(c.item("npu")), "the NPU everywhere: the engine finds out itself");
+        c.here(" Moorechip ", "CQ7790S", "PServerBinder"::equals);
+        c.here("Moorechip", "QCS8550", "PServerBinder"::equals);
+        c.here("AYN", "CQ8725S", "PServerBinder"::equals);
+        check(c.with("npu", "1", k -> null).equals(Map.of("npu", "1")) && c.with("tap", "0", Map.of("npu", "1", "tap", "1")::get).equals(Map.of("tap", "0")), "the NPU without the tap");
+        c.here("ayn", "SM8550", "PServerBinder"::equals);
+        check(c.offered(c.item("npu")) && c.offered(c.item("tap")), "another chip");
+        check(c.item("tap").ask != null, "the low-latency mode on its devices");
+        c.here("AYN", "CQ8725S", s -> false);
         check(!c.offered(c.item("tap")), "without the root service");
-        c.here("OnePlus", s -> true);
+        c.here("OnePlus", "CQ8725S", s -> true);
         check(!c.offered(c.item("tap")), "on another maker's device");
         final Choices maker = Choices.parse("switch a|lab|0|가|A||\nonly a maker oppo oneplus realme\nswitch b|lab|0|나|B||\nswitch c|lab|0|다|C||\nnever b c\n");
-        maker.here("Retroid", s -> false);
+        maker.here("Retroid", "CQ8725S", s -> false);
         check(!maker.offered(maker.item("a")) && !maker.words(k -> "1").contains("a"), "offered on another device");
-        maker.here("OnePlus", s -> false);
+        maker.here("OnePlus", "CQ8725S", s -> false);
         check(maker.offered(maker.item("a")) && maker.words(k -> "1").contains("a"), "not offered");
         check(maker.with("b", "1", Map.of("c", "1")::get).equals(Map.of("b", "1", "c", "0")), "never both");
         final Choices some = Choices.parse("switch a|lab|0|가|A||\nswitch b|lab|0|나|B||\nswitch c|lab|0|다|C||\nonly a maker ayn\nonly a service S\nonly b weather rain\nask c|제목|Title|글\\n줄|Text|켜기|On\n");
-        some.here("AYN", "S"::equals);
+        some.here("AYN", "CQ8725S", "S"::equals);
         check(some.offered(some.item("a")) && !some.offered(some.item("b")) && some.offered(some.item("c")) && some.item("c").ask[2].equals("글\n줄"), "only and ask");
-        some.here("AYN", s -> false);
+        some.here("AYN", "CQ8725S", s -> false);
         check(!some.offered(some.item("a")), "without the service");
         check(c.words(k -> null).equals("hold lead=auto even bar more=0") && c.words(k -> "nonsense").equals(c.words(k -> null)), "at first: " + c.words(k -> null));
 

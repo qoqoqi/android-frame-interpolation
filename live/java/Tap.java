@@ -108,6 +108,11 @@ final class Tap {
         if (sizes.containsKey(app)) environment.put("FG_TAP_SIZE", sizes.get(app));
     }
 
+    /** It ended by itself, but for a reason of its own (Npu): goes on with the same pictures at once. */
+    void notItsFault() {
+        app = "";
+    }
+
     /** It ended by itself. Says what comes next, for the log. */
     String ended(int exit, long now) {
         final String was = app;

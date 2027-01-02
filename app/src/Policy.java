@@ -47,6 +47,25 @@ final class Policy {
         return new String[]{m.group(1) + m.group(2), port};
     }
 
+    /**
+     * Of two lines of /proc/<pid>/stat: whether the first process started before the second. In the same hundredth of a second the
+     * lower number counts as the earlier, so that two never both say so. False if either is missing.
+     */
+    static boolean earlier(String a, String b) {
+        final long[] x = started(a), y = started(b);
+        return x != null && y != null && (x[0] != y[0] ? x[0] < y[0] : x[1] < y[1]);
+    }
+
+    /** {start time, pid}. The name in brackets may hold spaces and brackets itself. */
+    private static long[] started(String stat) {
+        if (stat == null) return null;
+        try {
+            return new long[]{Long.parseLong(stat.substring(stat.lastIndexOf(')') + 2).split(" ")[19]), Long.parseLong(stat.substring(0, stat.indexOf(' ')))};
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     private Policy() {
     }
 }
