@@ -54,6 +54,7 @@ with tempfile.TemporaryDirectory() as t:
     app('frame-interpolation-0.2-ayn.apk', 2, 'ayn')
     no(app, 'frame-interpolation-0.3-ayn.apk', 2)
     no(app, 'frame-interpolation-0.25.apk', 1)
+    no(app, 'frame-interpolation-0.25.apk', 3)  # trial must stay opt-in
     no(app, 'frame-interpolation-0.23.apk', 3)
     no(app, 'fgcontrol.apk', 3)
     java = lambda want: subprocess.run(['java', '-cp', sys.argv[1], 'local.fg.control.NewsTest', at, want], check=True)
@@ -79,6 +80,7 @@ with tempfile.TemporaryDirectory() as t:
     assert at.read_bytes() == before
     no(u.main, at, 'again', old, apk('code', 3, code='another'))
     no(u.main, at, 'again', old, apk('low', 2))
+    no(u.main, at, 'again', old, apk('wrong-edition', 3, edition='ayn'))
     no(u.main, at, 'again', old, apk('ahead', 4))
     no(u.main, at, 'again', apk('old', 2, 'frame-interpolation-0.24.apk'), apk('new', 3, 'frame-interpolation-0.24.apk'))
 
@@ -88,10 +90,19 @@ with tempfile.TemporaryDirectory() as t:
             z.writestr('setup.exe', b'MZ' + bytes(50) + apk_.read_bytes() + bytes(50))
         return b.getvalue()
     lines = at.read_text('utf-8').splitlines()
-    online = {'v0.25/frame-interpolation-0.25.apk': new.read_bytes(), 'v0.25/frame-interpolation-0.25.zip': tool(new), 'v0.25/frame-interpolation.dll': dll(number=3),
+    online = {'v0.25/frame-interpolation-0.25.apk': new.read_bytes(), 'v0.25/frame-interpolation-0.25.zip': tool(new), 'v0.25/frame-interpolation.dll': dll(number=3, for_='general'),
               'app-0.2-ayn/frame-interpolation-0.2-ayn.apk': apk('new', 2, 'frame-interpolation-0.2-ayn.apk', 'ayn').read_bytes()}
     assert not list(u.stale(lines, online.get))
-    for p, bad in (('v0.25/frame-interpolation-0.25.zip', tool(old)), ('v0.25/frame-interpolation.dll', dll(number=2)),
+    # Exercise the public check independently of the local add/refill steps. Neither a trial
+    # nor a same-number engine for the wrong edition belongs in a promoted user's download.
+    engine(4, 'trial', 'ayn')
+    ayn = 'app-0.2-ayn/frame-interpolation-0.2-ayn.apk'
+    for edition, n in [('ayn', 4), ('general', 2)]:
+        wrong = apk('bad', n, 'frame-interpolation-0.2-ayn.apk', edition).read_bytes()
+        assert [x.split()[0] for x in u.stale(at.read_text('utf-8').splitlines(), (online | {ayn: wrong}).get)] == [ayn]
+    assert u.bundle_problem(['engine ayn 2 4 trial x|x'], 'ayn', {'number': '4', 'for': 'ayn'})
+
+    for p, bad in (('v0.25/frame-interpolation-0.25.zip', tool(old)), ('v0.25/frame-interpolation.dll', dll(number=2, for_='general')),
                    ('app-0.2-ayn/frame-interpolation-0.2-ayn.apk', apk('old', 1, 'frame-interpolation-0.2-ayn.apk', 'ayn').read_bytes())):
         assert [x.split()[0] for x in u.stale(lines, (online | {p: bad}).get)] == [p]
     assert len(list(u.stale(lines, (online | {'v0.25/frame-interpolation-0.25.apk': old.read_bytes()}).get))) == 2  # and the tool holds the other one

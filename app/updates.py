@@ -51,12 +51,8 @@ def add_app(lines, apk):
     m = re.fullmatch(r'frame-interpolation-(\d+(?:\.\d+){1,3})(?:-(ayn))?\.apk', apk.name)
     assert m, 'the name the release gives it: frame-interpolation-N.apk, -ayn at the end for that edition'
     version, kind = m[1], m[2] or 'general'
-    with zipfile.ZipFile(apk) as z:
-        own = words(z.read('assets/engine.txt').decode('utf-8'))
-    edition = 'ayn' if kind == 'ayn' else 'general'
-    assert own['for'] == edition, f'its engine is for {own["for"]}'
-    newest = max((n for e, _, n, how in engines(lines) if e == edition and how == 'final'), default=0)
-    assert int(own['number']) >= newest, f'engine {newest} is out, but the app has only {own["number"]}: its users would get an old one'
+    wrong = bundle_problem(lines, kind, held(apk))
+    assert not wrong, wrong
     old = [l.split()[2] for l in lines if l.startswith(f'app {kind} ')]
     key = lambda v: [int(x) for x in v.split('.')]
     assert not old or key(version) > key(old[0]), f'{old[0]} is already in the list'
@@ -87,9 +83,23 @@ def newest(lines, edition):
     return max(all_)[1] if all_ else 0
 
 
-def holds(apk):
-    with zipfile.ZipFile(io.BytesIO(apk)) as z:
-        return int(words(z.read('assets/engine.txt').decode('utf-8'))['number'])
+def held(apk):
+    """The embedded descriptor has the edition and number (only a DLL also records the engine API)."""
+    with zipfile.ZipFile(apk) as z:
+        return words(z.read('assets/engine.txt').decode('utf-8'))
+
+
+def bundle_problem(lines, edition, own):
+    if own.get('for') != edition:
+        return f'holds an engine for {own.get("for")}, not {edition}'
+    n, want = int(own['number']), newest(lines, edition)
+    if want and n != want:
+        return f'holds engine {n}, not final engine {want}'
+    # A first app can predate a published final engine, but not ship a known trial as its default.
+    if not want and any(e == edition and number == n and how == 'trial'
+                        for e, _, number, how in engines(lines)):
+        return f'holds trial engine {n}'
+    return None
 
 
 def refill(lines, old, new):
@@ -106,8 +116,9 @@ def refill(lines, old, new):
             rest.append({n: z.read(n) for n in z.namelist() if not n.startswith(('META-INF/', 'assets/live/', 'assets/legal/')) and n != 'assets/engine.txt'})
     other = sorted(n for n in rest[0].keys() | rest[1].keys() if rest[0].get(n) != rest[1].get(n))
     assert not other, f'more than the engine differs, so it needs a version of its own: {", ".join(other)}'
-    number, want = holds(new.read_bytes()), newest(lines, kind)
-    assert number == want, f'it holds engine {number}, the newest for everyone is {want}'
+    assert newest(lines, kind), 'no final engine to refill this release with'
+    wrong = bundle_problem(lines, kind, held(new))
+    assert not wrong, wrong
     return lines, f'{new} -> release {app_at(kind, version)[0]}, in place of the one there' + ('; the .zip (build_pc.py) and frame-interpolation.dll there, too' if kind == 'general' else '')
 
 
@@ -118,17 +129,18 @@ def stale(lines, get):
         if w[:1] != ['app']:
             continue
         t, f = app_at(w[1], w[2])
-        want, apk = newest(lines, w[1]), get(f'{t}/{f}')
-        if holds(apk) < want:
-            yield f'{t}/{f} holds engine {holds(apk)}, not {want}'
+        apk = get(f'{t}/{f}')
+        wrong = bundle_problem(lines, w[1], held(io.BytesIO(apk)))
+        if wrong:
+            yield f'{t}/{f} {wrong}'
         if w[1] != 'general':
             continue
         with zipfile.ZipFile(io.BytesIO(get(f'{t}/{f[:-4]}.zip'))) as z:
             if not any(apk in z.read(n) for n in z.namelist() if n.endswith('.exe')):
                 yield f'{t}/{f[:-4]}.zip has another app in it'
-        n = int(inside(get(f'{t}/frame-interpolation.dll'))['number'])
-        if n < want:
-            yield f'{t}/frame-interpolation.dll is engine {n}, not {want}'
+        wrong = bundle_problem(lines, w[1], inside(get(f'{t}/frame-interpolation.dll')))
+        if wrong:
+            yield f'{t}/frame-interpolation.dll {wrong}'
 
 
 def places(lines):
