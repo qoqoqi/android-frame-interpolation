@@ -54,42 +54,12 @@ int W = 1920, H = 1080;  // what the NPU works at, whatever the size of the pict
 int across() { return (H + 63) & ~63; }  // pixels from row to row of a picture that stands upright
 enum Exit { TRY_FAILED = 20, NO_ANSWER = 21, FAILS = 22, TOO_SLOW = 23, NEVER = 24 };  // all of 20 to 29 mean: not with the NPU (Tap.java)
 
-// A fence the CPU signals, when the NPU is done: a timeline of the GPU driver (its public interface, linux/msm_kgsl.h; no root).
-class Timeline {
-    struct Create { uint64_t seq; uint32_t id, pad; };
-    struct Value { uint64_t seq; uint32_t id, pad; };
-    struct Signal { uint64_t list; uint32_t count, size; };
-    struct Fence { uint64_t seq; uint32_t id; int fd; };
-    int dev = -1;
-    uint32_t id = 0;
-
-public:
-    bool open() {
-        dev = ::open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
-        Create c{};
-        if (dev < 0 || ioctl(dev, _IOWR(9, 0x58, Create), &c)) return std::printf("timeline: %s\n", strerror(errno)), false;
-        id = c.id;
-        return true;
-    }
-    int fence(uint64_t v) {
-        Fence f{v, id, -1};
-        if (ioctl(dev, _IOWR(9, 0x5C, Fence), &f)) DIE("timeline fence: %s", strerror(errno));
-        return f.fd;
-    }
-    void signal(uint64_t v) {
-        Value x{v, id, 0};
-        Signal s{reinterpret_cast<uintptr_t>(&x), 1, sizeof x};
-        if (ioctl(dev, _IOW(9, 0x5B, Signal), &s)) DIE("timeline signal: %s", strerror(errno));
-    }
-};
-
-struct Picture { AHardwareBuffer* b = nullptr; Map m; uint64_t serial = 0; int way = 1; };
+struct Picture { AHardwareBuffer* b = nullptr; Map m; uint64_t serial = 0; int way = 1; npu_output::Lease display; };
 
 struct Npu : Feed {
     std::string dir;
     Dsp dsp;
     Plain gpus[2];  // in turn: the copy of one picture can wait for the game while that of the one before is used
-    Timeline timeline;
     Beat beat;
     Rest rest;
     Sift sift;     // the mirror only: it also brings changes that are no pictures of the game
@@ -135,7 +105,7 @@ struct Npu : Feed {
         W = across, H = down;
         if (!dsp.open(dir, H)) quit(dsp.never ? NEVER : TRY_FAILED, "no NPU");
         for (Plain& g : gpus) g.open(uint32_t(W), uint32_t(H), [this](const char* n) { return load(n); });
-        beat.can = timeline.open();
+        beat.can = false;  // no speculative publication: a FastRPC timeout does not cancel its writer
         for (Picture& p : plain) allocate(p, uint32_t(W), uint32_t(H), AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT);
         for (Picture& p : small) allocate(p, Plain::LW, gpus[0].LH, AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT);
         for (Picture& p : screen) {  // not for the CPU or the DSP, so the GPU may compress it
@@ -147,6 +117,9 @@ struct Npu : Feed {
         if (!layer) DIE("no layer");
         // Without it SurfaceFlinger goes by the game's 60 fps, and shows half of our pictures a refresh late.
         ASurfaceTransaction* t = ASurfaceTransaction_create();
+        // Same-thread submissions are ordered. Backpressure keeps each non-null buffer in
+        // that order so a replacement callback refers to the actual predecessor (API 31+).
+        ASurfaceTransaction_setEnableBackPressure(t, layer, true);
         ASurfaceTransaction_setFrameRate(t, layer, 120, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
         ASurfaceTransaction_apply(t);
         ASurfaceTransaction_delete(t);
@@ -181,26 +154,13 @@ struct Npu : Feed {
     // After every made picture: no answer at all, three errors running, or too slow for most of a second and a half.
     int errors = 0;
     std::deque<bool> slow;
-    void health(int rc, int64_t took) {
+    void health(int rc, int64_t took, bool slowerGame) {
         if (rc == Dsp::STUCK) quit(NO_ANSWER, "no answer");
         errors = rc && rc != Dsp::SLOW ? errors + 1 : 0;
         if (errors >= 3) quit(FAILS, "errors");
-        slow.push_back(rc == Dsp::SLOW || took > (beat.ahead ? 30 : 20) * Beat::MS);  // a game at 30 fps leaves more time
+        slow.push_back(rc == Dsp::SLOW || took > (slowerGame ? 30 : 20) * Beat::MS);  // a game at 30 fps leaves more time
         if (slow.size() > 90) slow.pop_front();
         if (std::count(slow.begin(), slow.end(), true) >= 60) quit(TOO_SLOW, "too slow");
-    }
-
-    // A failed picture that was handed over before it was made: the real one before it takes its place, which is what is on the screen anyway.
-    static void cover(const Map& to, const Map& from, int way) {
-        sync(to, DMA_BUF_SYNC_START | DMA_BUF_SYNC_RW), sync(from, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
-        const auto* s = reinterpret_cast<const uint32_t*>(from.p);
-        auto* d = reinterpret_cast<uint32_t*>(to.p);
-        const int row = across();
-        for (int by = 0; by < H; by += 20)  // in blocks, for the caches
-            for (int bx = 0; bx < W; bx += 20)
-                for (int y = by; y < by + 20; ++y)
-                    for (int x = bx; x < bx + 20; ++x) d[way == 2 ? (W - 1 - x) * row + y : x * row + H - 1 - y] = s[y * W + x];
-        sync(from, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ), sync(to, DMA_BUF_SYNC_END | DMA_BUF_SYNC_RW);
     }
 
     // Before anything is shown: a soft pattern and the same moved by 12, 6, whose middle is known. Both the picture and the time have to be right.
@@ -255,13 +215,15 @@ struct Npu : Feed {
     struct Shot { int64_t want, queued; bool made; uint64_t seq; int64_t at; };
     std::mutex mu;
     std::vector<Shot> back;  // what SurfaceFlinger has said since the last collect()
-    struct Ticket { Npu* to; Shot s; };
+    npu_output::Lease* previous = nullptr;
+    struct Ticket { Npu* to; Shot s; npu_output::Lease* previous; };
 
     static void shown(void* c, ASurfaceTransactionStats* st) {
         Ticket* t = static_cast<Ticket*>(c);
-        t->s.at = when(ASurfaceTransactionStats_getPresentFenceFd(st));
         const int f = ASurfaceTransactionStats_getPreviousReleaseFenceFd(st, t->to->layer);
-        if (f >= 0) close(f);
+        if (t->previous) t->previous->returned(f);
+        else if (f >= 0) close(f);
+        t->s.at = when(ASurfaceTransactionStats_getPresentFenceFd(st));
         {
             std::lock_guard<std::mutex> l(t->to->mu);
             t->to->back.push_back(t->s);
@@ -270,15 +232,17 @@ struct Npu : Feed {
     }
 
     int shownWay = 0;
-    void send(AHardwareBuffer* b, int way, int64_t want, int64_t queued, bool isMade, int fence) {
+    void send(Picture& picture, int way, int64_t want, int64_t queued, bool isMade, int fence) {
         ASurfaceTransaction* t = ASurfaceTransaction_create();
-        ASurfaceTransaction_setBuffer(t, layer, b, fence);
+        if (!picture.display.sent()) quit(FAILS, "display slot still in use");
+        ASurfaceTransaction_setBuffer(t, layer, picture.b, fence);
         ASurfaceTransaction_setBufferTransparency(t, layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
         // Placed in the game's own pixels: the layer above has its place and scale, so another shape looks as the game's own. Only when it changes: a transaction with nothing but a buffer may be taken before its fence is done.
         if (way != shownWay) ASurfaceTransaction_setGeometry(t, layer, ARect{0, 0, H, W}, way == 3 ? ARect{0, 0, std::min(planW, planH), std::max(planW, planH)} : ARect{0, 0, std::max(planW, planH), std::min(planW, planH)}, way == 3 ? 0 : way == 2 ? ANATIVEWINDOW_TRANSFORM_ROTATE_90 : ANATIVEWINDOW_TRANSFORM_ROTATE_270);
         shownWay = way;
         ASurfaceTransaction_setDesiredPresentTime(t, want - beat.r / 2);
-        ASurfaceTransaction_setOnComplete(t, new Ticket{this, {want, queued, isMade, isMade ? seq : 0, 0}}, shown);
+        ASurfaceTransaction_setOnComplete(t, new Ticket{this, {want, queued, isMade, isMade ? seq : 0, 0}, previous}, shown);
+        previous = &picture.display;
         ASurfaceTransaction_apply(t);
         ASurfaceTransaction_delete(t);
         if (trace) std::printf("%c %lld %lld %lld\n", isMade ? 'M' : 'R', static_cast<long long>(queued), static_cast<long long>(now()), static_cast<long long>(want));
@@ -389,6 +353,7 @@ struct Npu : Feed {
             f.in.hb = nullptr, f.in.im = nullptr, f.in.fd = -1;  // what is given back stays with `in`
             f.p->way = turn;
             ++n;
+            if (!f.real->display.writable(150)) quit(TOO_SLOW, "real buffer not released");
             f.gpu->take(in.hb, in.fd, f.p->b, started || reader ? f.s->b : nullptr, f.real->b, pixels(f.p->way), in.tall, in.queued);
             in.fd = -1;
             giveBack(in, f.gpu->done());
@@ -509,7 +474,8 @@ struct Npu : Feed {
                 continue;
             }
 
-            const Picture& o = made[k++ % MADE];
+            Picture& o = made[k++ % MADE];
+            if (!o.display.writable(150)) quit(TOO_SLOW, "generated buffer not released");
             const auto draw = [&] {
                 if (fault) gpu.whole();
                 if (fault == 4) kill(getpid(), SIGKILL);
@@ -522,12 +488,11 @@ struct Npu : Feed {
                 return rc;
             };
             // gpu.take() may have waited for the game; what SurfaceFlinger says meanwhile counts for this picture
-            const bool ahead = beat.ahead;
             int rc = 0;
-            aside([&] {
-                if (ahead) gpu.whole();
-                else rc = draw();
-            });
+            aside([&] { rc = draw(); });
+            // Neither status promises that the DSP has stopped accessing its inputs/output.
+            // Hide and exit; the broker restarts on the GPU. Never overwrite or publish this slot.
+            if (rc == Dsp::SLOW || rc == Dsp::STUCK) quit(NO_ANSWER, "NPU completion not confirmed");
             if (gpu.timed && gaps.size() == 15) {
                 std::vector<int64_t> z(gaps.begin(), gaps.end());
                 std::nth_element(z.begin(), z.begin() + 7, z.end());
@@ -543,18 +508,12 @@ struct Npu : Feed {
             if (at.make) {
                 ++seq, ++makes;
                 doneAt[seq % KEPT] = 0;
-                send(o.b, p.way, at.made, f.in.queued, true, ahead ? timeline.fence(seq) : -1);
+                send(o, p.way, at.made, f.in.queued, true, -1);
             } else ++leftOut;
-            if (at.show) send(real.b, p.way, at.real, f.in.queued, false, gpu.upright());
-            if (ahead) {
-                aside([&] { rc = draw(); });
-                if (rc && at.make) cover(o.m, last->m, p.way), ++covered;
-                beat.made(stamp, now());
-                if (at.make) timeline.signal(seq), doneAt[seq % KEPT] = now();
-            }
+            if (at.show) send(real, p.way, at.real, f.in.queued, false, gpu.upright());
             endAt.push_back(double((dsp.sent ? dsp.began : now()) - f.in.queued) / 1e6 + took.back());
             realAt.push_back(double(at.real - f.in.queued) / 1e6);
-            health(rc, int64_t(took.back() * 1e6));
+            health(rc, int64_t(took.back() * 1e6), at.real - at.made > beat.r);
             last = &p;
             if (hidden && !--hidden) layers(true, true);
         }
