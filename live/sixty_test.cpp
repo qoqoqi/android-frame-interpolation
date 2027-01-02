@@ -50,6 +50,7 @@ static Result play(double hz, const std::function<double(double)>& cost, double 
 }
 
 int main() {
+    check(Sixty::grid(120, 0) == 1, "Double has no fixed-rate grid");
     for (const double hz : {120., 60., 144., 165., 90.}) for (const double fps : {24., 30., 40., 45., 50., 55., 60.}) {
         if (hz == 90 && fps > 55) continue;
         const Result r = play(hz, [&](double) { return hz / fps; });

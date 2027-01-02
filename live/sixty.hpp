@@ -33,7 +33,7 @@ struct Sixty {
     unsigned at = 0;
 
     // The grid for a screen of so many Hz: 120 -> 2, 60 -> 1, 144 -> 2 (72 fps), 165 -> 3 (55 fps), 90 -> 1 (90 fps).
-    static int grid(double hz, double goal = 60) { return std::max(1, int(hz / goal + .4)); }
+    static int grid(double hz, double goal = 60) { return goal > 0 ? std::max(1, int(hz / goal + .4)) : 1; }
 
     void restart() { n = 0, beat = here = delay = 0, next = 0, at = 0, fits = true, half = 0; }
 
